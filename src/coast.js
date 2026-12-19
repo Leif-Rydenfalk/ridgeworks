@@ -684,6 +684,7 @@ const clouds=group(s),heavens=group(s)
  if(k==='escape'||k==='tab'){openPanel(dialog?'':k==='tab'?'tribe':'scenarios');return}
  if(dialog)return
  if('wasd'.includes(k)||k==='f')locator=0
+ if(k==='y'){buoyRun();return}
  if(k==='v')switchCam()
  if(k==='z'&&me?.[7]){yaw=me[13];pitch=first?-.12:-.27;return}
  if(k==='x'){openPanel('tools');return}
@@ -705,7 +706,7 @@ const clouds=group(s),heavens=group(s)
  keys.add(k)}
  onkeyup=e=>keys.delete(e.key.toLowerCase())
  function conn(){
- ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/mp')
+ ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/mp?patch')
  ws.binaryType='arraybuffer'
  ws.onmessage=e=>{
  let d=typeof e.data==='string'?JSON.parse(e.data):unpackMotion(e.data,snap)
@@ -724,6 +725,31 @@ const clouds=group(s),heavens=group(s)
  }
  function bounds(){resize();cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()}
  onresize=bounds;bounds();focusGame();conn()
+ // A timed practice course offshore. These visual markers never block normal shipping.
+ const trialButton=document.createElement('button')
+ trialButton.textContent='Y · Buoy run';trialButton.style.cssText='position:fixed;right:22px;bottom:112px;padding:9px 14px;background:#176057;font:18px C'
+ trialButton.hidden=true;document.body.append(trialButton)
+ let trial=null
+ const gates=group(s)
+ for(const side of [-1,1]){
+ const float=group(gates,side*9,0,0)
+ cyl(float,orange,0,.42,0,1.08,1.4,.6)
+ cyl(float,white,0,.85,0,.83,.25)
+ cyl(float,dark,0,2.4,0,.09,3.7)
+ box(float,yellow,side,3.7,0,2,1.05,.09)}
+ batch(gates);gates.visible=false
+ function buoyRun(){
+ if(trial){trial=null;gates.visible=false;return}
+ if(!me||![1,2].includes(me[7]))return
+ const a=world.islands[me[2]],r=a.radius+16
+ const course=Array.from({length:10},(_,j)=>{
+ const angle=j*pi*2/9
+ return {x:a.x+r*X(angle),z:a.z-r*Z(angle),angle}})
+ trial={course,index:0,mode:me[7],key:'ridge-buoys-'+me[2]+'-'+me[7]}
+ if(first){switchCam();pitch=-.38;zoom=12}
+ toast('Pass between the flags to start · circle clockwise')
+ }
+ trialButton.onclick=()=>{buoyRun();focusGame()}
  function drawFrame(now){
  requestAnimationFrame(drawFrame)
  if(!snap||!me||document.hidden)return
@@ -732,7 +758,7 @@ const clouds=group(s),heavens=group(s)
  let dx=+keys.has('arrowright')-keys.has('arrowleft'),dy=+keys.has('arrowdown')-keys.has('arrowup')
  if(dx||dy)look(dx*dt*390,me[7]===3?0:dy*dt*275)}
  if(now>nextInput){
- nextInput=Math.max(nextInput+1000/30,now)
+ nextInput=Math.max(nextInput+1000/world.motionHz,now)
  send('move',{yaw,keys:[...keys].filter(k=>['a','w','s','d','c'].includes(k)).join('')+(keys.has('shift')||me[7]===3&&keys.has('arrowdown')?'u':'')+(me[7]===3?(['q','e'].filter(k=>keys.has(k)).join('')+(keys.has(' ')?'b':'')+(keys.has('arrowup')?'c':'')):'')})
  }
  if(now>nextAction){nextAction=now+90
@@ -760,6 +786,23 @@ const clouds=group(s),heavens=group(s)
  cam.fov=extra.kit.scope?29:68;cam.updateMatrixWorld();cam.updateProjectionMatrix()
  heavens.position.copy(cam.position);clouds.position.copy(cam.position);clouds.rotation.y=snap.t*.001
  sun.position.copy(cameraPos).add(v(9,14,-24));sun.target.position.copy(cameraPos)
+ trialButton.hidden=mode!==1&&mode!==2
+ if(trial&&trial.mode!==mode){trial=null;gates.visible=false}
+ if(trial){
+ const g=trial.course[trial.index]
+ gates.visible=true;gates.position.set(g.x,.14*X(now*.002),g.z);gates.rotation.y=-g.angle
+ const distance=Math.hypot(x-g.x,z-g.z)
+ if(distance<9){
+ if(!trial.index)trial.start=snap.t
+ if(++trial.index===trial.course.length){
+ const time=snap.t-trial.start
+ let record=Infinity
+ try{record=Number(localStorage.getItem(trial.key))||Infinity
+ if(time<record)localStorage.setItem(trial.key,String(time))}catch{}
+ toast('Finish · '+time.toFixed(2)+' s · '+(time<record?'Personal best!':'Best '+record.toFixed(2)+' s'))
+ trial=null;gates.visible=false
+ }}
+ }
  const tide=snap.t+Math.min(.1,(now-snapshotAt)/1000)-2/world.motionHz
  sea.position.set(Math.round(x),0,Math.round(z));drawWind(tide,x,z)
  skyDome.position.copy(cam.position);water.uniforms.clock.value=tide
@@ -806,15 +849,21 @@ const clouds=group(s),heavens=group(s)
  if(k===1&&n===id&&first)g.visible=false
  if(k){g.rotation.order='YXZ';g.rotation.set(hullPitch,-heading,k===3?-hullRoll:hullRoll,'YXZ')}
  }
- for(let [n,mx,mz] of snap.mobs){let a=world.islands[n];draw('m'+n,4,mx,Math.hypot(a.x-mx,a.z-mz)<a.radius?1.6:.18,mz,Math.atan2(x-mx,z-mz))}
- for(let [i,w] of snap.workers.entries()){
- let h=w.y+.055*Math.abs(X(snap.t*9))
+ for(let [n,mx,mz] of snap.mobs){
+ const m=sample(['m'+n,null,0,mx,0,mz,0,0]);mx=m[3];mz=m[5]
+ let a=world.islands[n];draw('m'+n,4,mx,Math.hypot(a.x-mx,a.z-mz)<a.radius?1.6:.18,mz,Math.atan2(x-mx,z-mz))}
+ for(const current of snap.workers){
+ const i=current.id,row=sample(['w'+i,null,0,current.x,current.y,current.z,current.r,0])
+ const w={...current,x:row[3],y:row[4],z:row[5],r:row[6]}
+ let h=w.y+.055*Math.abs(X(tide*9))
  if(w.boat)draw('ferry'+i,1,w.x,.28,w.z,-w.r)
  draw('w'+i,w.bot?5:0,w.x,h,w.z,-w.r)
  if(w.load)draw('log'+i,32,w.x,h+1.1,w.z,-w.r)}
  for(let [i,b] of snap.sites.entries())draw('site'+i,31,b.x,b.y,b.z,-b.r).scale.y=.32+b.progress
- for(let [i,r] of snap.ships.entries()){
- draw('ship'+i,1,r.x,.29+.12*X(snap.t*1.4+r.x*.36),r.z,-r.r).userData.vehicle=r
+ for(const current of snap.ships){
+ const i=current.crew+':'+current.id,row=sample(['s'+i,null,0,current.x,0,current.z,current.r,0])
+ const r={...current,x:row[3],z:row[5],r:row[6]}
+ draw('ship'+i,1,r.x,.29+.12*X(tide*1.4+r.x*.36),r.z,-r.r).userData.vehicle=r
  if(r.load)draw('cargo'+i,32,r.x,.71,r.z,-r.r).scale.setScalar(1.8)}
  for(let i=0;i<Math.min(24,c.jobs[1]+c.jobs[3]);i++){
  let a=world.islands[c.id],farm=c.built.find(b=>b.k===3)||a,guard=i>=c.jobs[1],q=i*2.4+snap.t*(guard?.19:.38),xx=(guard?a:farm).x+X(q)*(guard?18:2),zz=(guard?a:farm).z+Z(q)*(guard?18:2)
@@ -867,7 +916,12 @@ if(!mode&&hovered)$('info').textContent=hovered.range>(extra.kit.lens?20:12)?'Ap
  let route=$('route');route.hidden=!hints||!dest
  if(dest&&dest.id===near.id){let q=Array.from({length:18},(_,j)=>j).filter(j=>!(near.empty[j]>snap.t)).map(j=>gatherAt(near,j)).sort((a,b)=>dist(a)-dist(b))[0];if(q)dest={...q,radius:-.3}}
  for(let [j,btn] of [...nav.children].entries())btn.style.display=[!mode,true,c.known.some(x=>[1,2,4,5].includes(x)),mode<3,c.food>0,c.tech===5&&(!mode||mode===4)][j]?'flex':'none'
- if(marked){
+ trialButton.textContent=trial?'Y · End run':'Y · Buoy run'
+ if(trial){
+ const point=trial.course[trial.index],a=Math.atan2(point.x-x,z-point.z)-yaw
+ route.hidden=false;route.style.top='29%';route.style.left=clamp(50+X(a)*40,16,84)+'%'
+ route.textContent=(Z(a)<0?'↶ ':'◆ ')+(trial.index?trial.index+'/9 · '+(snap.t-trial.start).toFixed(1)+' s':'Start')+' · '+Math.ceil(dist(point))+' m'
+ }else if(marked){
  route.hidden=false
  const a=Math.atan2(marked.x-x,z-marked.z)-yaw
  route.style.left=clamp(50+X(a)*42,14,86)+'%';route.style.top='38%'

@@ -49,7 +49,7 @@ export function reroute(yard,id,node,targets,crew){
 function steer(s,to,dt,stop){
  const d=distance(s,to),speed=Math.min(s.plan.speed,Math.sqrt(2*32*Math.max(0,d-stop)))
  const scale=speed/Math.max(.001,d),ax=(to.x-s.x)*scale-s.vx,ay=(to.y-s.y)*scale-s.vy,az=(to.z-s.z)*scale-s.vz
- const k=Math.min(1,dt*Math.min(90,s.plan.engines*1250/s.plan.weight)/Math.max(.001,Math.hypot(ax,ay,az)))
+ const k=Math.min(1,dt*Math.min(90,s.plan.engines*1250/(s.plan.weight+6*s.load))/Math.max(.001,Math.hypot(ax,ay,az)))
  s.vx+=ax*k;s.vy+=ay*k;s.vz+=az*k
  s.x+=s.vx*dt;s.y+=s.vy*dt;s.z+=s.vz*dt
  return d<=stop+2&&Math.hypot(s.vx,s.vy,s.vz)<12
@@ -146,7 +146,8 @@ export function impact(a,b,dt){
  normal=scale(axis,1/Math.max(.001,Math.hypot(...axis)));first=time
  }}
  if(!normal)return
- const impulse=1.35*dot(v,normal)/(1/a.plan.weight+1/b.plan.weight)
+ const ma=a.plan.weight+6*(a.hold?.length||0),mb=b.plan.weight+6*(b.hold?.length||0)
+ const impulse=1.35*dot(v,normal)/(1/ma+1/mb)
  return [scale(normal,-impulse),scale(normal,impulse)]
 }
 export function contacts(players,t,notify){

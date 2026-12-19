@@ -1,7 +1,7 @@
 // Ridgeworks shared archipelago
 import {list,moveKit,runPlant,govern,equip,prepare,use,privateState} from './rules/index.mjs'
 import {stages,fabricate} from './rules/chips.mjs'
-import {cruiseLimit,packMotion} from './rules/snapshot.mjs'
+import {cruiseLimit,packMotion,motionPatch,withDistant} from './rules/snapshot.mjs'
 import {reroute,contacts,freshYard,describe,commission,advanceYards,aimTarget} from './rules/orbital.mjs'
 import {flow,sailing,order,labor,charter,freight,helm,berth} from './rules/maritime.mjs'
 import {cutsPier,deckHeight,landing,harborContacts} from './rules/harbor.mjs'
@@ -10,7 +10,7 @@ import {systemLayout,surfaceSites,advanceSites,extract} from './rules/surface.mj
 import {integrate,fly} from './rules/motion.mjs'
 import http from 'node:http'
 import {readFileSync,writeFileSync,renameSync,existsSync} from 'node:fs'
-import {attachWebSocket} from './ws.mjs'
+import {attachWebSocket,binaryFrame} from './ws.mjs'
 import {networkInterfaces} from 'node:os'
 function beachHeight(a,x,z){
  let dx=x-a.x,dz=z-a.z,r=Math.hypot(dx,dz),q=Math.atan2(dz,dx),u=r/a.radius
@@ -139,7 +139,10 @@ function lower(p){
  if(!p.carry)return
  p.carry.off=!!p.carry.wasOff;delete p.carry.wasOff;delete p.carry.lifted;delete p.carry
 }
-function leave(p){releaseHull(p);lower(p);remember(p);players.delete(p.id);peers.delete(p.id);let c=crews[p.crew];delete c.votes[p.id];elect(c)}
+function leave(p){
+ // Unreturned ore goes back to the deposit if the pilot disconnects.
+ for(const i of p.hold||[])rocks[i].left=Math.min(30,rocks[i].left+1)
+ releaseHull(p);lower(p);remember(p);players.delete(p.id);peers.delete(p.id);let c=crews[p.crew];delete c.votes[p.id];elect(c)}
 function act(p,m){
  if(!m||typeof m!=='object')return
  let c=crews[p.crew],a=nearby(p),near=distance(a,p)<a.radius+4&&p.y<6,arg=Number.isInteger(m.n)?m.n:-1
@@ -272,13 +275,14 @@ function act(p,m){
  if(Math.hypot(p.vx,p.vz,p.vy)>3)return tell(p,'Slow down before stepping out')
  const foot=landing(p,crews,(x,z)=>beachHeight(a,x,z))
  if(!foot)return tell(p,'Find a clear place to step out')
- park(p,floor);p.x=foot.x;p.y=foot.y;p.z=foot.z
+ park(p,floor);seatsChanged=true;p.x=foot.x;p.y=foot.y;p.z=foot.z
  return}
  if(p.approach&&!m.id&&!m.walk){p.approach=null;return tell(p,'Walk cancelled')}
  const b=[...c.hulls,...c.routes.filter(w=>w.id===m.id)].filter(h=>!h.driver&&(m.id||m.walk||Math.abs(h.y-p.y)<=2.2)&&(!m.id||h.id===m.id)&&(arg<0||arg===h.type)).sort((u,v)=>distance(u,p)-distance(v,p))[0]
  if(!b)return tell(p,'No free vehicle · craft one with R')
  p.approach=null
- if(!board(p,b)){
+ if(board(p,b))seatsChanged=true
+ else{
  if(m.walk||m.id){p.approach=b;p.bestRange=Infinity;p.until=t+12;return tell(p,'Walking to '+tech[b.type]+' · WASD cancels')}
  return tell(p,'Walk closer to the '+tech[b.type]+' · '+Math.ceil(distance(b,p))+' m')}
  return}
@@ -332,7 +336,7 @@ function step(dt){
  if(range<p.bestRange-.5){p.bestRange=range;p.until=t+12}
  if(f||side||p.mode||!c.hulls.includes(b)&&!c.routes.includes(b))p.approach=null
  else if(b.driver||t>p.until){tell(p,b.driver?'Seat taken':'Cannot catch this vehicle');p.approach=null}
- else if(board(p,b))p.approach=null
+ else if(board(p,b)){seatsChanged=true;p.approach=null}
  else{f=1;heading=Math.atan2(b.x-p.x,p.z-b.z)}
  }
  if(p.mode===3)fly(p,dt,beachHeight(a,p.x,p.z))
@@ -413,13 +417,16 @@ const targetsForFleet=rocks.concat(sitesOnPlanets)
 advanceSites(sitesOnPlanets,worlds,t)
 priorRocks.forEach((a,i)=>{if(rocks[i])Object.assign(rocks[i],{left:a.left,t:a.t})})
 const spaceD2=(a,b)=>(a.x-b.x)**2+(a.y-b.y)**2+(a.z-b.z)**2
+function sendHold(p){
+ peers.get(p.id)?.send(JSON.stringify({payload:p.hold.length,capacity:p.plan?.capacity||4}))
+}
 function orbitCommand(p,m){
  const c=crews[p.crew]
  if(m.op==='flight'){
  if(p.space)return
  lower(p)
  if(c.tech<5)return tell(p,'Research rockets on the island before launch')
- releaseHull(p);p.space=true;p.awake=true;p.x=0;p.z=0;p.y=2;p.target=0;p.shield=100;p.last=t
+ releaseHull(p);p.hold=[];p.space=true;p.awake=true;p.x=0;p.z=0;p.y=2;p.target=0;p.shield=100;p.last=t
  return}
  if(!p.space)return
  const yard=yards[c.id]
@@ -427,7 +434,7 @@ function orbitCommand(p,m){
  if(m.cells===null){p.piloting=false;p.plan=null;p.version=(p.version||0)+1;return}
  let plan=describe(m.cells)
  if(!plan){p.version=(p.version||0)+1;p.plan=null;p.piloting=false;return tell(p,'Shared hull needs up to 384 connected blocks, a core and an engine')}
- p.plan=plan;p.version=(p.version||0)+1
+ p.plan=plan;p.version=(p.version||0)+1;sendHold(p)
  return}
  if(m.op==='reroute')return tell(p,reroute(yard,m.id,m.node,targetsForFleet,c.id))
  if(m.op==='commission'){
@@ -448,6 +455,9 @@ function orbitCommand(p,m){
  if(Number.isFinite(speed))p.velocity=m.velocity.map(v=>v*Math.min(1,cruiseLimit/Math.max(.001,speed)))}
  p.piloting=!!(m.pilot&&p.plan&&p.rotation)
  p.x=m.x;p.y=m.y;p.z=m.z;p.face=m.face;p.last=t;p.docked=!!m.docked
+ if(p.hold.length&&p.piloting&&Math.hypot(p.x,p.y,p.z)<45&&p.velocity&&Math.hypot(...p.velocity)<12){
+ c.stock[4]+=p.hold.length;tell(p,'Unloaded '+p.hold.length+' crystal at Juniper')
+ p.hold=[];sendHold(p)}
  }
  if((m.op==='surface'||m.op==='drill')&&Number.isInteger(m.node)){
  const drill=m.op==='drill',r=sitesOnPlanets[m.node]
@@ -460,8 +470,15 @@ function orbitCommand(p,m){
  const canMine=r=>r.left&&spaceD2(p,r)<(r.r+44)**2
  let r=Number.isInteger(m.node)?rocks[m.node]:rocks.find(canMine);if(r&&!canMine(r))r=null
  if(!r)return tell(p,'Approach a marked asteroid to within 44 m')
- p.next=t+.65;let take=Math.min(3,r.left);r.left-=take;if(!r.left)r.t=t+140
- c.stock[4]+=take;p.work+=take;tell(p,'Mined '+take+' crystal · sent to '+c.name)
+ if(p.piloting&&(!p.velocity||Math.hypot(...p.velocity)>12))return tell(p,'Slow below 12 m/s to collect ore')
+ const room=p.piloting?p.plan.capacity-p.hold.length:3
+ if(room<=0)return tell(p,'Hold full · T → Juniper to unload')
+ p.next=t+.65;let take=Math.min(3,r.left,room);r.left-=take;if(!r.left)r.t=t+140
+ p.work+=take
+ if(p.piloting){
+ for(let i=0;i<take;i++)p.hold.push(rocks.indexOf(r))
+ sendHold(p);tell(p,'Loaded '+take+' crystal · fly to Juniper to unload')
+ }else{c.stock[4]+=take;tell(p,'Mined '+take+' crystal · sent to '+c.name)}
  }
  if(m.op==='salvo'&&t>=p.next){
  if(![m.dx,m.dy,m.dz].every(Number.isFinite)||Math.abs(Math.hypot(m.dx,m.dy,m.dz)-1)>.01)return
@@ -476,26 +493,41 @@ function orbitCommand(p,m){
  else peers.get(q.id)?.send('{"hit":true}')
  }
 }
-const tickHz=60, motionHz=personal?60:30
-let counter=0,privateAt=0
+const tickHz=personal?120:60, motionHz=personal?60:30
+let counter=0,privateAt=0,seatsChanged=false
 // Reuse each socket's delivered sector baseline. New arrivals get a full row at the next world update.
+// Worker and vessel motion share the player clock between settlement updates.
+function actorSample(region){
+ const workers=[],ships=[],mobs=[]
+ for(const c of crews){
+ for(let i=0;i<c.hands.length;i++){
+ const w=c.hands[i]
+ if(distance(region,w)<165)workers.push({id:c.id+'-'+i,x:w.x,y:w.y,z:w.z,r:w.r,load:w.load,boat:w.boat,bot:w.bot})}
+ for(const w of c.routes)if(!w.driver&&distance(region,w)<215)
+ ships.push({x:w.x,z:w.z,r:w.r,load:w.load,id:w.id,crew:c.id,type:1})
+ }
+ for(const m of monsters)if(m.hp>0&&(m.x-region.x)**2+(m.z-region.z)**2<220**2)mobs.push([m.island,Math.round(m.x*100)/100,Math.round(m.z*100)/100,m.hp])
+ return {workers,ships,mobs}
+}
 function motionOnly(){
  const cache=new Map()
  for(const [id,sock] of peers){
  const p=players.get(id)
- if(p.space||!p.previous||sock.bufferedAmount>64000)continue
- const key=p.zone
- if(!cache.has(key))cache.set(key,new Map())
- const versions=cache.get(key)
- let packet=versions.get(p.previous.names)
+ if(p.space||!p.sent||sock.bufferedAmount>64000)continue
+ // Only players who received the same rows can share a relative update.
+ let packet=cache.get(p.sent)
  if(!packet){
  const rows=[]
- for(const n of Object.keys(JSON.parse(p.previous.names))){
- const q=players.get(+n)
+ for(const prior of p.sent){
+ const q=players.get(prior[0])
  if(q&&!q.space)rows.push(landRow(q))}
- packet=packMotion(rows,JSON.stringify({t}))
- versions.set(p.previous.names,packet)}
- sock.send(packet)
+ const actors=actorSample(p.region)
+ const details=actors.workers.length||actors.ships.length||actors.mobs.length?JSON.stringify(actors):''
+ packet={rows,details}
+ cache.set(p.sent,packet)}
+ const kind=p.patches?'patch':'full'
+ packet[kind]??=binaryFrame((p.patches&&motionPatch(packet.rows,p.sent,t,packet.details))||packMotion(packet.rows,JSON.stringify({t})))
+ if(sock.sendFrame(packet[kind]))p.sent=packet.rows
  }}
 function landRow(x){
  return [x.id,x.name,x.crew,x.x,x.y,x.z,x.face,x.mode,x.hp,x.hunger,x.awake,x.pitch,x.roll,x.bearing??x.face]
@@ -505,7 +537,7 @@ function broadcast(){
  if(pilots.length>1)contacts(pilots,t,(p,impulse)=>peers.get(p.id)?.send(JSON.stringify({impulse,version:p.version})))
  const ranking=crews.map(c=>[c.name,c.score,c.leader,c.tech,c.trust])
  const packets=new Map(),rosters=crews.map(c=>members(c.id).map(a=>[a.id,a.name,a.work])),bases=crews.flatMap(w=>w.built)
- const workers=crews.flatMap(c=>c.hands.map(({x,y,z,r,load,bot,boat})=>({x,y,z,r,load,bot,boat}))),sites=crews.flatMap(c=>c.sites),ships=crews.flatMap(c=>c.routes.filter(w=>!w.driver).map(({x,z,r,load,id})=>({x,z,r,load,id,crew:c.id,type:1})))
+ const sites=crews.flatMap(c=>c.sites)
  const parked=crews.flatMap(c=>c.hulls.filter(b=>!b.driver).map(b=>({...b,crew:c.id})))
  const operations=crews.map(()=>[])
  for(const [i,r] of sitesOnPlanets.entries())if(r.owner>=0){
@@ -513,8 +545,8 @@ function broadcast(){
  operations[r.owner].push({node:i,planet:worlds[r.world].name,kind:r.kind,bin:r.bin,left:r.left,delivered:r.delivered||0,ships:cargo.length,inTransit:cargo.reduce((n,q)=>n+q.load,0)})
  }
  const crewView=crews.map(({hands,routes,hulls,...c})=>({...c,operations:operations[c.id],owned:islands.filter(a=>a.owner===c.id&&a.tier).map(a=>a.id),routes:routes.map(({target,load,off,deliveries})=>({target,load,off,deliveries}))}))
- const serialize=JSON.stringify,round=x=>Math.round(x*100)/100
- for(let r of rocks)if(!r.left&&r.t<t)r.left=30
+ const serialize=JSON.stringify
+ for(let r of rocks)if(!r.left&&r.t<t&&!pilots.some(p=>p.hold.includes(rocks.indexOf(r))))r.left=30
  const landRows=land.map(landRow)
  const vessels=yards.flatMap(y=>y.ships)
  const fleet=pilots.map(q=>[q.id,q.crew,q.x,q.y,q.z,q.face,q.shield,q.piloting?q.rotation:null,q.piloting?q.version:0])
@@ -528,7 +560,7 @@ function broadcast(){
  let p=players.get(id),c=crews[p.crew],key=p.space?'orbit'+p.crew:[p.crew,Math.floor(p.x/55),Math.floor(p.z/55)].join(',')
  if(!packets.has(key)){
  let region=pos((Math.floor(p.x/55)+.5)*55,(Math.floor(p.z/55)+.5)*55)
- let data=p.space?{fleet,t,surface,yard:yardViews[c.id],remaining:rocks.map(r=>r.left),crystal:c.stock[4]}:{t,parked:parked.filter(b=>b.crew===c.id||distance(region,b)<215),workers:workers.filter(q=>distance(region,q)<165),sites:sites.filter(q=>distance(region,q)<180),ships:ships.filter(q=>distance(region,q)<215),built:bases.filter(q=>distance(region,players.get(q.lifted)??q)<200),crew:crewView[c.id],ranking,people:landRows.filter(x=>(x[3]-region.x)**2+(x[5]-region.z)**2<255**2),mobs:monsters.filter(m=>m.hp>0&&distance(region,m)<220).map(m=>[m.island,round(m.x),round(m.z),m.hp]),shots:shots.filter(m=>distance(region,m)<200).map(m=>[m.x,m.y,m.z]),local:islands.filter(a=>distance(region,a)<205).map(a=>[a.id,a.ore,a.owner,a.empty]),members:rosters[c.id]}
+ let data=p.space?{fleet,t,surface,yard:yardViews[c.id],remaining:rocks.map(r=>r.left),crystal:c.stock[4]}:{t,parked:parked.filter(b=>b.crew===c.id||distance(region,b)<215),...actorSample(region),sites:sites.filter(q=>distance(region,q)<180),built:bases.filter(q=>distance(region,players.get(q.lifted)??q)<200),crew:crewView[c.id],ranking,people:landRows.filter(x=>(x[3]-region.x)**2+(x[5]-region.z)**2<255**2),shots:shots.filter(m=>distance(region,m)<200).map(m=>[m.x,m.y,m.z]),local:islands.filter(a=>distance(region,a)<205).map(a=>[a.id,a.ore,a.owner,a.empty]),members:rosters[c.id]}
  // Only omit unchanged fields from a baseline this socket actually received.
  // Reliable ordered messages let idle sectors reuse the previous state after a skipped tick.
  const state={},variants=new Map(),near=[],far=[]
@@ -538,9 +570,9 @@ function broadcast(){
  if((row[3]-region.x)**2+(row[5]-region.z)**2<130**2){near.push(row);data.names[row[0]]=row[1]}
  else far.push(row)}
  delete data.people
- for(let field of ['names','parked','built','crew','ranking','members','local','mobs','sites','workers','ships']){
+ for(let field of ['names','parked','built','crew','ranking','members','local','sites']){
  state[field]=serialize(data[field]);delete data[field]}}
- packets.set(key,{state,variants,near,far,motion:serialize(data)})
+ packets.set(key,{region,state,variants,near,far,distant:new Map(),motion:serialize(data)})
  }
  if(p.space){
  p.seenDesigns??=new Map()
@@ -553,12 +585,31 @@ function broadcast(){
  else{
  const changed=Object.keys(packet.state).filter(field=>p.previous?.[field]!==packet.state[field])
  let refresh=p.zone!==key||p.farAt===undefined||t-p.farAt>=.49
+ const base=p.patches?p.sent:null
+ if(!packet.variants.has(base))packet.variants.set(base,new Map())
+ const variants=packet.variants.get(base)
  const variant=changed.join()+(refresh?'*':'')
- if(!packet.variants.has(variant)){
+ if(!variants.has(variant)){
  let more=changed.map(field=>',"'+field+'":'+packet.state[field]).join('')
- if(refresh)more+=',"far":'+serialize(packet.far)
- packet.variants.set(variant,packMotion(packet.near,packet.motion.slice(0,-1)+more+'}'))}
- sock.send(packet.variants.get(variant));p.previous=packet.state;p.zone=key;if(refresh)p.farAt=t
+ if(refresh&&!p.patches)more+=',"far":'+serialize(packet.far)
+ const metadata=packet.motion.slice(0,-1)+more+'}'
+ const movement=motionPatch(packet.near,base,t,metadata)||packMotion(packet.near,metadata)
+ variants.set(variant,{movement,frames:new Map()})}
+ const item=variants.get(variant)
+ let distant=null
+ if(refresh&&p.patches){
+ if(!packet.distant.has(p.farSent)){
+ const prior=p.farSent
+ const same=prior?.length===packet.far.length&&prior.every((row,i)=>row[1]===packet.far[i][1])
+ const patch=same&&motionPatch(packet.far,prior,t)
+ if(!patch)packet.farFull??=packMotion(packet.far,serialize({t,names:Object.fromEntries(packet.far.map(r=>[r[0],r[1]]))}))
+ packet.distant.set(prior,patch||packet.farFull)}
+ distant=packet.distant.get(p.farSent)
+ }
+ if(!item.frames.has(distant))item.frames.set(distant,binaryFrame(distant?withDistant(item.movement,distant):item.movement))
+ if(!sock.sendFrame(item.frames.get(distant)))continue
+ if(refresh&&p.patches)p.farSent=packet.far
+ p.region=packet.region;p.sent=packet.near;p.previous=packet.state;p.zone=key;if(refresh)p.farAt=t
  }
  if(!p.space&&counter>=privateAt)sock.send(JSON.stringify({private:{...privateState(p,beachHeight(nearby(p),p.x,p.z)),flow:flow(p.x,p.z)}}))
  }
@@ -660,7 +711,7 @@ if(process.argv.includes('--test')){
  c.treaties.push(2);p.next=t;orbitCommand(p,{op:'salvo',dx:0,dy:0,dz:-1});check(enemy.shield===88,'allied protection');leave(enemy);p.next=t
  for(let i=0;i<500;i++)player(i%8)
  orbitCommand(p,{op:'flight'});Object.assign(p,pos(rocks[0].x,rocks[0].z),{y:rocks[0].y});let v=c.stock[4];orbitCommand(p,{op:'mine'});check(c.stock[4]>v,'space mining')
- for(let p of players.values()){p.awake=true;peers.set(p.id,{bufferedAmount:0,send:()=>{}})}
+ for(let p of players.values()){p.awake=true;p.patches=!!(p.id%2);peers.set(p.id,{bufferedAmount:0,send:()=>{},sendFrame:()=>true})}
  let begin=Date.now();for(let i=0;i<200;i++){step(.05);if(i%2===0)broadcast()}
  console.log(players.size,'simulated players, 200 ticks',Date.now()-begin,'ms')
  process.exit(0)
@@ -675,11 +726,11 @@ const server=http.createServer((req,res)=>{
 })
 attachWebSocket(server,{maxPayload:12288,onConnection(sock,req){
  if((req.headers.origin!==(process.env.RIDGE_ORIGIN||'http://'+host+':'+port)&&!(host==='127.0.0.1'&&!process.env.RIDGE_ORIGIN&&req.headers.origin==='http://localhost:'+port))||players.size>=512){sock.close(1008);return}
- let p=player(0);peers.set(p.id,sock)
+ let p=player(0);p.patches=new URL(req.url,'http://x').searchParams.has('patch');peers.set(p.id,sock)
  sock.send(JSON.stringify({id:p.id,islands,resources,tech,recipes,rocks,personal,motionHz,reach,prereq,stages,actions:list}))
  let n=0
  sock.on('message',data=>{
- if(++n>60)return
+ if(++n>96)return
  try{let m=JSON.parse(data);if(m.op==='flight'||p.space){if(!p.space)remember(p);orbitCommand(p,m)}else if(m.op==='orbit'&&p.mode===4&&crews[p.crew].tech>=5){sock.send('{"launch":true}')}else act(p,m)}catch{}
  })
  sock.on('close',()=>{leave(p);if(!players.size)checkpoint()})
@@ -688,25 +739,35 @@ attachWebSocket(server,{maxPayload:12288,onConnection(sock,req){
 // Monotonic deadlines avoid rounding 16.67 ms to 16 ms. Coalesce overdue packets.
 const period=1000/tickHz
 let deadline=performance.now()+period
+const timings=process.env.RIDGE_PROFILE?{steps:0,physics:0,broadcast:0,motion:0,overruns:0}:null
+const profileStart=performance.now()
 function pulse(){
  const now=performance.now()
  if(!players.size)deadline=now+period
  else if(now>=deadline){
  let full=false,move=false,saveDue=false
- for(let i=0;i<6&&now>=deadline;i++){
- step(1/tickHz);deadline+=period;counter++
- full ||= counter%6===0
+ for(let i=0;i<tickHz/10&&now>=deadline;i++){
+ step(1/tickHz);if(timings)timings.steps++;deadline+=period;counter++
+ full ||= counter%(tickHz/10)===0
  move ||= counter%(tickHz/motionHz)===0
- saveDue ||= counter%600===0
+ saveDue ||= counter%(tickHz*10)===0
  }
- if(now>=deadline)deadline=now+period
- if(full){broadcast();if(counter>=privateAt)privateAt=counter+30}
+ if(now>=deadline){deadline=now+period;if(timings)timings.overruns++}
+ const afterStep=timings?performance.now():0
+ if(seatsChanged){seatsChanged=false;full=true}
+ if(full){broadcast();if(counter>=privateAt)privateAt=counter+tickHz/2}
  else if(move)motionOnly()
+ if(timings){
+ timings.physics+=afterStep-now
+ if(full||move)timings[full?'broadcast':'motion']+=performance.now()-afterStep
+ }
  if(saveDue)checkpoint()
  }
  setTimeout(pulse,Math.max(1,Math.ceil(deadline-performance.now())))
 }
 pulse()
-process.on('SIGTERM',()=>{checkpoint();process.exit(0)})
+process.on('SIGTERM',()=>{
+ if(timings)console.log('Server ms',JSON.stringify({...timings,elapsed:performance.now()-profileStart,cpu:process.cpuUsage()}))
+ checkpoint();process.exit(0)})
 server.listen(port,host,()=>{port=server.address().port;process.send?.({port});console.log('Ridgeworks on http://'+host+':'+port+'/')})
 

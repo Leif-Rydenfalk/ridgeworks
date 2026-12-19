@@ -32,7 +32,9 @@ Click dark rocks for coal, white rocks for quartz and colored deposits for islan
 
 Leaf tunics stay on through the space age. Look for moving white ribbons over the sea to find steady wind. Click iron for usable metal. R forges steel instantly and opens the six hand-processing steps from quartz to CPU. Automated plants do the same work in batches. U lifts a nearby land machine overhead and places it on another clear site. The machine pauses while carried.
 
-The island host runs physics at 60 Hz. Nearby movement targets 60 updates per second in the private world and 30 in a shared world. Settlement updates still run at 10 Hz. The camera and player vehicles sample the same two-tick buffer, including wrapped headings. Slow connections and overloaded hosts can deliver fewer updates.
+Press Y aboard a motorboat or raft for an optional buoy run. Reach the first pair of flags and circle the home island clockwise. Y cancels. The best time for each boat class is stored in this browser.
+
+Private island physics and the workshop run at 120 Hz. The shared island host runs at 60 Hz. Nearby movement targets 60 updates per second in the private world and 30 in a shared world. Worker, cargo vessel and monster positions travel with player movement. Settlement updates run at 10 Hz. The camera and player vehicles sample the same two-tick buffer, including wrapped headings. Slow connections and overloaded hosts can deliver fewer updates.
 
 Boats carry momentum. A heavy motorboat pushes a lighter raft farther than the raft pushes it. Parked and anchored hulls hold their positions. Steer clear of piers and shallow water, especially with ballast. Stop alongside the pier and press F to step onto the deck.
 
@@ -63,7 +65,7 @@ Run npm run test:boarding after building to exercise the browser with a disposab
 
 ## Spaceflight and shared crews
 
-Board the rocket, then press Space or O to enter the orbital scene. T opens the travel chart in flight. Pick one of twelve worlds or a marked crystal deposit. The ship climbs, brakes and matches the destination’s motion using the installed engines. WASD cancels guidance. Press Y near crystal to mine it. F exits into a jetpack. The Islands button returns to the campaign through a scene change.
+Board the rocket, then press Space or O to enter the orbital scene. T opens the travel chart in flight. Pick one of twelve worlds or a marked crystal deposit. The ship climbs, brakes and matches the destination’s motion using the installed engines. WASD cancels guidance. Choose a crystal asteroid and slow to 12 m/s or less within 44 metres of its surface. Hold Y to collect crystal or click its deposit. A ship can carry four units, plus two per welded feeder. Each adds six kilograms, reducing acceleration and changing impact momentum. Choose Juniper and slow below 12 m/s within 45 metres of the launch pad to unload. Disconnecting returns unbanked cargo to the asteroid. Hand mining sends small samples directly to the crew. F exits into a jetpack. The Islands button returns to the campaign through a scene change.
 
 Juniper has a 145 m radius in the orbital simulation. The island campaign uses its own flat chart. Planets follow seeded paths around a central sun in a rotating frame with Juniper fixed. The star is visual. Asteroid mining, crew fleets and player ships are shared. Planet terrain and guided flight are simulated locally.
 

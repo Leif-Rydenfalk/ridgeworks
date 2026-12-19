@@ -7,6 +7,17 @@ import { EventEmitter } from 'node:events';
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const OP = { cont: 0, text: 1, bin: 2, close: 8, ping: 9, pong: 10 };
 
+// Shared snapshots are immutable until every socket has flushed its write queue.
+export function binaryFrame(data){
+ const n=data.byteLength,offset=n<126?2:n<65536?4:10
+ const bytes=Buffer.allocUnsafe(offset+n)
+ bytes[0]=0x80|OP.bin
+ bytes[1]=offset===2?n:offset===4?126:127
+ if(offset===4)bytes.writeUInt16BE(n,2)
+ if(offset===10)bytes.writeBigUInt64BE(BigInt(n),2)
+ bytes.set(data,offset)
+ return bytes
+}
 export class WSConn extends EventEmitter {
   constructor(socket, req, { maxPayload = 1 << 20 } = {}) {
     super();
@@ -64,6 +75,13 @@ export class WSConn extends EventEmitter {
     const head = n < 126 ? Buffer.from([0x80 | op, n]) : n < 65536 ? Buffer.from([0x80 | op, 126, n >> 8, n & 255]) : (() => { const h = Buffer.alloc(10); h[0] = 0x80 | op; h[1] = 127; h.writeUInt32BE(0, 2); h.writeUInt32BE(n, 6); return h; })();
     this.socket.write(Buffer.concat([head, payload]));
     this.bytesOut += head.length + n;
+  }
+  sendFrame(bytes) {
+    if (!this.open || this.socket.destroyed) return false;
+    this.socket.write(bytes);
+    this.bytesOut += bytes.length;
+    this.msgsOut++;
+    return true;
   }
   send(data) {
     if (!this.open) return false;

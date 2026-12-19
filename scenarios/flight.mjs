@@ -29,7 +29,7 @@ const scenario=`
  let gap=Math.hypot(Math.hypot(a.base.x-star.x,a.base.z)-Math.hypot(b.base.x-star.x,b.base.z),a.base.y-b.base.y)
  assert.ok(gap>a.r+b.r,'overlapping planetary paths')}
  console.log('PASS separated orbital paths')
- const run=n=>{for(let i=0;i<n;i++)tick(1/90)}
+ const run=n=>{for(let i=0;i<Math.round(n*120/90);i++)tick(1/120)}
  assert.ok(piloting)
  let messages=[]
  spaceID=5;orbitalWS={readyState:1,send:d=>messages.push(JSON.parse(d))}
@@ -85,7 +85,7 @@ const scenario=`
  const crystal={name:'Crystal',r:8,b:new C.Body({position:new C.Vec3(0,65,-315)}),crystal:true}
  for(const destination of [terra,planets.at(-1),crystal,home]){
  navigate(destination)
- for(let i=0;i<90*130&&trip;i++)tick(1/90)
+ for(let i=0;i<120*130&&trip;i++)tick(1/120)
  const gap=tv(ship.position).distanceTo(destination.b.position)-destination.r
  assert.ok(!trip&&Math.abs(gap-(destination.crystal?15:6))<3,destination.name+' gap '+gap+' stage '+trip?.stage)
  console.log('PASS guided arrival',destination.name,gap.toFixed(1),'m')
@@ -113,6 +113,14 @@ const scenario=`
  let hello={id:8,rocks:[{x:300,y:50,z:0,r:12}]}
  let fleetPacket={t:240,crystal:15,remaining:[22],yard:{count:0},fleet:[[8,0,0,2,0,0,100]]}
  packet(hello);packet(fleetPacket)
+ const emptyMass=ship.mass
+ ship.velocity.set(10,0,0)
+ packet({payload:3,capacity:4})
+ assert.equal(ship.mass,emptyMass+18)
+ assert.ok(Math.abs(ship.velocity.x*ship.mass-10*emptyMass)<.001)
+ packet({payload:0,capacity:4})
+ assert.equal(ship.mass,emptyMass)
+ console.log('PASS asteroid payload increases inertia and conserves pickup momentum')
  let before=ship.velocity.x
  packet({impulse:[ship.mass*2,0,0],version:publication})
  assert.ok(Math.abs(ship.velocity.x-before-2)<.0001)

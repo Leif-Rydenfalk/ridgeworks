@@ -29,14 +29,15 @@ async function until(fn,label){
  throw Error('Timed out waiting for '+label)
 }
 async function connect(){
- let ws=new WebSocket(origin.replace('http','ws')+'/mp',{headers:{Origin:origin}})
+ let ws=new WebSocket(origin.replace('http','ws')+(process.env.RIDGE_LEGACY?'/mp':'/mp?patch'),{headers:{Origin:origin}})
  let c={ws,deltas:0,frames:0,bytes:0,gaps:[],send:(op,data={})=>ws.send(JSON.stringify({op,...data}))}
  ws.binaryType='arraybuffer';clients.push(c)
  ws.onmessage=({data})=>{
  const d=typeof data==='string'?JSON.parse(data):unpackMotion(data,c.snap)
- if(d.id)c.id=d.id
+ if(d.id){c.id=d.id;c.rocks=d.rocks}
  if(Number.isInteger(d.route))c.route=d.route
  if(d.correct)c.correction=d.correct
+ if(Number.isInteger(d.payload))c.load=d.payload
  if(d.impulse)c.impulse=d.impulse
  if(d.design){c.designs??=new Map();c.designs.set(d.design,d)}
  if(d.people||d.fleet){
@@ -50,6 +51,7 @@ async function connect(){
  return c
 }
 try{
+ if(!process.argv.includes('--load')){
  await start()
  const [a,b]=await Promise.all([connect(),connect()])
  await until(()=>a.snap?.people.length===2&&b.snap?.people.length===2,'two sleepers')
@@ -104,7 +106,7 @@ try{
  mate.send('vehicle',{n:4});await pause(160)
  assert.equal(mode(mate),0)
  pilot.send('vehicle')
- await until(()=>mode(pilot)===2,'board same hull')
+ await until(()=>mode(pilot)===2&&!motor(mate),'board same hull and remove parked model')
  pilot.send('vehicle')
  await until(()=>mode(pilot)===0&&motor(mate),'leave again')
  mooring=motor(mate)
@@ -151,6 +153,27 @@ try{
  await until(()=>newcomer.snap?.yard?.count===1&&newcomer.designs?.has(copy[0]),'restore active convoy')
  assert.deepEqual(newcomer.designs.get(copy[0]).cells,cells)
  console.log('PASS pilots exchange oriented hulls, build a copy, edit, disconnect and rejoin a saved convoy')
+ const prospector=await connect()
+ prospector.send('flight')
+ await until(()=>prospector.snap?.remaining,'asteroid chart')
+ const ore=prospector.snap.remaining[1],crystals=prospector.snap.crystal
+ prospector.send('hull',{cells})
+ const rock=prospector.rocks[1]
+ const mining={...pose,x:rock.x,y:rock.y+rock.r+8,z:rock.z,velocity:[0,0,0]}
+ prospector.send('pose',{...mining,velocity:[24,0,0]})
+ prospector.send('mine',{node:1})
+ await pause(180)
+ assert.equal(prospector.load,0)
+ prospector.send('pose',mining)
+ prospector.send('mine',{node:1})
+ await until(()=>prospector.load===3&&prospector.snap.remaining[1]===ore-3,'loaded asteroid ore')
+ assert.equal(prospector.snap.crystal,crystals)
+ await pause(710)
+ prospector.send('mine',{node:1})
+ await until(()=>prospector.load===4,'cargo limit')
+ prospector.send('pose',{...mining,x:0,y:6,z:0})
+ await until(()=>prospector.load===0&&prospector.snap.crystal===crystals+4,'banked cargo')
+ console.log('PASS asteroid capture speed, hold capacity, ore conservation and unloading')
  const surveyor=await connect()
  surveyor.send('flight')
  await until(()=>surveyor.snap?.surface?.length===33,'surface sharing')
@@ -177,7 +200,8 @@ try{
  await until(()=>returning.snap?.surface?.[0]?.[2]>0,'restored working drill')
  assert.deepEqual(returning.snap.surface[0],[44,0,1])
  console.log('PASS shared vein, concurrent drill order billed once, saved production')
- await stop();await start()
+ await stop()}
+ await start()
  const count=Number(process.env.RIDGE_TEST_PLAYERS||32)
  assert.ok(Number.isInteger(count)&&count>=2&&count<=512)
  for(let i=0;i<count;i+=16)await Promise.all(Array.from({length:Math.min(16,count-i)},async(_,j)=>{
@@ -185,15 +209,16 @@ try{
  }))
  await until(()=>clients.every(c=>c.snap?.crew.id===c.team&&c.snap.people.some(p=>p[0]===c.id&&p[10])),'awake on assigned island')
  for(let c of clients){c.frames=c.bytes=0;c.gaps=[];c.time=0}
- const begin=performance.now()
- for(let i=0;i<30;i++){
- for(let c of clients)c.send('move',{keys:'w',yaw:i*.05})
+ const begin=performance.now(),iterations=Number(process.env.RIDGE_STEPS||30)
+ assert.ok(Number.isInteger(iterations)&&iterations>=30)
+ for(let i=0;i<iterations;i++){
+ for(let c of clients)c.send('move',{keys:'w',yaw:i*.05+(process.env.RIDGE_SPREAD?c.id%30*.14:0)})
  await pause(100)}
  const elapsed=(performance.now()-begin)/1000
  const gaps=clients.flatMap(c=>c.gaps).sort((a,b)=>a-b)
  const slowest=Math.min(...clients.map(c=>c.frames))
- assert.ok(clients.every(c=>c.snap.people.some(p=>p[0]===c.id&&p[6]>0.5)),'all clients turned')
+ assert.ok(clients.every(c=>c.snap.people.some(p=>p[0]===c.id&&Number.isFinite(p[6])&&(iterations!==30||p[6]>0.5))),'all clients turned')
  assert.ok(clients.every(c=>c.deltas>0&&c.snap.crew.id===c.team&&c.snap.local.length),'delta baselines retained')
  assert.ok(slowest>=20&&clients.every(c=>c.ws.readyState===1))
- console.log('PASS',count,'loopback sockets,',elapsed.toFixed(2),'s, minimum snapshots',slowest,'p95 gap',Math.round(gaps[Math.floor(gaps.length*.95)]),'ms, total snapshot KiB/s',Math.round(clients.reduce((n,c)=>n+c.bytes,0)/elapsed/1024))
+ console.log('PASS',count,'loopback sockets,',elapsed.toFixed(2),'s, minimum snapshots',slowest,'p95 gap',Math.round(gaps[Math.floor(gaps.length*.95)]),'ms, p99',Math.round(gaps[Math.floor(gaps.length*.99)]),'ms, total snapshot KiB/s',Math.round(clients.reduce((n,c)=>n+c.bytes,0)/elapsed/1024))
 }finally{await stop()}

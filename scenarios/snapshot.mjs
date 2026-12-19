@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {packMotion,unpackMotion} from '../rules/snapshot.mjs'
+import {withDistant,motionPatch,packMotion,unpackMotion} from '../rules/snapshot.mjs'
 const rows=Array.from({length:512},(_,i)=>[65536+i,'Crew '+i,i%8,810-i*3,i%64,-810+i*3,Math.sin(i)*6.28,i%4,99.4,5,!!(i%2),-.3,.65,-5.23])
 const names=Object.fromEntries(rows.map(a=>[a[0],a[1]]))
 const receive=(a,state,prior)=>unpackMotion(packMotion(a,JSON.stringify(state)).buffer,prior)
@@ -17,6 +17,41 @@ const moved=receive([rows[1]],{names:{65537:'Renamed'},far:[rows[0]],t:2},delta)
 assert.equal(moved.people[0][1],'Renamed')
 assert.deepEqual(moved.people[1],rows[0])
 console.log('PASS 512-player binary frame round trip, baseline inheritance and sector crossing')
+
+let prev=rows,base=first
+for(let tick=1;tick<=90;tick++){
+ const next=prev.map((a,i)=>{
+ if(i%3===1)return a
+ const b=a.slice()
+ b[3]+=Math.sin(tick+i)*.05321;b[4]=Math.cos(tick/8)*4;b[5]-=.00101
+ b[6]=Math.sin(i+tick/5);b[13]=i%2?b[6]:-b[6];b[11]=tick*.01;b[12]=-tick*.01
+ b[7]=tick%5;b[2]=tick%8;b[8]=100-tick;b[9]=tick*.57;b[10]=tick%2===0
+ return b})
+ const extra=tick===23?{names:{...names,65537:'Reef'}}:{}
+ const packet=motionPatch(next,prev,tick,tick===23?JSON.stringify(extra):'')
+ const received=unpackMotion(packet.slice().buffer,base)
+ assert.deepEqual(received,receive(next,{t:tick,...extra},base))
+ if(tick%4!==0){prev=next;base=received}
+}
+assert.equal(motionPatch(rows.slice(1),rows,1),null)
+assert.equal(motionPatch([...rows].reverse(),rows,1),null)
+assert.equal(motionPatch(rows.map(a=>{const b=a.slice();b[3]+=50;return b}),rows,1),null)
+console.log('PASS quantized relative frames, skipped writes, crew switches, rename, respawn and full fallback')
+
+const nearSample=rows.slice(0,16),farSample=rows.slice(16)
+const labels=list=>Object.fromEntries(list.map(r=>[r[0],r[1]]))
+const keyframe=list=>packMotion(list,JSON.stringify({names:labels(list)}))
+const sector=unpackMotion(withDistant(keyframe(nearSample),keyframe(farSample)).buffer)
+assert.equal(sector.people.length,512)
+const movedFar=farSample.map(r=>{const q=r.slice();q[3]+=1;return q})
+const nextSector=unpackMotion(withDistant(motionPatch(nearSample,nearSample,2),motionPatch(movedFar,farSample,2)).buffer,sector)
+assert.equal(nextSector.people[16][3],rows[16][3]+1)
+const crossing=unpackMotion(keyframe(rows.slice(0,17)).buffer,nextSector)
+assert.equal(crossing.people.length,512)
+assert.equal(crossing.people[16][3],rows[16][3])
+const empty=unpackMotion(withDistant(keyframe(nearSample),keyframe([])).buffer,crossing)
+assert.equal(empty.people.length,16)
+console.log('PASS independent distant updates, roster overlap and empty sectors')
 
 import {motionBuffer} from '../rules/snapshot.mjs'
 for(const hz of [30,60]){

@@ -2,6 +2,14 @@ function sandbox(){
 let orbitalWS=null,spaceID=0,orbitActive=false,spaceOre=0,lastMsg=0,remoteShips=new Map(),oreBodies=[]
 const designs=new Map()
 let publication=0,published=null,sharedYard=null,freightNode=0,clockTarget=null,myCrew=0
+let payload=0,capacity=4,dryMass=0,mineAt=0
+function setLoad(units){
+ payload=units
+ if(!ship?.mass||!dryMass)return
+ const mass=dryMass+6*units
+ if(mass>ship.mass)ship.velocity.scale(ship.mass/mass,ship.velocity)
+ ship.mass=mass;ship.updateMassProperties();ship.wakeUp()
+}
 function publishHull(){
  let body=piloting?ship:null
  if(published===body||!spaceID)return
@@ -56,6 +64,7 @@ function connectedSpace(){
  orbitalWS.onmessage=e=>{
  if(typeof e.data!=='string')return
  let d=JSON.parse(e.data)
+ if(Number.isInteger(d.payload)){capacity=d.capacity;setLoad(d.payload);return}
  if(d.design){designs.set(d.design,d);return}
  if(d.impulse){
  if(piloting&&publication===d.version){ship.applyImpulse(new C.Vec3(...d.impulse));toast('Hull contact')}
@@ -141,7 +150,7 @@ function mineSpace(e){
  let node=oreBodies.findIndex(a=>a.g===hit.object.parent)
  spaceSend({op:'mine',node});return true}
  function orbitalFrame(t,center){
- if(!orbitalWS||!orbitActive||t-lastMsg<100)return
+ if(!orbitalWS||!orbitActive||t-lastMsg<1000/30)return
  lastMsg=t
  sendPosition(center)
  const {best,d:range}=closestVein(center)
@@ -154,6 +163,7 @@ function mineSpace(e){
  $('panel').innerHTML+='<br>'+name+' · '+best.left+' left<br>'+(best.owner>=0?'Drill · '+best.bin+'/16 stored · K routes':piloting?'F · Exit to mine':range>7?'Approach within 7 m':'Y mine · U drill (2 steel + CPU)')
  return}
  $('ore-guide').textContent='◆ Crystal'
+ if(keys.has('y')&&t>=mineAt&&payload<capacity){spaceSend({op:'mine'});mineAt=t+750}
  let closest=oreBodies.filter(a=>a.g.visible).sort((a,b)=>a.g.position.distanceTo(center)-b.g.position.distanceTo(center))[0]
  $('ore-guide').hidden=!closest
  if(closest){
@@ -430,7 +440,7 @@ function colonyPanel(){
  line.id='sharedResources'
  if(!orbitActive){line.textContent='Waiting for the orbital link…';btn('Close · K',()=>el.hidden=true);return}
  let cells=[...map.values()].filter(p=>piloting&&p.b===ship)
- let cost=document.createElement('p');cost.textContent=cells.length?'Each ship · '+Math.ceil(ship.mass/36)+' iron · '+Math.ceil(cells.length/32)+' steel · 1 CPU':'F · Pilot a build first';el.append(cost)
+ let cost=document.createElement('p');cost.textContent=cells.length?'Each ship · '+Math.ceil(dryMass/36)+' iron · '+Math.ceil(cells.length/32)+' steel · 1 CPU':'F · Pilot a build first';el.append(cost)
  for(const r of veins)if(r.owner===myCrew){
  btn('',()=>freightNode=r.i+oreBodies.length)
  el.lastElementChild.id='mine-'+r.i
@@ -647,7 +657,7 @@ const xyz=p=>vec(p.x,p.y+.5,p.z),axis=p=>axes[p.d],neighbor=(p,v)=>map.get([p.x+
  }
  sim.addBody(b);items.push(b)
  }
- if(core)ship=core.b
+ if(core){ship=core.b;dryMass=ship.mass;setLoad(payload)}
  for(let p of map.values())if(rotor(p)){
  let a=axis(p),wheel=p.k===4
  let n=neighbor(p,a.clone().multiplyScalar(wheel?-1:1))
@@ -892,7 +902,7 @@ const xyz=p=>vec(p.x,p.y+.5,p.z),axis=p=>axes[p.d],neighbor=(p,v)=>map.get([p.x+
  ship.force.vadd(cv(accel.multiplyScalar(ship.mass)),ship.force)
  let goal=new T.Quaternion().setFromRotationMatrix(new T.Matrix4().lookAt(vec(),aim,normal))
  let dq=goal.multiply(quat(ship.quaternion).invert())
- ship.angularVelocity.lerp(cv(vec(dq.x,dq.y,dq.z).multiplyScalar(Math.sign(dq.w)*5)),.15,ship.angularVelocity)
+ ship.angularVelocity.lerp(cv(vec(dq.x,dq.y,dq.z).multiplyScalar(Math.sign(dq.w)*5)),1-Math.exp(-14.6*dt),ship.angularVelocity)
  }
  }
  colony(dt);if(running){battle(dt);if(keys.has('e'))shoot()}
@@ -1061,7 +1071,7 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  if(k==='y'||k==='u'){
  const {best,d}=closestVein(piloting?core.m.position:eye)
  if(d<50)useVein(best.i,k==='u')
- else if(k==='y')spaceSend({op:'mine'})}
+ else if(k==='y'){spaceSend({op:'mine'});mineAt=performance.now()+750}}
  if(k==='v')changeView()
  if(k==='j')toggleJet()
  if(k==='f')pilot()
@@ -1114,7 +1124,7 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  }
  function render(t){
  let dt=Math.min(.12,(t-previous)*.001);previous=t
- if(($('menu').hidden||orbitActive)&&!document.hidden){lag+=dt;while(lag>=1/90){tick(1/90);lag-=1/90}}
+ if(($('menu').hidden||orbitActive)&&!document.hidden){lag+=dt;while(lag>=1/120){tick(1/120);lag-=1/120}}
  let center=piloting?core.m.position:eye
  if(overhead){
  if(piloting)target.copy(center)
@@ -1142,6 +1152,10 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  $('panel').innerHTML=running?(piloting?'FLIGHT':'SIMULATION')+'　'+simTime.toFixed(1)+' s<br>'+items.length+' rigid bodies　'+hinges.length+' joints<br>Sensor '+(seen?'ON':'OFF'):'<span style="color:#ffca62">WORKSHOP</span>　'+sys+'<br>'+(mark?.p?labels[mark.p.k]+' · '+signals[mark.p.ch]:'L · Mouse look')
  if(trip){$('goal').textContent=trip.body.name+' · '+['Climbing','Cruising','Approach'][trip.stage]
  $('desc').textContent=Math.round(center.distanceTo(trip.body.b.position)-trip.body.r)+' m to surface · WASD cancels'}
+ if(piloting&&scenario==='launch'){
+ $('panel').innerHTML+='<br>Hold '+payload+'/'+capacity+' · '+ship.mass+' kg'
+ if(payload&&!trip)$('desc').textContent='T → Juniper · slow below 12 m/s near the pad to unload.'
+ }
  if(piloting&&flightMode!=='assist')$('desc').textContent=traceInfo+(scenario==='launch'&&ship.velocity.length()>cruiseLimit-.1?' · speed limit':'')
  if(running){$('panel').innerHTML+='<br>Hull '+Math.ceil(life)+'%　Kills '+score+(raid?'<br>Raid active':'');$('bar').style.width=life+'%';$('bar').style.background=life<35?'#ff504c':'#52ffce'}
  else{$('bar').style.background='';if(wiring)$('desc').textContent=wireFrom?'Click the destination part. Repeat a connection to remove it.':'Click a source, then a destination. B returns to building.'}

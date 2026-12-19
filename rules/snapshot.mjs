@@ -25,9 +25,98 @@ export function packMotion(rows,metadata){
  frame.set(tail,2+rows.length*stride)
  return frame
 }
+// Reliable, ordered sockets can refer to the previous list by slot until membership changes.
+// Compare quantized integers so a hundred small movements accumulate without drift.
+export function motionPatch(rows,prior,t,metadata=''){
+ const count=rows.length
+ if(!prior||prior.length!==count)return null
+ const tail=metadata?writer.encode(metadata):null
+ const bytes=new Uint8Array(10+count*23+(tail?.length||0)),v=new DataView(bytes.buffer)
+ v.setUint16(0,0x8000|count,true);v.setFloat64(2,t,true)
+ let pos=10
+ for(let i=0;i<count;i++){
+ const a=prior[i],b=rows[i]
+ if(a[0]!==b[0])return null
+ const slot=pos++
+ let mask=0
+ const dx=Math.round(b[3]*1000)-Math.round(a[3]*1000)
+ const dz=Math.round(b[5]*1000)-Math.round(a[5]*1000)
+ if(dx||dz){
+ if(Math.abs(dx)>32767||Math.abs(dz)>32767)return null
+ mask|=1;v.setInt16(pos,dx,true);v.setInt16(pos+2,dz,true);pos+=4}
+ const h=Math.round(b[4]*500)
+ if(h!==Math.round(a[4]*500)){mask|=2;v.setInt16(pos,h,true);pos+=2}
+ const yaw=Math.round(b[6]*4000),heading=Math.round(b[13]*4000)
+ if(yaw!==Math.round(a[6]*4000)){mask|=4;v.setInt16(pos,yaw,true);pos+=2}
+ if(heading!==Math.round(a[13]*4000)){
+ if(heading===yaw)mask|=8
+ else{mask|=16;v.setInt16(pos,heading,true);pos+=2}}
+ if(Math.round(b[11]*4000)!==Math.round(a[11]*4000)||Math.round(b[12]*4000)!==Math.round(a[12]*4000)){
+ mask|=32;v.setInt16(pos,Math.round(b[11]*4000),true);v.setInt16(pos+2,Math.round(b[12]*4000),true);pos+=4}
+ if(b[2]!==a[2]||b[7]!==a[7]||b[10]!==a[10]){
+ mask|=64;bytes[pos++]=b[2];bytes[pos++]=b[7]+(b[10]?128:0)}
+ if(Math.round(a[8])!==Math.round(b[8])||Math.round(a[9])!==Math.round(b[9])){
+ mask|=128
+ for(let j=8;j<=9;j++)bytes[pos++]=Math.round(Math.max(0,Math.min(100,b[j])))}
+ bytes[slot]=mask
+ }
+ if(tail){bytes.set(tail,pos);pos+=tail.length}
+ return bytes.subarray(0,pos)
+}
+function readPatch(view,count,previous,far){
+ const people=new Array(count)
+ let pos=10
+ for(let i=0;i<count;i++){
+ const mask=view.getUint8(pos++),row=previous.people[i]
+ if(!mask){people[i]=row;continue}
+ const b=people[i]=row.slice()
+ if(mask&1){
+ b[3]=(Math.round(row[3]*1000)+view.getInt16(pos,true))/1000
+ b[5]=(Math.round(row[5]*1000)+view.getInt16(pos+2,true))/1000;pos+=4}
+ if(mask&2){b[4]=view.getInt16(pos,true)/500;pos+=2}
+ if(mask&4){b[6]=view.getInt16(pos,true)/4000;pos+=2}
+ if(mask&8)b[13]=b[6]
+ if(mask&16){b[13]=view.getInt16(pos,true)/4000;pos+=2}
+ if(mask&32){b[11]=view.getInt16(pos,true)/4000;b[12]=view.getInt16(pos+2,true)/4000;pos+=4}
+ if(mask&64){b[2]=view.getUint8(pos++);const flags=view.getUint8(pos++);b[7]=flags&127;b[10]=!!(flags&128)}
+ if(mask&128){b[8]=view.getUint8(pos++);b[9]=view.getUint8(pos++)}
+ }
+ const meta=pos<view.byteLength?JSON.parse(reader.decode(new Uint8Array(view.buffer,view.byteOffset+pos,view.byteLength-pos))):null
+ const d={...previous,...meta,t:view.getFloat64(2,true),people}
+ if(d.names!==previous.names)for(let i=0;i<count;i++){
+ const row=people[i]
+ if(d.names[row[0]]!==row[1]){people[i]=row.slice();people[i][1]=d.names[row[0]]}}
+ return appendDistant(d,previous,far)
+}
+// A distant roster has its own baseline. A length prefix keeps both samples in one message.
+export function withDistant(near,far){
+ const data=new Uint8Array(6+near.byteLength+far.byteLength)
+ const view=new DataView(data.buffer)
+ view.setUint16(0,0x4000,true)
+ view.setUint32(2,near.byteLength,true)
+ data.set(near,6);data.set(far,6+near.byteLength)
+ return data
+}
+function appendDistant(d,previous,far){
+ if(far){d.far=far.people;d.distant=far}
+ if(d.far?.length){
+ if(d.far!==previous?.far||d.names!==previous?.names||!d.visibleFar)
+ d.visibleFar=d.far.filter(row=>!Object.hasOwn(d.names,row[0]))
+ d.people=d.people.concat(d.visibleFar)
+ }
+ return d
+}
 export function unpackMotion(buffer,previous){
- const view=new DataView(buffer),count=view.getUint16(0,true)
- let d={...previous,...JSON.parse(reader.decode(new Uint8Array(buffer,2+count*stride)))}
+ const view=new DataView(buffer)
+ if(view.getUint16(0,true)!==0x4000)return unpackRows(view,previous)
+ const n=view.getUint32(2,true)
+ const far=unpackRows(new DataView(buffer,6+n),previous?.distant)
+ return unpackRows(new DataView(buffer,6,n),previous,far)
+}
+function unpackRows(view,previous,far){
+ const count=view.getUint16(0,true)
+ if(count&0x8000)return readPatch(view,count&0x7fff,previous,far)
+ let d={...previous,...JSON.parse(reader.decode(new Uint8Array(view.buffer,view.byteOffset+2+count*stride,view.byteLength-2-count*stride)))}
  d.people=new Array(count)
  for(let i=0;i<count;i++){
  let at=2+i*stride,id=view.getUint32(at,true),flags=view.getUint8(at+17)
@@ -36,8 +125,7 @@ export function unpackMotion(buffer,previous){
  !!(flags&128),view.getInt16(at+20,true)/4000,view.getInt16(at+22,true)/4000,view.getInt16(at+24,true)/4000]
  }
  // A crossing player can still exist in the slower distant sample.
- if(d.far?.length)for(let row of d.far)if(!Object.hasOwn(d.names,row[0]))d.people.push(row)
- return d
+ return appendDistant(d,previous,far)
 }
 
 // Render hulls, riders and camera on one clock. Hold the last sample on stalls.
@@ -50,7 +138,11 @@ export function motionBuffer(hz){
  if(!prior||d.t<=prior.t||d.t-prior.t>.25||Math.abs(lag-offset)>.25){
  frames.length=0;offset=lag;shown=-Infinity
  }else offset=Math.min(lag,offset+.00008)
- frames.push({t:d.t,rows:new Map(d.people.map(row=>[row[0],row]))})
+ const rows=new Map(d.people.map(row=>[row[0],row]))
+ for(const w of d.workers||[])rows.set('w'+w.id,['w'+w.id,null,0,w.x,w.y,w.z,w.r,0])
+ for(const w of d.ships||[])rows.set('s'+w.crew+':'+w.id,['s'+w.crew+':'+w.id,null,0,w.x,0,w.z,w.r,0])
+ for(const [n,x,z] of d.mobs||[])rows.set('m'+n,['m'+n,null,0,x,0,z,0,0])
+ frames.push({t:d.t,rows})
  if(frames.length>12)frames.shift()
  },
  sample(now){
@@ -64,7 +156,7 @@ export function motionBuffer(hz){
  if(!u||!v||u[7]!==row[7]||v[7]!==row[7]||u[2]!==row[2]||v[2]!==row[2]||
  Math.hypot(u[3]-row[3],u[4]-row[4],u[5]-row[5])>12)return row
  const r=row.slice()
- for(let j of [3,4,5,6,11,12,13]){
+ for(let j of row.length===8?[3,4,5,6]:[3,4,5,6,11,12,13]){
  let diff=v[j]-u[j]
  if(j>=6&&Math.abs(diff)>Math.PI)diff=Math.atan2(Math.sin(diff),Math.cos(diff))
  r[j]=u[j]+diff*f}
