@@ -109,6 +109,8 @@ In connected orbit, K opens the crew shipyard. Select an asteroid and build a ha
 
 Each asteroid hauler brakes using its available thrust and collects up to three crystals every 0.65 seconds. More cargo means more inertia. Turn on Auto-prospect in K to move on after a rock runs dry. Haulers finish deliveries first, then choose an unassigned asteroid with a short round trip per available crystal. Escorts move with the last hauler on the old route. Turn it off to keep the current routes and wait for regrowth. Check K or B → Cargo routes for remaining ore, hold levels and completed deliveries.
 
+Nearby ship and patrol motion targets 60 updates per second in orbit. The host sends positions, orientations and beam warnings between full 10 Hz updates. Distant fleets, inventories, shipyard orders and asteroid reserves stay on the full update schedule. Clients without the fast stream can still join.
+
 Other pilots see the orientation and layout of a ship with up to 384 welded blocks. Nearby ships outside the launch zone exchange impulses on contact. Connected pilots have a 320 m/s speed limit and a 7 km system boundary. This uses rounded part contacts and client-reported motion. Separate articulated assemblies and loose cargo remain local. The offline workshop keeps its separate experiment inventory and fleet simulation.
 
 ![Island navigation](evidence/iron-island.jpg)

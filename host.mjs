@@ -12,7 +12,7 @@ import {systemLayout,surfaceSites,advanceSites,extract} from './rules/surface.mj
 import {integrate,fly} from './rules/motion.mjs'
 import http from 'node:http'
 import {readFileSync,writeFileSync,renameSync,existsSync} from 'node:fs'
-import {attachWebSocket,binaryFrame} from './ws.mjs'
+import {attachWebSocket,binaryFrame,textFrame} from './ws.mjs'
 import {networkInterfaces} from 'node:os'
 function beachHeight(a,x,z){
  let dx=x-a.x,dz=z-a.z,r=Math.hypot(dx,dz),q=Math.atan2(dz,dx),u=r/a.radius
@@ -601,6 +601,41 @@ function actorSample(region){
  for(const m of monsters)if(m.hp>0&&(m.x-region.x)**2+(m.z-region.z)**2<220**2)mobs.push([m.island,Math.round(m.x*100)/100,Math.round(m.z*100)/100,m.hp])
  return {workers,ships,mobs,haulers}
 }
+// Full orbital state owns membership, construction and cargo. Between those
+// updates share only nearby poses, aiming and beams within a flight sector.
+function orbitMotion(){
+ const groups=new Map()
+ for(const [id,sock] of peers){
+ const p=players.get(id)
+ if(!p?.space||!p.fastOrbit||!p.orbitReady||sock.bufferedAmount>64000)continue
+ const x=Math.round(p.x/240)*240,y=Math.round(p.y/240)*240,z=Math.round(p.z/240)*240
+ const key=x+','+y+','+z
+ let sector=groups.get(key)
+ if(!sector){sector={x,y,z,sockets:[],ships:[],guards:[]};groups.set(key,sector)}
+ sector.sockets.push(sock)
+ }
+ if(!groups.size)return
+ // A cell corner lies 208 m from its centre. Include every object
+ // within 450 m of any pilot, including across sector boundaries.
+ const cm=v=>Math.round(v*100)
+ function emit(q,kind,make){
+ let row
+ for(const sector of groups.values())if(spaceD2(q,sector)<660**2){
+ row??=[q.id,cm(q.x),cm(q.y),cm(q.z),...make(q)]
+ sector[kind].push(row)
+ }}
+ const pilotRow=p=>[p.piloting?p.version:0,p.piloting?p.rotation:p.face]
+ for(const p of players.values())if(p.space)emit(p,'ships',pilotRow)
+ const haulerRow=q=>[1,Math.atan2(q.vx,-q.vz),Math.atan2(q.vy,Math.hypot(q.vx,q.vz)),q.fire||0]
+ for(const yard of yards)for(const q of yard.ships)emit(q,'ships',haulerRow)
+ const patrolRow=q=>[q.hp,q.lock?.id||0,q.beam?[q.beam.x,q.beam.y,q.beam.z]:null]
+ for(const q of patrols)if(q.center&&q.hp>0)emit(q,'guards',patrolRow)
+ for(const {sockets,ships,guards} of groups.values()){
+ if(ships.length<=1&&!guards.length)continue
+ const message=textFrame(JSON.stringify({orbitMotion:t,ships,guards}))
+ for(const sock of sockets)sock.sendFrame(message)
+ }
+}
 function motionOnly(){
  const cache=new Map(),current=new Map()
  // Overlapping sectors share immutable rows for this instant, even when
@@ -707,7 +742,7 @@ function broadcast(){
  sock.send(JSON.stringify({design:n,version,cells}));p.seenDesigns.set(n,version)}
  }
  const packet=packets.get(key)
- if(p.space)sock.send(packet.motion)
+ if(p.space){if(sock.send(packet.motion))p.orbitReady=true}
  else{
  const changed=Object.keys(packet.state).filter(field=>p.previous?.[field]!==packet.state[field])
  // Spread the 2 Hz updates over five settlement ticks. Everyone in one
@@ -920,8 +955,10 @@ const server=http.createServer((req,res)=>{
 })
 attachWebSocket(server,{maxPayload:12288,onConnection(sock,req){
  if((req.headers.origin!==(process.env.RIDGE_ORIGIN||'http://'+host+':'+port)&&!(host==='127.0.0.1'&&!process.env.RIDGE_ORIGIN&&req.headers.origin==='http://localhost:'+port))||players.size>=512){sock.close(1008);return}
- let p=player(0);p.patches=new URL(req.url,'http://x').searchParams.has('patch');peers.set(p.id,sock)
- sock.send(JSON.stringify({id:p.id,islands,resources,tech,recipes,rocks,personal,motionHz,controls:1,reach,prereq,stages,actions:list}))
+ let p=player(0)
+ const options=new URL(req.url,'http://x').searchParams
+ p.patches=options.has('patch');p.fastOrbit=options.has('orbit');peers.set(p.id,sock)
+ sock.send(JSON.stringify({id:p.id,islands,resources,tech,recipes,rocks,personal,motionHz,orbitHz:60,controls:1,reach,prereq,stages,actions:list}))
  let n=0
  sock.on('message',(data,binary)=>{
  if(++n>96)return
@@ -943,10 +980,11 @@ function pulse(){
  const now=performance.now()
  if(!players.size)deadline=now+period
  else if(now>=deadline){
- let full=false,move=false,saveDue=false
+ let full=false,move=false,orbitDue=false,saveDue=false
  for(let i=0;i<tickHz/10&&now>=deadline;i++){
  step(1/tickHz);if(timings)timings.steps++;deadline+=period;counter++
  full ||= counter%(tickHz/10)===0
+ orbitDue ||= counter%(tickHz/60)===0
  move ||= counter%(tickHz/motionHz)===0
  saveDue ||= counter%(tickHz*10)===0
  }
@@ -954,7 +992,7 @@ function pulse(){
  const afterStep=timings?performance.now():0
  if(seatsChanged){seatsChanged=false;full=true}
  if(full)broadcast()
- else if(move)motionOnly()
+ else if(move){motionOnly();if(orbitDue)orbitMotion()}
  if(timings){
  timings.physics+=afterStep-now
  if(full||move)timings[full?'broadcast':'motion']+=performance.now()-afterStep

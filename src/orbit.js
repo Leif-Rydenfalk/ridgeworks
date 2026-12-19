@@ -1,5 +1,6 @@
 function sandbox(){
 let orbitalWS=null,spaceID=0,orbitActive=false,spaceOre=0,lastMsg=0,remoteShips=new Map(),oreBodies=[]
+let orbitHz=30,nextPose=0
 const designs=new Map()
 let publication=0,published=null,sharedYard=null,freightNode=0,clockTarget=null,myCrew=0
 let shield=100
@@ -71,7 +72,7 @@ function correctPosition(at){
 }
 function connectedSpace(){
  if(!location.host)return
- orbitalWS=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/mp')
+ orbitalWS=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/mp?orbit')
  orbitalWS.onmessage=e=>{
  if(typeof e.data!=='string')return
  let d=JSON.parse(e.data)
@@ -87,6 +88,7 @@ function connectedSpace(){
  if(d.patrolHit){if(d.disabled){score++;toast('Patrol disabled · +2 iron')}else toast('Patrol · '+d.remainingHP+' shield');return}
  if(d.down){stop();toast('Rescued at Juniper · cargo returned to asteroids');return}
  if(d.id){
+ orbitHz=d.orbitHz===60?60:30;nextPose=0
  spaceID=d.id;spaceSend({op:'join',n:Number(sessionStorage.getItem('crew'))||0});spaceSend({op:'flight'})
  if(!oreBodies.length)for(let r of d.rocks){
  let g=group(s,r.x,r.y,r.z)
@@ -96,6 +98,22 @@ function connectedSpace(){
  let b=new C.Body({position:new C.Vec3(r.x,r.y,r.z),shape:new C.Sphere(r.r*.87)})
  sim.addBody(b);oreBodies.push({g,r,b})}
  return}
+ if(d.orbitMotion!==undefined){
+ if(!orbitActive)return
+ for(const [id,x,y,z,version,rotation,pitch,fire] of d.ships){
+ const m=remoteShips.get(id)
+ if(!m||m.version!==version)continue
+ m.to.set(x/100,y/100,z/100);m.firing=fire
+ if(Array.isArray(rotation))m.orientation.fromArray(rotation)
+ else m.orientation.setFromEuler(new T.Euler(pitch||0,-rotation,0,'YXZ'))
+ }
+ for(const [id,x,y,z,hp,lock,shot] of d.guards){
+ const m=remoteShips.get(id)
+ if(!m?.patrol)continue
+ m.to.set(x/100,y/100,z/100);m.hp=hp;m.lock=lock;m.shot=shot?vec(...shot):null
+ }
+ return
+ }
  if(!d.fleet)return
  let refresh=false
  if(d.surface)for(const [i,[left,owner,bin]] of d.surface.entries()){
@@ -175,9 +193,13 @@ function mineSpace(e){
  sendPosition(piloting?core.m.position:eye)
  spaceSend({op:'mine',node});mineAt=performance.now()+750;return true}
  function orbitalFrame(t,center){
- if(!orbitalWS||!orbitActive||t-lastMsg<1000/30)return
- lastMsg=t
+ if(!orbitalWS||!orbitActive)return
+ if(t>=nextPose){
+ nextPose=Math.max(nextPose+1000/orbitHz,t)
  sendPosition(center)
+ }
+ if(t-lastMsg<1000/30)return
+ lastMsg=t
  miningStatus=''
  const {best,d:range}=closestVein(center)
  if(range<75){

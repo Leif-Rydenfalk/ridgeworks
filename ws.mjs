@@ -8,10 +8,12 @@ const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const OP = { cont: 0, text: 1, bin: 2, close: 8, ping: 9, pong: 10 };
 
 // Shared snapshots are immutable until every socket has flushed its write queue.
-export function binaryFrame(data){
+export function binaryFrame(data){ return sharedFrame(data, OP.bin) }
+export function textFrame(text){ return sharedFrame(Buffer.from(text,'utf8'), OP.text) }
+function sharedFrame(data, opcode){
  const n=data.byteLength,offset=n<126?2:n<65536?4:10
  const bytes=Buffer.allocUnsafe(offset+n)
- bytes[0]=0x80|OP.bin
+ bytes[0]=0x80|opcode
  bytes[1]=offset===2?n:offset===4?126:127
  if(offset===4)bytes.writeUInt16BE(n,2)
  if(offset===10)bytes.writeBigUInt64BE(BigInt(n),2)

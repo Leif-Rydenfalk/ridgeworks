@@ -30,13 +30,20 @@ async function until(fn,label){
  for(let i=0;i<480;i++){if(fn())return;await pause(25)}
  throw Error('Timed out waiting for '+label)
 }
-async function connect(legacy=!!process.env.RIDGE_LEGACY){
- let ws=new WebSocket(origin.replace('http','ws')+(legacy?'/mp':'/mp?patch'),{headers:{Origin:origin}})
+async function connect(legacy=!!process.env.RIDGE_LEGACY,fastOrbit=false){
+ let ws=new WebSocket(origin.replace('http','ws')+(fastOrbit?'/mp?patch&orbit':legacy?'/mp':'/mp?patch'),{headers:{Origin:origin}})
  let c={ws,deltas:0,frames:0,bytes:0,gaps:[],send:(op,data={})=>ws.send(JSON.stringify({op,...data}))}
  ws.binaryType='arraybuffer';clients.push(c)
  ws.onmessage=({data})=>{
  const d=typeof data==='string'?JSON.parse(data):unpackMotion(data,c.snap)
  if(d.id){c.id=d.id;c.rocks=d.rocks;c.motionHz=d.motionHz;c.controls=d.controls}
+ if(d.orbitMotion!==undefined){
+ assert.ok(fastOrbit&&c.snap?.fleet,'fast poses require a subscribed pilot and an initial fleet')
+ assert.ok(!d.surface&&!d.yard&&!d.remaining)
+ c.fast??=[]
+ c.fast.push({...d,baseline:c.snap.fleet})
+ return
+ }
  if(d.private)c.inventory=(c.inventory||0)+1
  if(Number.isInteger(d.route))c.route=d.route
  if(d.correct)c.correction=d.correct
@@ -103,7 +110,7 @@ try{
  }
  console.log('PASS simultaneous legacy and binary distant rosters')
  await stop();await start('midgame')
- const pilot=await connect(),mate=await connect()
+ const pilot=await connect(),mate=await connect(false,true)
  await until(()=>pilot.snap&&mate.snap,'midgame')
  const mode=(c)=>c.snap.people.find(row=>row[0]===c.id)[7]
  assert.equal(mode(pilot),0)
@@ -184,6 +191,22 @@ try{
  await until(()=>mate.designs?.has(pilot.id)&&mate.snap.fleet.find(q=>q[0]===pilot.id)[8]===1,'replicated ship')
  assert.deepEqual(mate.designs.get(pilot.id).cells,cells)
  assert.deepEqual(mate.snap.fleet.find(q=>q[0]===pilot.id)[7],pose.q)
+ const firstFast=mate.fast?.length||0,firstFull=mate.frames
+ const began=performance.now()
+ for(let i=1;i<=40;i++){
+ pilot.send('pose',{...pose,x:3+i*.05})
+ await pause(25)
+ }
+ const seconds=(performance.now()-began)*.001
+ const stream=mate.fast.slice(firstFast)
+ const extraHz=stream.length/seconds,actualHz=extraHz+(mate.frames-firstFull)/seconds
+ assert.ok(extraHz>30&&actualHz>40,'extra ship samples between full frames')
+ assert.ok(stream.every(d=>d.ships.some(([id,x,y,z,v,q])=>id===pilot.id&&x>=300&&x<=500&&y===600&&z===-400&&v===1&&q[1]===.6)))
+ assert.ok(stream.some(d=>d.ships.find(row=>row[0]===pilot.id)[1]>Math.round(100*d.baseline.find(row=>row[0]===pilot.id)[2])),'movement delivered before next full frame')
+ pilot.send('pose',pose)
+ await until(()=>mate.snap.fleet.find(q=>q[0]===pilot.id)[2]===3,'return after flight sample')
+ assert.ok(!pilot.fast)
+ console.log('PASS nearby flight stream',actualHz.toFixed(1),'updates/s including',extraHz.toFixed(1),'additional samples/s with legacy pilot')
  pilot.send('pose',{...pose,x:7010})
  await until(()=>pilot.correction,'visible edge correction')
  assert.deepEqual(pilot.correction,[3,6,-4])
@@ -244,6 +267,8 @@ try{
  const surveyor=await connect()
  surveyor.send('flight')
  await until(()=>surveyor.snap?.surface?.length===33,'surface sharing')
+ // Keep the exact inventory assertions clear of the six-second production tick.
+ await until(()=>surveyor.snap.t%6<3&&newcomer.snap.t===surveyor.snap.t,'synchronized stock before production')
  const worlds=systemLayout(),sites=surfaceSites(worlds)
  advanceSites(sites,worlds,surveyor.snap.t)
  const vein=sites[0]
@@ -267,7 +292,7 @@ try{
  await until(()=>returning.snap?.surface?.[0]?.[2]>0,'restored working drill')
  assert.deepEqual(returning.snap.surface[0],[44,0,1])
  console.log('PASS shared vein, concurrent drill order billed once, saved production')
- const wing=await connect()
+ const wing=await connect(false,true)
  wing.send('flight')
  await until(()=>wing.snap?.fleet,'second pilot in orbit')
  advanceSites(sites,worlds,returning.snap.t)
@@ -279,6 +304,8 @@ try{
  const foe=v=>v.snap.patrols?.find(q=>q[0]==='patrol-1-0')
  await until(()=>foe(wing)?.[5]&&foe(returning)?.[5],'shared patrol charge')
  assert.equal(foe(wing)[5],foe(returning)[5])
+ await until(()=>wing.fast?.some(d=>d.guards.some(row=>row[0]==='patrol-1-0'&&row[5]&&row[6])),'fast patrol warning and aim')
+ assert.ok(!returning.fast)
  function fire(v){
  const [,x,y,z]=foe(v)
  const d=Math.hypot(x-landing.x,y-landing.y,z-landing.z)

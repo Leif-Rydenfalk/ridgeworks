@@ -111,15 +111,28 @@ const scenario=`
  location.host='test.invalid'
  connectedSpace()
  let packet=data=>socket.onmessage({data:JSON.stringify(data)})
- let hello={id:8,rocks:[{x:300,y:50,z:0,r:12}]}
+ let hello={id:8,orbitHz:60,rocks:[{x:300,y:50,z:0,r:12}]}
  let fleetPacket={t:240,crystal:15,remaining:[22],yard:{count:0},fleet:[[8,0,0,2,0,0,100]]}
  packet(hello);packet(fleetPacket)
+ const other=[9,0,3,4,5,0,100,null,0]
+ packet({...fleetPacket,fleet:[...fleetPacket.fleet,other]})
+ const yardBeforePose=sharedYard
+ packet({orbitMotion:240.02,guards:[],ships:[[9,312,458,594,0,.3],[10,0,0,0,1,0]]})
+ assert.deepEqual(remoteShips.get(9).to.toArray(),[3.12,4.58,5.94])
+ assert.ok(!remoteShips.has(10)&&sharedYard===yardBeforePose&&spaceOre===15&&oreBodies[0].left===22)
+ packet({orbitMotion:240.04,guards:[],ships:[[9,0,0,0,1,[0,0,0,1]]]})
+ assert.equal(remoteShips.get(9).to.x,3.12,'newer layouts wait for a complete frame')
+ assert.equal(orbitHz,60)
+ console.log('PASS orbital motion preserves ship designs, yard and asteroid inventory')
  const sight=core.m.position.clone().add(vec(0,0,-45))
  const contact=['patrol-1-0',...sight.toArray(),36,spaceID,core.m.position.toArray(),1]
  packet({...fleetPacket,patrols:[contact]})
  glidePeers(.016,core.m.position)
  const foe=closePatrol(core.m.position)
  assert.ok(foe?.beam.visible&&foe.hp===36)
+ packet({orbitMotion:240.05,ships:[],guards:[[contact[0],234,456,-111,18,0,null]]})
+ assert.equal(foe.hp,18);assert.equal(foe.to.z,-1.11);assert.equal(foe.shot,null)
+ packet({...fleetPacket,patrols:[contact]})
  const lumen=planets[2],pole=tv(lumen.b.position).addScaledVector(up,lumen.r+10)
  const opposite=tv(lumen.b.position).addScaledVector(up,-lumen.r-10)
  packet({...fleetPacket,patrols:[['patrol-1-0',...opposite.toArray(),36,0,null,1]]})
