@@ -340,9 +340,9 @@ const clouds=group(s),heavens=group(s)
  }}
  batch(frame)
  g.beacon=group(g)
- cyl(g.beacon,0x2efcc3,0,top*.7+.91,0,.14,.23)
+ cyl(g.beacon,0x2efcc3,0,top*.7+.91,-.8,.14,.23)
  g.cargo=group(g)
- for(let i=0;i<b.design.contacts.length;i++)box(g.cargo,0xab632b,(i%2-.5)*.32,top*.7+.94+Math.floor(i/4)*.34,.42+Math.floor(i%4/2)*.34,.31,.31,.56)
+ for(let i=0;i<b.design.contacts.length;i++)box(g.cargo,0xab632b,(i%2-.5)*.32,(b.design.rack??top*.7+.94)+Math.floor(i/4)*.34,(Math.floor(i%4/2)-.5)*.58,.31,.31,.56)
  }
  const island=world.islands[b.island],dx=x-g.position.x,dz=z-g.position.z
  g.position.set(x,y,z);g.rotation.set(pitch,-r,roll,'YXZ')

@@ -100,11 +100,11 @@ export function roverSpec(plan,feedback={},legacy=false){
  }}
  if(frame.size+hubs.size+wheels.length!==blocks.size)return fail('Weld all body parts to the Core.')
  const cells=[...blocks.values()]
- let mx=0,mz=0,ix=0,iz=0,radius=0
+ let mx=0,my=0,mz=0,ix=0,iz=0,radius=0
  for(const [x,y,z,k] of cells){
  if(Math.abs(x-cx)>3||Math.abs(z-cz)>4||y<base||y>base+5)return fail('Keep the chassis within 7 × 9 blocks and six blocks high.')
  const dx=(x-cx)*.7,dz=(z-cz)*.7,kg=partMass[k]
- mx+=kg*dx;mz+=kg*dz;ix+=kg*dx*dx;iz+=kg*dz*dz
+ mx+=kg*dx;my+=kg*((y-base)*.7+.35);mz+=kg*dz;ix+=kg*dx*dx;iz+=kg*dz*dz
  radius=Math.max(radius,Math.hypot(dx,dz)+.36)
  }
  mx/=mass;mz/=mass
@@ -117,7 +117,7 @@ export function roverSpec(plan,feedback={},legacy=false){
  }
  if(!legacy&&(Math.abs(mz)>=(max-min)*.35||Math.abs(mx)>=support))return fail('Move the weight inside the wheelbase.')
  const count=wheels.length
- return {circuit:cells.some(q=>q[3]===8||q[3]>=16),switchable:cells.some(q=>q[3]===16),cells,contacts,origin:[cx,base,cz],mass,mx,mz,
+ return {circuit:cells.some(q=>q[3]===8||q[3]>=16),switchable:cells.some(q=>q[3]===16),cells,contacts,origin:[cx,base,cz],mass,mx,my:my/mass,mz,rack:Math.max(...cells.map(row=>row[1]-base))*.7+.94,
  rollInertia:Math.max(.4,ix/mass-mx*mx+.65),pitchInertia:Math.max(.4,iz/mass-mz*mz+.65),
  axleMean:contacts.reduce((sum,q)=>sum+q[1]*.7,0)/count,radius,capacity:count*6,wood:Math.max(4,plan.length-count*2),iron:count+2+weights*2}
 }
@@ -172,14 +172,15 @@ function motors(p,dt,ground,blocked,c,s){
  return net.wheels
 }
 export function driveRover(p,dt,gas,turn,ground,blocked){
- const b=p.hull,design=b.design,m=design.mass+loadSize(b)*2
+ const b=p.hull,design=b.design,cargo=loadSize(b),m=design.mass+cargo*2
  const count=design.contacts.length,share=design.mass/m
  const mx=design.mx*share,mz=design.mz*share
- let baseline=0
+ let compression=0,baseline=0
  const c=Math.cos(p.bearing),s=Math.sin(p.bearing)
  const wheels=design.circuit?motors(p,dt,ground,blocked,c,s):null
  let wheelIndex=0,traction=0,differential=0
- let speed=p.vx*s-p.vz*c,lift=0,torque=0,bank=0,grade=0,grip=0
+ const speed=p.vx*s-p.vz*c,slip=p.vx*c+p.vz*s
+ let lift=0,torque=0,bank=0,grade=0,grip=0
  const state=p.ride??={pitch:0,roll:0}
  for(const [x,z,mode] of design.contacts){
  wheelIndex++
@@ -193,6 +194,7 @@ export function driveRover(p,dt,gas,turn,ground,blocked){
  if(travel>0)continue
  const rate=p.vy+(dx-mx)*state.roll-(dz-mz)*state.pitch
  const force=Math.max(0,-travel*[2400,360,700,1320][mode]-rate*[190,72,104,145][mode]+Math.max(0,-.29-travel)*5400)
+ compression+=force*(height-p.y)
  lift+=force;torque-=(dz-mz)*force;bank+=(dx-mx)*force
  const contact=Math.min(1,force/(m*9.81/count))/count
  grip+=contact
@@ -201,18 +203,30 @@ export function driveRover(p,dt,gas,turn,ground,blocked){
  differential+=contact*Math.sign(dx)
  }
  }
+ // Resolve tyre impulses in the current chassis axes. A turn changes
+ // orientation, but only road forces can redirect the centre of mass.
+ const drive=gas&&traction?gas*112.5*count*traction:-grip*Math.max(-150*count,Math.min(150*count,speed*m*6))
+ const corner=-slip*m*grip*15
+ const demand=Math.hypot(drive,corner)
+ const scale=demand?Math.min(1,1.1*lift/demand):0
+ const forward=drive*scale,side=corner*scale
+ // Four six-unit crates fit per layer on the roof rack.
+ const centre=(design.my??.7)*share+((design.rack??.7)*cargo+.34*Math.max(0,cargo-24))*2/m
+ const arm=Math.max(.1,centre-(lift?compression/lift:0))
+ torque+=arm*forward;bank+=arm*side
+ const accel=forward/m-9.81*grade/baseline*grip
+ const drag=1/(1+dt*(.06+.05*Math.hypot(p.vx,p.vz)))
+ p.vx=(p.vx+dt*(s*accel+c*side/m))*drag
+ p.vz=(p.vz+dt*(-c*accel+s*side/m))*drag
  p.vy+=(lift/m-9.81)*dt;p.y+=p.vy*dt
  state.pitch+=(torque/(m*design.pitchInertia)-state.pitch*2)*dt
  state.roll+=(bank/(m*design.rollInertia)-state.roll*2)*dt
  p.pitch=Math.max(-.8,Math.min(.8,p.pitch+state.pitch*dt))
  p.roll=Math.max(-.8,Math.min(.8,p.roll+state.roll*dt))
- const drive=gas&&traction?gas*112.5*count*traction:-grip*Math.max(-150*count,Math.min(150*count,speed*m*6))
- speed+=dt*(drive/m-9.81*grade/baseline*grip-speed*(.06+.05*Math.abs(speed)))
  const yawRate=Math.min(2.3,1.85*Math.sqrt(3/(design.rollInertia+design.pitchInertia)))
  const pull=wheels&&b.powered<count?-gas*differential:0
  p.spin+=(yawRate*(turn*traction+pull)-p.spin*grip)*Math.min(1,dt*7)
  p.bearing=(p.bearing+p.spin*dt)%(Math.PI*2)
- p.vx=Math.sin(p.bearing)*speed;p.vz=-Math.cos(p.bearing)*speed
  const x=p.x+p.vx*dt,z=p.z+p.vz*dt
  if(ground(x,z)<.28||blocked(x,z)){p.vx=p.vz=0;return}
  p.x=x;p.z=z

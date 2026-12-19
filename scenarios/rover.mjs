@@ -6,6 +6,37 @@ const p=make(0)
 p.y=2.3;p.vy=-4
 driveRover(p,1/60,1,1,flat,clear)
 assert.ok(p.vy < -4&&p.z===0&&p.spin===0)
+function drift(hz){
+ const jump=make(0)
+ Object.assign(jump,{y:8,vx:3,vz:-4,spin:2})
+ for(let i=0;i<hz/2;i++)driveRover(jump,1/hz,1,1,flat,clear)
+ assert.ok(Math.abs(jump.bearing-1)<1e-8&&jump.y>6)
+ assert.ok(Math.abs(4*jump.vx+3*jump.vz)<1e-8,'free spin cannot redirect a jump')
+ const skid=make(0)
+ for(let i=0;i<hz;i++)driveRover(skid,1/hz,0,0,flat,clear)
+ skid.vx=8
+ driveRover(skid,1/hz,1,1,flat,clear)
+ const drag=1+.46/hz
+ assert.ok(Math.hypot(skid.vx*drag-8,skid.vz*drag)*hz<=1.1*9.82,'shared friction budget')
+ for(let i=1;i<hz/4;i++)driveRover(skid,1/hz,1,1,flat,clear)
+ assert.ok(skid.x>1&&skid.vx>3&&skid.vx<7&&skid.roll<0)
+ return skid.x
+}
+const reference=drift(240)
+for(const hz of [60,120])assert.ok(Math.abs(drift(hz)-reference)<.05)
+console.log('PASS airborne momentum, friction circle, lateral load transfer and skid convergence')
+function sway(high,load=0){
+ const q=make(load)
+ const plan=trailPlan()
+ plan.push([0,2,1,high?0:13],[0,3,1,high?13:0])
+ q.hull.design=roverSpec(plan)
+ for(let i=0;i<240;i++)driveRover(q,1/120,0,0,flat,clear)
+ q.vx=5
+ for(let i=0;i<12;i++)driveRover(q,1/120,0,0,flat,clear)
+ return Math.abs(q.roll)
+}
+assert.ok(sway(true)>sway(false),'raising the same ballast increases roll')
+assert.ok(sway(false,24)>sway(false),'roof cargo increases roll')
 const aircraft={x:0,y:12,z:-1}
 const crews=[{built:[],hulls:[aircraft]}]
 assert.ok(!roverObstacles(p,crews)(0,-.1))
