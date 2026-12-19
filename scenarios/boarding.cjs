@@ -24,6 +24,14 @@ async function main(){
  await page.locator('#atlasbtn').click()
  await page.locator('#atlas button').filter({hasText:'Lumen · Guarded'}).click()
  await page.locator('#patrol-guide').waitFor({timeout:360000})
+ await press('x')
+ const framed=page.locator('#patrol-guide[data-focus="locked"][data-onscreen="true"]')
+ await framed.waitFor()
+ await page.mouse.move(515,345);await page.mouse.down()
+ await page.mouse.move(565,355,{steps:3});await page.mouse.up()
+ await page.locator('#patrol-guide[data-focus="free"]').waitFor()
+ await press('x');await framed.waitFor()
+ await page.waitForTimeout(650)
  await shot('patrol')
  await page.keyboard.down('e')
  try{await page.locator('#panel').filter({hasText:'Kills 1'}).waitFor({timeout:45000})}
@@ -31,7 +39,7 @@ async function main(){
  await page.locator('#patrol-guide').waitFor({state:'hidden'})
  await shot('victory')
  assert.deepEqual(errors,[])
- console.log('PASS guarded chart, piloted flight to Lumen and shared patrol defense')
+ console.log('PASS guarded chart, orbit camera lock, drag takeover, reacquisition and shared patrol defense')
  return
  }
  if(process.env.RIDGE_BELT){

@@ -34,6 +34,7 @@ function remoteModel(n,version){
  return m
 }
 function forget(n,m){
+ if(m===tracked)releaseCamera()
  if(m.patrol)m.children[0].geometry.dispose()
  s.remove(m,m.beam);m.beam.geometry.dispose();m.beam.material.dispose();remoteShips.delete(n)
 }
@@ -159,8 +160,9 @@ function mineSpace(e){
  let ray=new T.Raycaster()
  let point=document.pointerLockElement?new T.Vector2():new T.Vector2(e.clientX/innerWidth*2-1,1-e.clientY/innerHeight*2)
  ray.setFromCamera(point,cam)
- const patrol=ray.intersectObjects([...remoteShips.values()].filter(m=>m.patrol&&clearShot(piloting?core.m.position:eye,m)),true)[0]
- if(patrol&&patrol.distance<295){
+ const origin=piloting?core.m.position:eye
+ const patrol=ray.intersectObjects([...remoteShips.values()].filter(m=>m.patrol&&m.to.distanceToSquared(origin)<295**2&&clearShot(origin,m)),true)[0]
+ if(patrol){
  shoot(patrol.object.parent);return true}
  const surface=ray.intersectObjects(veins.filter(r=>r.ore.visible).map(r=>r.ore),true)[0]
  if(surface&&surface.distance<40){
@@ -591,6 +593,10 @@ function clearShot(center,m){
  return !body||!hitSegment(center,m.to,tv(body.b.position),body.r-.5)
 }
 function closePatrol(center){
+ if(tracked){
+ if(tracked.to.distanceToSquared(center)<295**2&&clearShot(center,tracked))return tracked
+ releaseCamera()
+ }
  let nearest=null,range=295
  for(const m of remoteShips.values())if(m.patrol){
  const d=m.to.distanceTo(center)
@@ -656,6 +662,7 @@ function battle(dt){
 
  let running=false,piloting=false,jet=false,overhead=false,tool=0,dir=0,channel=0,reverse=false,sw=false,seen=false,brake=false,simTime=0
  const eye=vec(5.7,2.25,6.9),vel=vec(),normal=up.clone(),aim=vec(-.73,-.056,-1).normalize(),target=vec(0,1,0)
+ let tracked=null,leveling=false,shoulder=vec(),lean=vec(),followDistance=14
  let az=.53,elev=.75,zoom=14,down=null,pointer=new T.Vector2(),previewBlock,mark,core,ship,rootGroup,planetTime=0
  const hand=group(cam)
  s.add(cam)
@@ -752,6 +759,7 @@ const xyz=p=>vec(p.x,p.y+.5,p.z),axis=p=>axes[p.d],neighbor=(p,v)=>map.get([p.x+
  ui()
  }
  function stop(){
+ releaseCamera(true)
  hold=null;trip=null;flightMode='assist';running=false;piloting=false;ship=null;resetCombat();resetFleet();core=null
  for(let h of hinges)sim.removeConstraint(h)
  for(let b of items)sim.removeBody(b)
@@ -851,6 +859,7 @@ const xyz=p=>vec(p.x,p.y+.5,p.z),axis=p=>axes[p.d],neighbor=(p,v)=>map.get([p.x+
  let trip=null,hold=null
  function navigate(body){
  if(!piloting)return toast('Pilot a ship with F first')
+ releaseCamera()
  flightSetting('assist');keys.clear()
  trip={body,stage:0}
  if(!overhead)changeView()
@@ -1062,6 +1071,7 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  function turn(){dir=(dir+1)%6;hideGhost();ui()}
  function trigger(){if(tool===15)springMode=(springMode+1)%4;else channel=(channel+1)%signals.length;ui()}
  function pilot(){
+ releaseCamera(true)
  if(piloting){
  const [body,h]=nearest(tv(ship.position))
  if(h<65&&body.r>40){
@@ -1076,7 +1086,7 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  if(!ship?.mass||![...map.values()].some(p=>p.b===ship&&p.k===2))return toast('Connect engines to a Core and remove anchors')
  hold=null;piloting=true;overhead=false;jet=false;aim.copy(front).applyQuaternion(ship.quaternion);normal.copy(up).applyQuaternion(ship.quaternion);ui()
  }
- function changeView(){overhead=!overhead;document.exitPointerLock?.();if(overhead){target.copy(piloting?core.m.position:eye.length()<16?vec(0,1,0):eye);zoom=14}hideGhost();ui()}
+ function changeView(){releaseCamera(true);overhead=!overhead;document.exitPointerLock?.();if(overhead){target.copy(piloting?core.m.position:eye.length()<16?vec(0,1,0):eye);zoom=14}hideGhost();ui()}
  function guide(){document.exitPointerLock?.();keys.clear();$('menu').hidden=!$('menu').hidden}
  function toggleJet(){if(piloting)return pilot();jet=!jet;ui();toast(jet?'Jetpack • Space lifts, Shift boosts':'Walking')}
  $('manual').onclick=$('back').onclick=guide;$('bird').onclick=changeView;$('launch').onclick=()=>running?stop():start();$('buildmode').onclick=toggleJet
@@ -1128,8 +1138,98 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  else return toast('Aim at a block face or the building pad')
  persist();hideGhost()
  }
+ function releaseCamera(reset=false){
+ if(tracked){zoom=followDistance;tracked=null}
+ if(reset){lean.set(0,0,0);leveling=false}
+ }
+ function toggleTracking(){
+ if(tracked){releaseCamera();return}
+ if(!piloting||!orbitActive)return
+ const foe=closePatrol(core.m.position)
+ if(!foe)return toast('No visible patrol within 295 m')
+ if(!overhead)changeView()
+ tracked=foe;leveling=true
+ followDistance=zoom;zoom=T.MathUtils.clamp(zoom,12,48)
+ shoulder.copy(up)
+ }
+ function orbitCamera(center,dt){
+ const boom=vec(Math.sin(az)*Math.cos(elev),Math.sin(elev),Math.cos(az)*Math.cos(elev))
+ if(tracked)closePatrol(center)
+ const foe=tracked
+ const blend=1-Math.exp(-dt*10)
+ const [planet,height]=nearest(center)
+ const radial=center.clone().sub(tv(planet.b.position)).normalize()
+ let distance=zoom
+ // Limit the downward component of the camera arm to keep its entire
+ // length above the planet's tangent plane, including during a drag.
+ function clearSurface(v,length){
+ const floor=T.MathUtils.clamp((1.2-height)/length,-1,.95)
+ if(v.dot(radial)>=floor)return
+ v.projectOnPlane(radial)
+ if(v.lengthSq()<1e-6)v.copy(Math.abs(radial.x)<.9?vec(1):up).projectOnPlane(radial)
+ v.setLength(Math.sqrt(1-floor*floor)).addScaledVector(radial,floor)
+ }
+ const shift=vec()
+ if(foe){
+ const line=foe.position.clone().sub(center),range=line.length()
+ if(range<.1){releaseCamera();return orbitCamera(center,dt)}
+ line.normalize()
+ // Transport the previous shoulder across vertical passes so looking
+ // straight down at an interceptor does not flip the orbit by 180 degrees.
+ shoulder.projectOnPlane(line)
+ if(shoulder.lengthSq()<.01)shoulder.copy(Math.abs(line.z)<.9?front:vec(1)).projectOnPlane(line)
+ shoulder.normalize()
+ const desired=line.clone().multiplyScalar(-.84).addScaledVector(shoulder,.54).normalize()
+ // Increasing the distance also changes the angle allowed by the ground.
+ // Find a length that fits both sightlines after applying that constraint.
+ const half=Math.atan(Math.tan(cam.fov*Math.PI/360)*Math.min(1,cam.aspect))
+ const slope=Math.tan(half*1.25),probe=vec()
+ function fits(length){
+ probe.copy(desired);clearSurface(probe,length)
+ const cosine=T.MathUtils.clamp(-probe.dot(line),-1,1)
+ return length>=range*(Math.sqrt(1-cosine*cosine)/slope-cosine)
+ }
+ let fit=zoom
+ if(!fits(zoom)){
+ let lo=zoom;fit=range*(1+1/slope)
+ for(let i=0;i<10;i++){
+ const mid=(lo+fit)*.5
+ if(fits(mid))fit=mid;else lo=mid
+ }}
+ followDistance+=(fit-followDistance)*blend
+ distance=followDistance
+ clearSurface(desired,distance)
+ const swing=new T.Quaternion().setFromUnitVectors(boom,desired)
+ boom.applyQuaternion(new T.Quaternion().slerp(swing,blend))
+ }
+ if(piloting)clearSurface(boom,distance)
+ az=Math.atan2(boom.x,boom.z);elev=Math.asin(T.MathUtils.clamp(boom.y,-1,1))
+ cam.position.copy(center).addScaledVector(boom,distance)
+ if(foe){
+ const toward=foe.position.clone().sub(cam.position).normalize()
+ if(toward.dot(boom)<0)shift.copy(toward).add(boom).multiplyScalar(.5)
+ }
+ lean.lerp(shift,blend)
+ const focus=center.clone().addScaledVector(lean,distance)
+ cam.up.copy(up)
+ if(leveling){
+ // Carry the current screen vertical through the pole, then ease back
+ // toward the horizon when it becomes well defined again.
+ const view=focus.clone().sub(cam.position).normalize()
+ const vertical=up.clone().projectOnPlane(view)
+ cam.up.applyQuaternion(cam.quaternion).projectOnPlane(view)
+ if(cam.up.lengthSq()<1e-6)cam.up.copy(Math.abs(view.x)<.9?vec(1):up).projectOnPlane(view)
+ cam.up.normalize()
+ if(vertical.lengthSq()>.02){
+ const roll=Math.atan2(cam.up.clone().cross(vertical).dot(view),cam.up.dot(vertical))
+ cam.up.applyAxisAngle(view,T.MathUtils.clamp(roll,-dt*2.4,dt*2.4))
+ if(!foe&&Math.abs(roll)<.001)leveling=false
+ }
+ }
+ cam.lookAt(focus)
+ }
  function look(dx,dy){
- if(overhead){az-=dx*.006;elev=T.MathUtils.clamp(elev+dy*.006,.16,1.54)}
+ if(overhead){releaseCamera();az-=dx*.006;elev=T.MathUtils.clamp(elev+dy*.006,piloting?-1.54:.16,1.54)}
  else{aim.applyAxisAngle(normal,-dx*.003)
  let pitch=Math.asin(T.MathUtils.clamp(aim.dot(normal),-1,1))
  aim.applyAxisAngle(aim.clone().cross(normal).normalize(),T.MathUtils.clamp(pitch-dy*.003,-1.52,1.52)-pitch).normalize()}
@@ -1143,12 +1243,12 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  let dx=e.clientX-down.x,dy=e.clientY-down.y
  if(!down.moved&&Math.hypot(dx,dy)<4)return
  down.moved=true;down.x=e.clientX;down.y=e.clientY
- if(overhead&&down.b!==0)target.addScaledVector(vec(Math.cos(az),0,-Math.sin(az)),-dx*zoom*.0014).addScaledVector(vec(Math.sin(az),0,Math.cos(az)),-dy*zoom*.0014)
+ if(overhead&&down.b!==0&&!piloting)target.addScaledVector(vec(Math.cos(az),0,-Math.sin(az)),-dx*zoom*.0014).addScaledVector(vec(Math.sin(az),0,Math.cos(az)),-dy*zoom*.0014)
  else look(dx,dy)
  }
  canvas.onpointerup=e=>{let old=down;down=null;if(old&&!old.moved){if(running){if(old.b===0&&!mineSpace(e))shoot()}else edit(old.b===2)}}
  canvas.onpointerleave=()=>{};canvas.onpointercancel=()=>down=null;canvas.ondblclick=null
- canvas.onwheel=e=>{e.preventDefault();if(!overhead&&!e.ctrlKey){look(e.deltaX,e.deltaY);return}if(overhead)zoom=T.MathUtils.clamp(zoom*Math.exp(e.deltaY*.001),4,piloting?1800:95);else if(!running)choose((tool+24+Math.sign(e.deltaY))%24)}
+ canvas.onwheel=e=>{e.preventDefault();if(!overhead&&!e.ctrlKey){look(e.deltaX,e.deltaY);return}if(overhead)zoom=T.MathUtils.clamp(zoom*Math.exp(e.deltaY*.001),tracked?10:4,tracked?60:piloting?1800:95);else if(!running)choose((tool+24+Math.sign(e.deltaY))%24)}
  onkeydown=e=>{
  let k=e.key.toLowerCase();if([' ','enter','arrowup','arrowdown','arrowleft','arrowright'].includes(k))e.preventDefault()
  if(e.repeat)return
@@ -1169,6 +1269,7 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  else if(k==='y'){
  sendPosition(piloting?core.m.position:eye)
  spaceSend({op:'mine'});mineAt=performance.now()+750}}
+ if(k==='x'&&piloting&&scenario==='launch'){toggleTracking();return}
  if(k==='v')changeView()
  if(k==='j')toggleJet()
  if(k==='f')pilot()
@@ -1226,10 +1327,10 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  if(($('menu').hidden||orbitActive)&&!document.hidden){lag+=dt;while(lag>=1/120){tick(1/120);lag-=1/120}}
  const following=piloting||(overhead&&running&&ship&&(scenario==='trail'||hinges.some(h=>h instanceof Slide)))
  let center=following?core.m.position:eye
+ glidePeers(dt,center)
  if(overhead){
  if(following)target.copy(center)
- cam.position.set(Math.sin(az)*Math.cos(elev),Math.sin(elev),Math.cos(az)*Math.cos(elev)).multiplyScalar(zoom).add(target)
- cam.up.copy(up);cam.lookAt(target)
+ orbitCamera(target,dt)
  }else{cam.position.copy(eye);cam.up.copy(normal);cam.lookAt(eye.clone().add(aim))}
  cam.updateMatrixWorld();pickFace()
  let [near,h]=nearest(center)
@@ -1283,7 +1384,9 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  if(foe){
  const pt=foe.position.clone().project(cam)
  const off=pt.z>1||Math.abs(pt.x)>.85||Math.abs(pt.y)>.75
- marker.textContent=(off?(pt.x*(pt.z>1?-1:1)>0?'→ ':'← '):'')+'Patrol · '+Math.round(foe.to.distanceTo(center))+' m'
+ marker.dataset.onscreen=String(!off)
+ marker.dataset.focus=tracked?'locked':'free'
+ marker.textContent=(off?(pt.x*(pt.z>1?-1:1)>0?'→ ':'← '):'')+(tracked?'Tracking':'Patrol')+' · '+Math.round(foe.to.distanceTo(center))+' m'+(piloting?(tracked?' · X release':' · X track'):'')
  marker.style.left=(off?(pt.x*(pt.z>1?-1:1)>0?90:10):50+pt.x*50)+'%'
  marker.style.top=(off?50:Math.max(14,50-pt.y*50-6))+'%'
  }
@@ -1313,7 +1416,7 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  a.label.hidden=p.z>1||p.z< -1||Math.abs(p.x)>.92||Math.abs(p.y)>.8||d<100
  a.label.style.left=(p.x+1)*50+'%';a.label.style.top=(1-p.y)*50+'%';a.label.textContent=a.name+'  ·  '+(d/1000).toFixed(2)+' km'}
  }
- glidePeers(dt,center);orbitalFrame(t,center);renderer.render(s,cam);requestAnimationFrame(render)
+ orbitalFrame(t,center);renderer.render(s,cam);requestAnimationFrame(render)
  }
  requestAnimationFrame(render)
 }

@@ -126,13 +126,64 @@ const scenario=`
  assert.ok(!clearShot(pole,foe)&&!closePatrol(pole),'no targeting through Lumen')
  packet({...fleetPacket,patrols:[contact]})
  assert.equal(invaders.length,0)
+ const beforeAim=aim.clone(),beforeVelocity=tv(ship.velocity)
+ const focusKey=()=>{onkeydown({key:'x'});onkeyup({key:'x'})}
+ const at=core.m.position.clone()
+ if(!overhead)changeView()
+ zoom=1800
+ focusKey()
+ assert.ok(overhead&&tracked===foe)
+ orbitCamera(at,1/60)
+ assert.ok(cam.position.distanceTo(at)>1450&&cam.position.distanceTo(at)<1800)
+ const eased=cam.position.distanceTo(at)
+ focusKey();orbitCamera(at,1/60)
+ assert.ok(!tracked&&Math.abs(cam.position.distanceTo(at)-eased)<.001,'release holds distance')
+ zoom=14;focusKey()
+ function frameTarget(delta,center=at){
+ foe.position.copy(center).add(delta);foe.to.copy(foe.position)
+ for(let i=0;i<120;i++)orbitCamera(center,1/120)
+ cam.updateMatrixWorld()
+ for(const point of [center,foe.position]){
+ const p=point.clone().project(cam)
+ assert.ok(Math.abs(p.x)<.8&&Math.abs(p.y)<.8&&Math.abs(p.z)<1,'outside shot '+p.toArray()+' for '+delta.toArray())
+ }
+ assert.ok(tracked===foe)
+ }
+ frameTarget(vec(0,0,-45))
+ frameTarget(vec(-130,12,72))
+ frameTarget(vec(0,120,0),pole)
+ assert.ok(cam.position.distanceTo(lumen.b.position)>lumen.r+1)
+ const high=pole.clone().addScaledVector(up,260)
+ frameTarget(vec(0,-210,0),high)
+ // Sweep an entire vertical loop in continuous motion.
+ for(let i=1;i<=600;i++){
+ const angle=i*Math.PI/300
+ const lastRotation=cam.quaternion.clone()
+ foe.position.copy(high).add(vec(0,-210*Math.cos(angle),210*Math.sin(angle)))
+ foe.to.copy(foe.position)
+ orbitCamera(high,1/120);cam.updateMatrixWorld()
+ assert.ok(cam.quaternion.angleTo(lastRotation)<.08,'abrupt camera rotation at '+i)
+ const screen=foe.position.clone().project(cam)
+ assert.ok(Math.abs(screen.x)<.82&&Math.abs(screen.y)<.82&&screen.z<1,'tracked target escaped at '+i)
+ }
+ assert.ok(beforeAim.equals(aim)&&beforeVelocity.equals(tv(ship.velocity)))
+ const priorZoom=zoom
+ canvas.onwheel({preventDefault(){},deltaY:-100})
+ assert.ok(zoom<priorZoom&&tracked===foe)
+ look(20,-30);assert.ok(!tracked)
+ foe.to.copy(sight);foe.position.copy(sight)
+ focusKey();assert.equal(tracked,foe)
+ const closer=['patrol-2-0',...at.clone().add(vec(10,1,0)).toArray(),36,0,null,2]
+ packet({...fleetPacket,patrols:[contact,closer]})
+ assert.equal(closePatrol(at),foe,'hold target despite closer patrol')
+ console.log('PASS orbit framing, pole crossings, surface clearance, free look and stable target selection')
  const sent=[]
  socket.send=d=>sent.push(JSON.parse(d))
  nextShot=0;overhead=true;shoot()
  assert.ok(!sent.some(d=>d.op==='salvo'))
  shoot(null,true)
  assert.ok(sent.some(d=>d.op==='salvo'&&d.patrol===contact[0]&&d.dz<-.99))
- packet(fleetPacket);assert.ok(!closePatrol(core.m.position))
+ packet(fleetPacket);assert.ok(!tracked&&!closePatrol(core.m.position))
  overhead=false
  console.log('PASS shared interceptor mesh, warning line, orbit-view cannon salvo and removal')
  const emptyMass=ship.mass
