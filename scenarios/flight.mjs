@@ -94,6 +94,10 @@ const scenario=`
  pilot();assert.ok(hold&&!overhead&&jet)
  keys.add('w');run(55);keys.clear();run(60)
  assert.ok(closestVein(eye).d<7,'jetpack reaches deposit')
+ const rest=eye.clone().sub(tv(terra.b.position))
+ for(let i=0;i<720;i++){clockTarget=planetTime+.7;tick(1/120)}
+ clockTarget=null
+ assert.ok(eye.clone().sub(tv(terra.b.position)).distanceTo(rest)<.25,'clock correction keeps the hovering miner above the vein')
  assert.ok(tv(ship.position).sub(tv(terra.b.position)).distanceTo(hold.offset)<1,'unpiloted station keeping')
  orbitActive=true
  onkeydown({key:'y'});onkeyup({key:'y'})
@@ -114,6 +118,21 @@ const scenario=`
  let hello={id:8,orbitHz:60,rocks:[{x:300,y:50,z:0,r:12}]}
  let fleetPacket={t:240,crystal:15,remaining:[22],yard:{count:0},fleet:[[8,0,0,2,0,0,100]]}
  packet(hello);packet(fleetPacket)
+ {
+ const oldEye=eye.clone(),oldVelocity=vel.clone(),wasFlying=piloting
+ piloting=false
+ const offset=veins[0].g.position.clone().add(vec(0,5,0))
+ eye.copy(tv(terra.b.position)).add(offset)
+ packet({...fleetPacket,t:240.03})
+ assert.equal(planetTime,240,'small clock differences stay smooth')
+ packet({...fleetPacket,t:240.7})
+ assert.equal(planetTime,240.7,'fleet clock correction while hovering')
+ assert.ok(eye.distanceTo(trackAt(terra,240.7).add(offset))<.001)
+ assert.ok(closestVein(eye).d<7,'fleet correction preserves mining range')
+ packet(fleetPacket)
+ eye.copy(oldEye);vel.copy(oldVelocity);piloting=wasFlying
+ console.log('PASS fleet clock correction preserves miner position and reach')
+ }
  const other=[9,0,3,4,5,0,100,null,0]
  packet({...fleetPacket,fleet:[...fleetPacket.fleet,other]})
  const yardBeforePose=sharedYard

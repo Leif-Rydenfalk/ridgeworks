@@ -127,7 +127,9 @@ function connectedSpace(){
  r.rig.visible=owner>=0;r.ore.visible=owner<0&&left>0
  }
  let restored=!orbitActive
- if(restored||Math.abs(planetTime-d.t)>1)alignClock(d.t)
+ // EVA actions are checked against a moving site on the host. Carry the
+ // player with its planet before the clocks diverge by a walking stride.
+ if(restored||Math.abs(planetTime-d.t)>(piloting?1:.045))alignClock(d.t)
  const routes=y=>JSON.stringify(y?.haulers?.map(([id,node])=>[id,node]))
  if(routes(sharedYard)!==routes(d.yard))refresh=true
  orbitActive=true;spaceOre=d.crystal;sharedYard=d.yard;clockTarget=d.t
@@ -215,7 +217,7 @@ function mineSpace(e){
  guide.hidden=point.z>1||Math.abs(point.x)>.95||Math.abs(point.y)>.9
  guide.style.left=(1+point.x)*50+'%';guide.style.top=(1-point.y)*50+'%'
  guide.textContent=name
- miningStatus='<br>'+name+' · '+best.left+' left<br>'+(best.owner>=0?'Drill · '+best.bin+'/16 stored · K routes':piloting?'F · Exit to mine':range>7?'Approach within 7 m':'Y mine · U drill (2 steel + CPU)')
+ miningStatus='<br>'+name+' · '+best.left+' left<br>'+(best.owner>=0?'Drill · '+best.bin+'/16 stored · K routes':piloting?'F · Exit to mine':range>6.25?'Move closer · 6 m':'Y mine · U drill (2 steel + CPU)')
  return}
  $('ore-guide').textContent='◆ Crystal'
  const selected=trip?.body.deposit
@@ -994,7 +996,8 @@ const xyz=p=>vec(p.x,p.y+.5,p.z),axis=p=>axes[p.d],neighbor=(p,v)=>map.get([p.x+
  }
  function tick(dt){
  planetTime+=dt
- if(clockTarget!==null){clockTarget+=dt;planetTime+=T.MathUtils.clamp((clockTarget-planetTime)*dt*4,-.1*dt,.1*dt)}
+ let trim=0
+ if(clockTarget!==null){clockTarget+=dt;trim=T.MathUtils.clamp((clockTarget-planetTime)*dt*4,-.1*dt,.1*dt);planetTime+=trim}
  for(let a of bodies)if(a.rate){
  a.b.position.copy(trackAt(a,planetTime))
  let q=tv(a.b.position).sub(a.focus||home.base);a.b.velocity.set(a.rate*q.z,0,-a.rate*q.x)}
@@ -1009,6 +1012,9 @@ const xyz=p=>vec(p.x,p.y+.5,p.z),axis=p=>axes[p.d],neighbor=(p,v)=>map.get([p.x+
  let walk=forward.clone().multiplyScalar(+keys.has('w')-keys.has('s')).addScaledVector(right,+keys.has('d')-keys.has('a'))
  let vertical=+keys.has(' ')-keys.has('c')
  if(!vehicle){
+ // The jetpack cancels ordinary orbital velocity. Clock corrections are
+ // extra planet displacement, independent of the player's velocity.
+ if(trim&&near.rate&&near.r>40&&h<90)eye.addScaledVector(tv(near.b.velocity),trim)
  if(jet){
  let speed=keys.has('shift')?115:15
  if(speed===15&&scenario==='launch'&&h<22&&near!==home){

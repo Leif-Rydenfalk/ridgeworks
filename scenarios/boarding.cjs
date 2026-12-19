@@ -120,7 +120,7 @@ async function main(){
  await page.keyboard.down('w')
  try{await panel('Y mine')}finally{await page.keyboard.up('w')}
  await press('y')
- await panel('3 iron · 18 kg cargo')
+ await page.locator('#panel').filter({hasText:'3 iron · 18 kg cargo'}).waitFor({timeout:20000})
  await shot('sample')
  await press('f')
  await panel('Hold 3/4')
