@@ -45,7 +45,7 @@ async function until(fn,label){
  throw Error('Timed out waiting for '+label)
 }
 async function connect(legacy=!!process.env.RIDGE_LEGACY,fastOrbit=false,cookie){
- let ws=new WebSocket(origin.replace('http','ws')+(fastOrbit?(fastOrbit==='text'?'/mp?patch&orbit':'/mp?patch&orbit=2'):legacy?'/mp':'/mp?patch'),{headers:{Origin:origin,...(cookie?{Cookie:cookie}:{})}})
+ let ws=new WebSocket(origin.replace('http','ws')+(fastOrbit?(fastOrbit==='text'?'/mp?patch&orbit':'/mp?patch&orbit=2'):legacy?'/mp':process.env.RIDGE_WIDE?'/mp?patch':'/mp?patch=2'),{headers:{Origin:origin,...(cookie?{Cookie:cookie}:{})}})
  let c={ws,deltas:0,frames:0,bytes:0,gaps:[],send:(op,data={})=>ws.send(JSON.stringify({op,...data}))}
  ws.binaryType='arraybuffer';clients.push(c)
  ws.onmessage=({data})=>{

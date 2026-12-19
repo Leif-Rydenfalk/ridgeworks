@@ -116,7 +116,7 @@ export function packMotion(rows,metadata){
 }
 // Reliable, ordered sockets can refer to the previous list by slot until membership changes.
 // Compare quantized integers so a hundred small movements accumulate without drift.
-export function motionPatch(rows,prior,t,metadata=''){
+export function motionPatch(rows,prior,t,metadata='',short=false){
  const count=rows.length
  if(!prior||prior.length!==count)return null
  const tail=metadata?writer.encode(metadata):null
@@ -130,6 +130,22 @@ export function motionPatch(rows,prior,t,metadata=''){
  let mask=0
  const dx=Math.round(b[3]*1000)-Math.round(a[3]*1000)
  const dz=Math.round(b[5]*1000)-Math.round(a[5]*1000)
+ // The two heading flags are mutually exclusive in a regular row.
+ // Together they mark signed byte deltas for walking and gentle turns.
+ if(short&&(dx||dz)&&dx>=-128&&dx<=127&&dz>=-128&&dz<=127){
+ const dy=Math.round(b[4]*500)-Math.round(a[4]*500)
+ const yaw=Math.round(b[6]*4000),turn=yaw-Math.round(a[6]*4000)
+ if(dy>=-128&&dy<=127&&turn>=-128&&turn<=127&&Math.round(b[13]*4000)===yaw&&
+ b[2]===a[2]&&b[7]===a[7]&&b[10]===a[10]&&
+ Math.round(b[11]*4000)===Math.round(a[11]*4000)&&Math.round(b[12]*4000)===Math.round(a[12]*4000)&&
+ Math.round(a[8])===Math.round(b[8])&&Math.round(a[9])===Math.round(b[9])){
+ bytes[slot]=24|(dy?2:0)|(turn?4:0)
+ bytes[pos++]=dx;bytes[pos++]=dz
+ if(dy)bytes[pos++]=dy
+ if(turn)bytes[pos++]=turn
+ continue
+ }
+ }
  if(dx||dz){
  if(Math.abs(dx)>32767||Math.abs(dz)>32767)return null
  mask|=1;v.setInt16(pos,dx,true);v.setInt16(pos+2,dz,true);pos+=4}
@@ -160,6 +176,14 @@ function readPatch(view,count,previous,far){
  if(!mask){people[i]=row;continue}
  // Build the new pose directly, keeping previous rows immutable for interpolation.
  const b=people[i]=[row[0],row[1],row[2],row[3],row[4],row[5],row[6],row[7],row[8],row[9],row[10],row[11],row[12],row[13]]
+ if((mask&24)===24){
+ b[3]=(Math.round(row[3]*1000)+view.getInt8(pos++))/1000
+ b[5]=(Math.round(row[5]*1000)+view.getInt8(pos++))/1000
+ if(mask&2)b[4]=((Math.round(row[4]*500)+view.getInt8(pos++))<<16>>16)/500
+ if(mask&4)b[6]=((Math.round(row[6]*4000)+view.getInt8(pos++))<<16>>16)/4000
+ b[13]=b[6]
+ continue
+ }
  if(mask&1){
  b[3]=(Math.round(row[3]*1000)+view.getInt16(pos,true))/1000
  b[5]=(Math.round(row[5]*1000)+view.getInt16(pos+2,true))/1000;pos+=4}

@@ -759,8 +759,8 @@ function motionOnly(){
  const details=actors.haulers.length||actors.workers.length||actors.ships.length||actors.mobs.length?JSON.stringify(actors):''
  packet={rows,details,actors}
  cache.set(p.sent,packet)}
- const kind=p.patches?'patch':'full'
- packet[kind]??=binaryFrame((p.patches&&motionPatch(packet.rows,p.sent,t,packet.details))||packMotion(packet.rows,JSON.stringify({t,...packet.actors})))
+ const kind=p.short?'short':p.patches?'patch':'full'
+ packet[kind]??=binaryFrame((p.patches&&motionPatch(packet.rows,p.sent,t,packet.details,p.short))||packMotion(packet.rows,JSON.stringify({t,...packet.actors})))
  if(sock.sendFrame(packet[kind]))p.sent=packet.rows
  }}
 function landRow(x){
@@ -870,12 +870,12 @@ function broadcast(){
  const base=p.patches?p.sent:undefined
  if(!packet.variants.has(base))packet.variants.set(base,new Map())
  const variants=packet.variants.get(base)
- const variant=changed.join()+(refresh?'*':'')
+ const variant=(p.short?'!':'')+changed.join()+(refresh?'*':'')
  if(!variants.has(variant)){
  let more=changed.map(field=>',"'+field+'":'+packet.state[field]).join('')
  if(refresh&&!p.patches)more+=',"far":'+serialize(packet.far)
  const metadata=packet.motion.slice(0,-1)+more+'}'
- const movement=motionPatch(packet.near,base,t,metadata)||packMotion(packet.near,metadata)
+ const movement=motionPatch(packet.near,base,t,metadata,p.short)||packMotion(packet.near,metadata)
  variants.set(variant,{movement,frames:new Map()})}
  const item=variants.get(variant)
  let distant=null
@@ -1100,7 +1100,7 @@ attachWebSocket(server,{maxPayload:12288,onConnection(sock,req){
  if((req.headers.origin!==(process.env.RIDGE_ORIGIN||'http://'+host+':'+port)&&!(host==='127.0.0.1'&&!process.env.RIDGE_ORIGIN&&req.headers.origin==='http://localhost:'+port))||players.size>=512){sock.close(1008);return}
  const p=resume(profileKey(req))
  const options=new URL(req.url,'http://x').searchParams
- p.patches=options.has('patch');p.fastOrbit=options.has('orbit');p.compactOrbit=options.get('orbit')==='2';peers.set(p.id,sock)
+ p.short=options.get('patch')==='2';p.patches=options.has('patch');p.fastOrbit=options.has('orbit');p.compactOrbit=options.get('orbit')==='2';peers.set(p.id,sock)
  sock.send(JSON.stringify({id:p.id,resumed:!!p.resumed,awake:p.awake,saved:!!p.profile,yaw:p.face,islands,resources,tech,recipes,rocks,personal,motionHz,orbitHz:60,controls:1,reach,prereq,stages,actions:list}))
  let n=0
  sock.on('message',(data,binary)=>{

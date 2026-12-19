@@ -59,6 +59,24 @@ assert.equal(moved.people[0][1],'Renamed')
 assert.deepEqual(moved.people[1],rows[0])
 console.log('PASS 512-player binary frame round trip, baseline inheritance and sector crossing')
 
+let walkers=rows,walking=first,wide=0,small=0
+for(let i=1;i<=180;i++){
+ const next=walkers.map((a,j)=>{
+ const b=a.slice()
+ b[3]+=[-.128,.127,.128,-.129,.023,.08,.09,.1][j%8]
+ b[5]-=.04731;b[4]+=j%2?.003:0
+ b[6]+=j%4?.008:0;b[13]=j%19?b[6]:.35
+ if(j%27===0)b[9]+=.8
+ return b
+ })
+ const patch=motionPatch(next,walkers,i,'',true)
+ wide+=motionPatch(next,walkers,i).length;small+=patch.length
+ const view=unpackMotion(patch.slice().buffer,walking)
+ assert.deepEqual(view,receive(next,{t:i},walking))
+ if(i%7){walkers=next;walking=view}
+}
+assert.ok(small<wide*.8)
+console.log('PASS 512 walkers, mixed strides and skipped sends',small,'bytes vs',wide)
 let prev=rows,base=first
 for(let tick=1;tick<=90;tick++){
  const next=prev.map((a,i)=>{
