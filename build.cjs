@@ -1,5 +1,5 @@
 const fs=require('node:fs')
-const source="import {reaperPlan,switchPlan,evaluateGate,trailPlan,roverSpec,depot,loadSize} from './rules/rover.mjs'\nimport {systemLayout,surfaceSites,minerals} from './rules/surface.mjs'\nimport {cutsPier} from './rules/harbor.mjs'\n"+fs.readFileSync('rules/snapshot.mjs','utf8')+'\n'+['foundry','orbit','coast','scenarios'].map(name=>fs.readFileSync('src/'+name+'.js','utf8')).join('\n')
+const source="import {twinPlan,reaperPlan,switchPlan,evaluateGate,trailPlan,roverSpec,depot,loadSize} from './rules/rover.mjs'\nimport {systemLayout,surfaceSites,minerals} from './rules/surface.mjs'\nimport {cutsPier} from './rules/harbor.mjs'\n"+fs.readFileSync('rules/snapshot.mjs','utf8')+'\n'+['foundry','orbit','coast','scenarios'].map(name=>fs.readFileSync('src/'+name+'.js','utf8')).join('\n')
 const js=require('esbuild').buildSync({
  stdin:{contents:source,sourcefile:'ridgeworks.js',resolveDir:__dirname},
  bundle:true,minify:true,write:false,loader:{'.woff2':'dataurl'}

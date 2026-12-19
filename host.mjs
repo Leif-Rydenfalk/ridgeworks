@@ -677,7 +677,7 @@ function broadcast(){
  const ranking=crews.map(c=>[c.name,c.score,c.leader,c.tech,c.trust])
  const packets=new Map(),rosters=crews.map(c=>members(c.id).map(a=>[a.id,a.name,a.work])),bases=crews.flatMap(w=>w.built)
  const sites=crews.flatMap(c=>c.sites)
- const rovers=crews.flatMap(c=>c.hulls.filter(b=>b.type===6&&b.driver).map(({driver,design,bins,island,powered,switchOn,phase,drumSpeed,drumOn,cut})=>({driver,design,bins,island,powered,switchOn,phase,drumSpeed,drumOn,cut})))
+ const rovers=crews.flatMap(c=>c.hulls.filter(b=>b.type===6&&b.driver).map(({driver,design,bins,island,powered,switchOn,phase,drumSpeed,drumOn,cut,tools})=>({driver,design,bins,island,powered,switchOn,phase,drumSpeed,drumOn,cut,tools})))
  const deckPlans=crews.flatMap(c=>c.hulls.filter(b=>b.atSea).map(b=>({crew:c.id,id:b.id,design:b.design,island:b.island,bins:b.bins,atSea:true})))
  const parked=crews.flatMap(c=>c.hulls.filter(b=>!b.driver&&!b.atSea).map(b=>({...b,crew:c.id})))
  const operations=crews.map(()=>[])

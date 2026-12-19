@@ -1,7 +1,57 @@
 import assert from 'node:assert/strict'
-import {reaperPlan,cutDeposit,switchPlan,driveRover,roverObstacles,roverSpec,trailPlan} from '../rules/rover.mjs'
+import {twinPlan,reaperPlan,cutDeposit,switchPlan,driveRover,roverObstacles,roverSpec,trailPlan} from '../rules/rover.mjs'
 const make=n=>({hull:{bins:[n],design:roverSpec(trailPlan())},y:2,x:0,z:0,pitch:0,roll:0,vx:0,vy:0,vz:0,bearing:0,spin:0})
 const flat=()=>2,clear=()=>false
+for(const hz of [60,120,240]){
+ const q=make(0),b=q.hull,feedback={},plan=twinPlan()
+ b.design=roverSpec(plan,feedback)
+ assert.ok(b.design,feedback.reason)
+ assert.deepEqual(roverSpec(b.design.cells),b.design)
+ assert.equal(b.design.iron,14)
+ assert.ok(!roverSpec(plan.slice(0,-2)),'both shafts need output blocks')
+ const c={id:0,gov:{levy:false,vault:[0]}},a={owner:0,tier:0,empty:{},ore:50}
+ const nodes=(_,i)=>({x:i>1?20:i?1.7:-1.7,z:-2.1})
+ let t=0
+ function run(seconds){
+ for(let i=0;i<hz*seconds;i++){
+ t+=1/hz
+ driveRover(q,1/hz,0,0,flat,clear)
+ cutDeposit(q,c,a,t,1/hz,flat,nodes)
+ }}
+ run(1)
+ assert.equal(a.ore,50)
+ b.switchOn=true
+ run(1)
+ assert.deepEqual([b.drumSpeed,b.tools[0].drumSpeed],[2.6,-2.6])
+ assert.equal(b.bins[0],24)
+ assert.equal(a.ore,26)
+ q.kit={}
+ park(q,2)
+ assert.deepEqual([b.drumSpeed,b.tools[0].drumSpeed],[0,0])
+ // Leave only the starboard motor on Always. No harvest through a stalled shaft.
+ const right=plan.find(row=>row[3]===3&&row[0]>0)
+ right[7]=[]
+ Object.assign(q,make(0))
+ q.hull=b;b.design=roverSpec(plan);b.bins=[0];b.switchOn=false;a.empty={}
+ run(1)
+ assert.deepEqual([b.drumSpeed,b.tools[0].drumSpeed],[0,-2.6])
+ assert.equal(a.ore,14)
+ assert.ok(a.empty[1]&&!a.empty[0])
+ // Offset the drives along Z so both tips can contact a single outcrop.
+ const shared=trailPlan()
+ shared.push([0,2,1,13],[0,2,2,13],[-1,1,-2,0],[-1,1,-3,3,1],[0,1,-3,0],
+ [-1,1,-4,0],[-1,2,-4,0],[0,2,-4,0],[1,2,-4,0],[1,1,-4,3,1],[2,1,-4,0])
+ b.design=roverSpec(shared,feedback)
+ assert.ok(b.design,feedback.reason)
+ b.bins=[0];a.empty={}
+ for(let i=0;i<hz;i++){
+ driveRover(q,1/hz,0,0,flat,clear)
+ cutDeposit(q,c,a,t+=1/hz,1/hz,flat,(_,j)=>({x:j?20:.7,z:-2.45}))
+ }
+ assert.equal(a.ore,2)
+ assert.equal(b.bins[0],12)
+ console.log('PASS',hz,'Hz twin drives, independent wiring, simultaneous cutting and shared ore limit')
+}
 const p=make(0)
 p.y=2.3;p.vy=-4
 driveRover(p,1/60,1,1,flat,clear)

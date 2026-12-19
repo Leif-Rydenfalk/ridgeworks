@@ -1,3 +1,4 @@
+import {stopDrums} from './rover.mjs'
 import {cutsPier} from './harbor.mjs'
 // One hull per construction order. Technology alone never occupies a seat.
 export const hullTypes=[1,2,4,5]
@@ -34,7 +35,7 @@ export function park(p,ground){
  if(!b)return
  trackHull(p)
  if(b.id<0){delete b.out;delete b.back;b.leg=0}
- if(b.design?.drum){b.drumSpeed=0;b.drumOn=false;b.cut=0;b.cutting=null}
+ if(b.design?.drum)stopDrums(b)
  b.driver=0
  b.y=Math.max(b.type>=4?0:.34,ground)
  p.hull=null;p.course=null;p.kit.autopilot=false;p.kit.anchor=false;p.mode=0;p.vx=p.vy=p.vz=p.pitch=p.roll=p.spin=p.omega=0

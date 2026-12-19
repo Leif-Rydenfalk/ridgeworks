@@ -12,6 +12,14 @@ export function reaperPlan(){
  plan.push([0,2,1,13],[-1,1,-2,0],[-1,1,-3,3,1,1],[0,1,-3,0],[1,1,-3,0])
  return plan
 }
+export function twinPlan(){
+ const plan=trailPlan()
+ plan.push([0,2,1,13],[0,1,-2,0],[0,1,-3,0],[0,2,-1,16])
+ for(const x of [-1,1]){
+ plan.push([x,1,-3,3,x>0?1:3,0,false,['0,2,-1']],[2*x,1,-3,0],[3*x,1,-3,0])
+ }
+ return plan
+}
 export function switchPlan(){
  const plan=trailPlan(3)
  plan.push([0,2,1,16],[0,2,-1,19,0,0,false,['0,2,1']])
@@ -39,7 +47,8 @@ export function roverSpec(plan,feedback={},legacy=false){
  const fail=message=>{feedback.reason=message}
  if(!Array.isArray(plan)||!plan.length||plan.length>96)return fail('Use 1–96 parts.')
  const blocks=new Map(),wheels=[],springs=new Set()
- let mass=0,core,motor,drum,weights=0
+ const drives=[],drums=[]
+ let mass=0,core,weights=0
  for(const row of plan){
  if(!Array.isArray(row))return fail('Invalid part.')
  const [x,y,z,k,d=0,ch=0,rev=false,inputs=[]]=row
@@ -55,8 +64,8 @@ export function roverSpec(plan,feedback={},legacy=false){
  blocks.set(id,part)
  if(k===1){if(core)return fail('Use just one Core.');core=part}
  if(k===3){
- if(motor||![1,3].includes(d)||(!inputs.length&&ch!==0&&ch!==1))return fail('Use one East or West drum motor on Always, Switch or a wire.')
- motor=part}
+ if(![1,3].includes(d)||(!inputs.length&&ch!==0&&ch!==1))return fail('Use an East or West drum motor on Always, Switch or a wire.')
+ drives.push(part)}
  if(k===4)wheels.push(part)
  if(k===13)weights++
  if(k===15)springs.add(part)
@@ -95,18 +104,18 @@ export function roverSpec(plan,feedback={},legacy=false){
  const sorted=[...rows].sort((a,b)=>a-b)
  if(rows.size*2!==wheels.length||sorted.some((z,i)=>i&&z-sorted[i-1]<2))return fail('Leave a gap of at least one block between axles.')
  const rotating=new Set()
- if(motor){
+ for(const motor of drives){
  const [x,y,z,,d,ch,rev,inputs]=motor,sign=d===1?1:-1
  if(y!==base+1||z>min-2)return fail('Place the motor one block above wheel height and two rows ahead of the front axle.')
- let inertia=0
+ let inertia=0,length=0
  for(let i=1;at(x+sign*i,y,z);i++){
  const u=x+sign*i,part=at(u,y,z)
  if(![0,12,13].includes(part[3]))return fail('Make the drum out of Hull, Glass or Weight blocks.')
  for(const j of [-1,1])if(at(u,y+j,z)||at(u,y,z+j))return fail('Clear the space around the rotating drum.')
- rotating.add(part);inertia+=partMass[part[3]]*.7*.7/6
+ length++;rotating.add(part);inertia+=partMass[part[3]]*.7*.7/6
  }
- if(!rotating.size)return fail('Attach a drum block to the motor output.')
- drum={x:x-cx,z:z-cz,sign,length:rotating.size,inertia,reverse:rev,channel:ch,wired:!!inputs}
+ if(!length)return fail('Attach a drum block to the motor output.')
+ drums.push({x:x-cx,z:z-cz,sign,length,inertia,reverse:rev,channel:ch,wired:!!inputs})
  }
  const frame=new Set([core])
  const neighbors=[[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]]
@@ -138,10 +147,10 @@ export function roverSpec(plan,feedback={},legacy=false){
  support=Math.max(support,x*.7+(u-x)*(mz-z*.7)/(v-z))
  }
  if(!legacy&&(Math.abs(mz)>=(max-min)*.35||Math.abs(mx)>=support))return fail('Move the weight inside the wheelbase.')
- const count=wheels.length
- return {...(drum?{drum}:{}),circuit:!!drum||cells.some(q=>q[3]===8||q[3]>=16),switchable:!!(drum&&!drum.wired&&drum.channel===1)||cells.some(q=>q[3]===16),cells,contacts,origin:[cx,base,cz],mass,mx,my:my/mass,mz,rack:Math.max(...cells.map(row=>row[1]-base))*.7+.94,
+ const count=wheels.length,drum=drums[0]
+ return {...(drum?{drum,drums}:{}),circuit:!!drum||cells.some(q=>q[3]===8||q[3]>=16),switchable:drums.some(d=>!d.wired&&d.channel===1)||cells.some(q=>q[3]===16),cells,contacts,origin:[cx,base,cz],mass,mx,my:my/mass,mz,rack:Math.max(...cells.map(row=>row[1]-base))*.7+.94,
  rollInertia:Math.max(.4,ix/mass-mx*mx+.65),pitchInertia:Math.max(.4,iz/mass-mz*mz+.65),
- axleMean:contacts.reduce((sum,q)=>sum+q[1]*.7,0)/count,radius,capacity:count*6,wood:Math.max(4,plan.length-count*2),iron:count+2+weights*2+(drum?3:0)}
+ axleMean:contacts.reduce((sum,q)=>sum+q[1]*.7,0)/count,radius,capacity:count*6,wood:Math.max(4,plan.length-count*2),iron:count+2+weights*2+3*drums.length}
 }
 export const depot=a=>({x:a.x,z:a.z-a.radius+5})
 export const loadSize=b=>b.bins.reduce((a,v)=>a+v,0)
@@ -162,6 +171,17 @@ export function roverObstacles(p,crews){
  const blocked=(x,z)=>near.some(({b,limit})=>(x-b.x)**2+(z-b.z)**2<limit)
  blocked.detect=(x,z)=>sensed.some(([b,r])=>(x-b.x)**2+(z-b.z)**2<r*r)
  return blocked
+}
+// Keep single-shaft saves and network fields compatible. Additional motors
+// carry their own angular velocity, phase and contact history.
+function shaft(b,i){
+ if(!i)return b
+ b.tools??=[]
+ return b.tools[i-1]??={}
+}
+export function stopDrums(b){
+ for(let i=0;i<b.design.drums.length;i++)
+ Object.assign(shaft(b,i),{drumSpeed:0,drumOn:false,cut:0,cutting:null})
 }
 const circuits=new WeakMap()
 function motors(p,dt,ground,blocked,c,s){
@@ -189,7 +209,11 @@ function motors(p,dt,ground,blocked,c,s){
  q.state=evaluateGate(q,q.inputs.map(id=>net.nodes.get(id).out),b.switchOn,net.time,q.k===4)
  }
  for(const q of net.nodes.values())q.out=q.state
- for(const q of net.nodes.values())if(q.k===3)b.drumOn=design.drum.wired?q.out:design.drum.channel===0||!!b.switchOn
+ let i=0
+ for(const q of net.nodes.values())if(q.k===3){
+ const d=design.drums[i]
+ shaft(b,i++).drumOn=d.wired?q.out:d.channel===0||!!b.switchOn
+ }
  b.powered=net.wheels.filter(q=>q.out).length
  }
  return net.wheels
@@ -241,12 +265,12 @@ export function driveRover(p,dt,gas,turn,ground,blocked){
  const drag=1/(1+dt*(.06+.05*Math.hypot(p.vx,p.vz)))
  p.vx=(p.vx+dt*(s*accel+c*side/m))*drag
  p.vz=(p.vz+dt*(-c*accel+s*side/m))*drag
- if(design.drum){
- const d=design.drum,old=b.drumSpeed||0,target=b.drumOn?2.6*d.sign*(d.reverse?1:-1):0
+ for(let i=0;i<(design.drums?.length||0);i++){
+ const rotor=shaft(b,i),d=design.drums[i],old=rotor.drumSpeed||0,target=rotor.drumOn?2.6*d.sign*(d.reverse?1:-1):0
  const limit=6*dt/d.inertia
- b.drumSpeed=old+Math.max(-limit,Math.min(limit,target-old))
- b.phase=((b.phase||0)+b.drumSpeed*dt)%(2*Math.PI)
- torque-=(b.drumSpeed-old)*d.inertia/dt
+ rotor.drumSpeed=old+Math.max(-limit,Math.min(limit,target-old))
+ rotor.phase=((rotor.phase||0)+rotor.drumSpeed*dt)%(2*Math.PI)
+ torque-=(rotor.drumSpeed-old)*d.inertia/dt
  }
  p.vy+=(lift/m-9.81)*dt;p.y+=p.vy*dt
  state.pitch+=(torque/(m*design.pitchInertia)-state.pitch*2)*dt
@@ -278,7 +302,7 @@ export function setHauling(b,c,enabled){
  c.parts.CPU--;c.mill.boards--;b.controller=true
  }
  if(!!b.hauling!==enabled){
- if(!enabled&&b.design.drum){b.drumSpeed=0;b.drumOn=false;b.cut=0;b.cutting=null}
+ if(!enabled&&b.design.drum)stopDrums(b)
  drivers.delete(b)
  b.hauling=enabled;b.job=enabled?'Finding route':'Parked'
  }
@@ -293,10 +317,15 @@ export function loadRover(b,c,a,node,t){
 }
 // Accumulate shaft travel only while a powered cutter touches a live deposit.
 export function cutDeposit(p,c,a,t,dt,height,gatherAt){
- const b=p.hull,d=b.design.drum
- if(!d)return 0
+ const hull=p.hull
+ let total=0
+ for(let i=0;i<(hull.design.drums?.length||0);i++)
+ total+=cutShaft(p,shaft(hull,i),hull.design.drums[i],c,a,t,dt,height,gatherAt)
+ return total
+}
+function cutShaft(p,b,d,c,a,t,dt,height,gatherAt){
  const reset=()=>{b.cut=0;b.cutting=null;return 0}
- if(!b.drumOn||!b.drumSpeed||loadSize(b)>=b.design.capacity||!a.ore||
+ if(!b.drumOn||!b.drumSpeed||loadSize(p.hull)>=p.hull.design.capacity||!a.ore||
  (a.owner>=0&&a.owner!==c.id&&!c.treaties.includes(a.owner)))return reset()
  const s=Math.sin(p.bearing),cos=Math.cos(p.bearing),z=d.z*.7
  for(let i=0;i<18;i++){
@@ -310,7 +339,7 @@ export function cutDeposit(p,c,a,t,dt,height,gatherAt){
  b.cut=(b.cutting===i?b.cut:0)+Math.abs(b.drumSpeed)*dt;b.cutting=i
  if(b.cut<1.3)return 0
  reset()
- return loadRover(b,c,a,i,t)
+ return loadRover(p.hull,c,a,i,t)
  }
  return reset()
 }
@@ -394,14 +423,16 @@ export function haul(b,c,a,t,dt,height,gatherAt,crews){
  const loaded=goal.node===undefined
  if(!loaded&&b.design.drum&&arrived(p,goal,ground)){
  // Point the centre of the cutter at the chosen deposit and creep into range.
- const d=b.design.drum,u=(d.x+d.sign*(d.length+1)/2)*.7,z=-d.z*.7
+ const index=b.design.drums.findIndex((_,i)=>shaft(b,i).drumOn)
+ const active=shaft(b,Math.max(0,index))
+ const d=b.design.drums[Math.max(0,index)],u=(d.x+d.sign*(d.length+1)/2)*.7,z=-d.z*.7
  const angle=Math.atan2(goal.x-p.x,p.z-goal.z)-Math.atan2(u,z)-p.bearing
  const error=Math.atan2(Math.sin(angle),Math.cos(angle))
  const gap=dist(p,goal)-Math.hypot(u,z),speed=Math.hypot(p.vx,p.vz)
  turn=Math.max(-1,Math.min(1,error*2))
  if(Math.abs(error)<.25&&Math.abs(gap)>.4&&speed<1.3)gas=Math.sign(gap)
- b.job=!b.drumOn?'Waiting for drum':b.cut?'Cutting':'Aligning drum'
- if(b.drumOn&&!b.cut&&t-p.progress>9){
+ b.job=!active.drumOn?'Waiting for drum':active.cut?'Cutting':'Aligning drum'
+ if(active.drumOn&&!active.cut&&t-p.progress>9){
  p.skip=goal.node;p.until=t+15;p.route=null;p.retry=t+.2
  }
  }else if(arrived(p,goal,ground)){
