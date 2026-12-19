@@ -9,7 +9,7 @@ const host=fork(resolve('host.mjs'),[],{cwd:dir,env:{...process.env,RIDGE_SCENAR
 async function main(){
  const [{port}]=await once(host,'message')
  const browser=await chromium.launch({executablePath:process.env.CHROME||'/usr/bin/google-chrome',args:['--enable-unsafe-swiftshader']})
- const page=await browser.newPage({deviceScaleFactor:process.env.RIDGE_PATROL||process.env.RIDGE_SORTIE ? .48 : process.env.RIDGE_CHASSIS||process.env.RIDGE_BELT ? .55 : 1,viewport:{width:1152,height:720}})
+ const page=await browser.newPage({deviceScaleFactor:process.env.RIDGE_PATROL||process.env.RIDGE_SAMPLE||process.env.RIDGE_SORTIE ? .48 : process.env.RIDGE_CHASSIS||process.env.RIDGE_BELT ? .55 : 1,viewport:{width:1152,height:720}})
  const errors=[]
  page.on('pageerror',e=>{console.error(e);errors.push(e.message)})
  const shot=name=>page.screenshot({path:join(dir,name+'.jpg'),quality:80})
@@ -94,6 +94,46 @@ async function main(){
  console.log('PASS from sleeping beach to sailing raft through project board')
  assert.deepEqual(errors,[])
  console.log('PASS browser shared island reload and crew roster')
+ return
+ }
+ if(process.env.RIDGE_SAMPLE){
+ page.setDefaultTimeout(90000)
+ const cargo=[],unloaded=[]
+ page.on('websocket',socket=>socket.on('framereceived',({payload})=>{
+ if(typeof payload!=='string')return
+ const packet=JSON.parse(payload)
+ if(packet.manifest)cargo.push(packet.manifest)
+ if(packet.notice?.startsWith('Unloaded'))unloaded.push(packet.notice)
+ }))
+ await page.goto('http://127.0.0.1:'+port+'/#launch')
+ const choose=async name=>{
+ await page.locator('#atlasbtn').click()
+ await page.locator('#atlas button').filter({hasText:name}).click()
+ }
+ const panel=text=>page.locator('#panel').filter({hasText:text}).waitFor({timeout:360000})
+ await page.locator('#goal').filter({hasText:'Flight assist'}).waitFor()
+ await choose('Saffron')
+ await page.locator('#goal').filter({hasText:'Saffron'}).waitFor()
+ await page.locator('#goal').filter({hasText:'Flight assist'}).waitFor({timeout:360000})
+ await panel('Exit to mine')
+ await press('f')
+ await page.keyboard.down('w')
+ try{await panel('Y mine')}finally{await page.keyboard.up('w')}
+ await press('y')
+ await panel('3 iron · 18 kg cargo')
+ await shot('sample')
+ await press('f')
+ await panel('Hold 3/4')
+ await choose('Juniper · Deliver cargo')
+ await page.locator('#goal').filter({hasText:'Juniper'}).waitFor()
+ await panel('Hold 0/4')
+ await page.locator('#goal').filter({hasText:'Flight assist'}).waitFor()
+ await shot('landed')
+ assert.ok(cargo.some(row=>row[1]===3))
+ assert.deepEqual(unloaded,['Unloaded 3 iron at Juniper'])
+ assert.deepEqual(cargo.at(-1),[0,0,0,0,0])
+ assert.deepEqual(errors,[])
+ console.log('PASS browser Saffron iron EVA, reboard, 18 kg shipment and Juniper unloading')
  return
  }
  if(process.env.RIDGE_SORTIE){

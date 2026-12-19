@@ -84,7 +84,7 @@ async function connect(legacy=!!process.env.RIDGE_LEGACY,fastOrbit=false,cookie)
  if(d.private){c.inventory=(c.inventory||0)+1;c.kit=d.private.kit}
  if(Number.isInteger(d.route))c.route=d.route
  if(d.correct)c.correction=d.correct
- if(Number.isInteger(d.payload))c.load=d.payload
+ if(Number.isInteger(d.payload)){c.load=d.payload;c.manifest=d.manifest}
  if(d.impulse)c.impulse=d.impulse
  if(d.patrolHit)c.hit=d
  if(d.design){c.designs??=new Map();c.designs.set(d.design,d)}
@@ -376,14 +376,29 @@ try{
  const iron=surveyor.snap.yard.iron
  surveyor.send('pose',foot)
  surveyor.send('surface',{node:0})
- await until(()=>newcomer.snap.surface[0][0]===45&&newcomer.snap.yard.iron===iron+3,'shared iron extraction')
+ await until(()=>surveyor.load===3&&newcomer.snap.surface[0][0]===45,'shared iron extraction')
+ assert.equal(newcomer.snap.yard.iron,iron)
+ assert.deepEqual(surveyor.manifest,[0,3,0,0,0])
+ surveyor.send('hull',{cells})
+ surveyor.send('pose',{...pose,velocity:[21,0,0]})
+ await pause(130)
+ assert.equal(surveyor.load,3)
+ surveyor.send('pose',{...pose,velocity:[0,0,0]})
+ await until(()=>surveyor.load===0&&newcomer.snap.yard.iron===iron+3,'iron cargo landed')
+ console.log('PASS surface ore remains aboard until slow Juniper approach')
+ // A second independent surveyor is still at the vein.
+ const second=await connect()
+ second.send('flight')
+ await until(()=>second.snap?.surface,'second surveyor')
+ advanceSites(sites,worlds,second.snap.t)
+ Object.assign(foot,{x:vein.x,y:vein.y+2,z:vein.z})
  const steel=surveyor.snap.yard.steel,cpu=surveyor.snap.yard.cpu
- for(const miner of [surveyor,newcomer]){
+ for(const miner of [second,newcomer]){
  miner.send('pose',foot)
  miner.send('drill',{node:0})
  }
  await until(()=>clients.every(a=>a.snap.surface[0][1]===0),'crew drill')
- assert.equal(surveyor.route,40)
+ assert.equal(second.route,40)
  assert.equal(newcomer.snap.yard.steel,steel-2)
  assert.equal(newcomer.snap.yard.cpu,cpu-1)
  await stop();await start('midgame')

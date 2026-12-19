@@ -4,12 +4,13 @@ let orbitHz=30,nextPose=0
 const designs=new Map()
 let confirmedHull=0,publication=0,published=null,sharedYard=null,freightNode=0,clockTarget=null,myCrew=0
 let shield=100
-let payload=0,capacity=4,dryMass=0,mineAt=0,miningStatus=''
+let contents='',payload=0,capacity=4,dryMass=0,mineAt=0,miningStatus=''
 function setLoad(units){
  payload=units
  if(!ship?.mass||!dryMass)return
  const mass=dryMass+6*units
  if(mass>ship.mass)ship.velocity.scale(ship.mass/mass,ship.velocity)
+ if(hold)hold.limit*=ship.mass/mass
  ship.mass=mass;ship.updateMassProperties();ship.wakeUp()
 }
 function publishHull(){
@@ -77,7 +78,9 @@ function connectedSpace(){
  orbitalWS.onmessage=e=>{
  if(typeof e.data!=='string'&&!isOrbitFrame(e.data))return
  let d=typeof e.data==='string'?JSON.parse(e.data):unpackOrbit(e.data)
- if(Number.isInteger(d.payload)){capacity=d.capacity;setLoad(d.payload);return}
+ if(Number.isInteger(d.payload)){capacity=d.capacity
+ contents=(d.manifest||[0,0,0,0,d.payload]).map((n,i)=>n?n+' '+minerals[i]:'').filter(Boolean).join(' · ')
+ setLoad(d.payload);return}
  if(d.design){designs.set(d.design,d);return}
  if(d.impulse){
  if(piloting&&publication===d.version){ship.applyImpulse(new C.Vec3(...d.impulse));toast('Hull contact')}
@@ -87,7 +90,7 @@ function connectedSpace(){
  if(d.notice){toast(d.notice);return}
  if(d.hit){shield=d.shield;hitAt=simTime;return}
  if(d.patrolHit){if(d.disabled){score++;toast('Patrol disabled · +2 iron')}else toast('Patrol · '+d.remainingHP+' shield');return}
- if(d.down){stop();toast('Rescued at Juniper · cargo returned to asteroids');return}
+ if(d.down){stop();toast('Rescued at Juniper · cargo returned to deposits');return}
  if(d.id){
  orbitHz=d.orbitHz===60?60:30;nextPose=0
  spaceID=d.id;if(!d.resumed)spaceSend({op:'join',n:Number(sessionStorage.getItem('crew'))||0});spaceSend({op:'flight'})
@@ -153,7 +156,8 @@ function connectedSpace(){
  }
  orbitalWS.onclose=e=>{
  for(let [n,m] of remoteShips)forget(n,m)
- if(trip?.sortie)trip=null
+ if(trip?.sortie||trip?.delivery)trip=null
+ contents='';setLoad(0)
  designs.clear();published=null;publication=confirmedHull=0;spaceID=0;orbitActive=false;clockTarget=null;sharedYard=null
  for(let a of oreBodies){a.g.visible=false;a.b.collisionFilterMask=0}
  $('ore-guide').hidden=true
@@ -226,10 +230,10 @@ function mineSpace(e){
  const brake=Math.max(0,closing**2-12**2)/(2*thrustBudget(payload))
  miningStatus+='<br>Closing '+closing.toFixed(1)+' m/s'+(closing>12?' · brake ≈ '+Math.ceil(brake)+' m':'')
  }
- const cue=trip?.sortie&&trip.body===home?'Returning automatically':trip?.stage===3?'Collecting crystal':piloting&&payload>=capacity?'Full · T → Juniper':d>=44?'Approach within 44 m':speed>12?'Slow to 12 m/s':'Click or hold Y to mine'
+ const cue=trip?.sortie&&trip.body===home?'Returning automatically':trip?.stage===3?'Collecting crystal':payload>=capacity?'Full · T → Juniper':d>=44?'Approach within 44 m':speed>12?'Slow to 12 m/s':'Click or hold Y to mine'
  miningStatus+='<br>Crystal '+(oreBodies.indexOf(closest)+1)+' · '+closest.left+' left · '+Math.max(0,d).toFixed(0)+' m<br>'+cue
  const collecting=trip?.sortie&&trip.stage===3&&closest===selected
- if((collecting||keys.has('y'))&&t>=mineAt&&d<44&&speed<=12&&(!piloting||payload<capacity)){
+ if((collecting||keys.has('y'))&&t>=mineAt&&d<44&&speed<=12&&payload<capacity){
  spaceSend({op:'mine',node:oreBodies.indexOf(closest),automatic:!!collecting,shipVersion:piloting?publication:undefined});mineAt=t+750}
  let el=$('ore-guide')
  el.hidden=Math.abs(p.x)>.9||Math.abs(p.y)>.78||p.z>1||d<1
@@ -300,10 +304,27 @@ function mineSpace(e){
  for(const [i,r] of veins.entries()){
  const body=planets[r.world+1],g=group(body.g,r.dx,r.dy,r.dz)
  g.quaternion.setFromUnitVectors(up,g.position.clone().normalize())
- const ore=group(g),rig=group(g)
+ // A low apron of scree follows the spherical surface around each vein.
+ // Use a separate deterministic sequence so dressing never moves the belt.
+ const apron=group(g),ore=group(g),rig=group(g)
+ const mineralColor=[0,0x9eb9c5,0xff8345,0xb4a0f7,0x42ffcf][r.kind]
+ for(let j=0;j<46;j++){
+ const phase=j*2.39996+body.base.z+i,spread=Math.sin(phase*9.3)*.5+.5
+ const d=1.2+spread*(j<20?3:10),x=d*Math.sin(phase),z=d*Math.cos(phase)
+ const y=Math.sqrt(body.r*body.r-d*d)-body.r,size=.08+.34*(1+Math.cos(phase*4.4))*.5
+ const stone=mesh(apron,rock,j%5?body.palette[1+j%3]:mineralColor,x,y,z,size*1.6,size*.55,size)
+ stone.rotation.y=phase
+ }
+ batch(apron)
+ apron.children[0].castShadow=false
+ cyl(ore,0x574839,0,.025,0,1.48,.26,.78,9)
+ for(let j=0;j<3;j++){
+ const a=j*2.095+r.dx
+ cyl(ore,mineralColor,Math.sin(a)*.38,1.22,Math.cos(a)*.38,.42,2.75-j*.38,.39,6).rotation.z=.16*(j-1)
+ }
  for(let j=0;j<7;j++){
  const a=j*2.4
- cyl(ore,[0,0x9eb9c5,0xff8345,0xb4a0f7,0x42ffcf][r.kind],Math.sin(a)*.82,.58,Math.cos(a)*.82,.45,1.5+Math.cos(j)*.7,.13,5).rotation.z=.35*Math.sin(a)
+ cyl(ore,mineralColor,Math.sin(a)*.82,.58,Math.cos(a)*.82,.45,1.5+Math.cos(j)*.7,.13,5).rotation.z=.35*Math.sin(a)
  }
  cyl(rig,dark,0,.38,0,1.55,.8)
  for(let side of [-1,1])box(rig,yellow,side*.86,1.9,0,.28,3,.32)
@@ -431,7 +452,7 @@ const beams=crew.map(()=>{let l=new T.Line(new T.BufferGeometry().setFromPoints(
 batch(sheds)
 function harvest(){
  let n=0;for(let p of plots)if(p.growth>=1){n++;p.growth=0;p.planted=false}
- food+=n;if(n)toast('Harvested '+n+' meals')
+ food+=n;if(n&&scenario!=='launch')toast('Harvested '+n+(n===1?' meal':' meals'))
 }
 function eat(){if(food>0&&hunger<100){food--;hunger=Math.min(100,hunger+30);toast('Meal consumed')}else toast(food?'Already full':'No food in storage')}
 function seedPlot(){for(let p of plots)p.planted=true}
@@ -793,6 +814,7 @@ const xyz=p=>vec(p.x,p.y+.5,p.z),axis=p=>axes[p.d],neighbor=(p,v)=>map.get([p.x+
  ui()
  }
  function stop(){
+ if(orbitActive)spaceSend({op:'abandon'})
  releaseCamera(true)
  hold=null;trip=null;flightMode='assist';running=false;piloting=false;ship=null;resetCombat();resetFleet();core=null
  for(let h of hinges)sim.removeConstraint(h)
@@ -907,7 +929,8 @@ const xyz=p=>vec(p.x,p.y+.5,p.z),axis=p=>axes[p.d],neighbor=(p,v)=>map.get([p.x+
  if(sortie&&payload>=capacity)return toast('Hold full · choose Juniper first')
  if(sortie&&thrustBudget(Math.min(capacity,payload+body.deposit.left))<=9.81)
  return toast('Too heavy to hover on return · fit more engines or remove weight')
- trip={body,stage:0,sortie}
+ if(body===home&&payload&&thrustBudget(payload)<=9.81)return toast('Too heavy to hover · refit at the workshop')
+ trip={body,stage:0,sortie,delivery:body===home&&payload>0}
  if(!overhead)changeView()
  toast('Heading to '+body.name+' · steer to cancel')
  }
@@ -917,7 +940,7 @@ const xyz=p=>vec(p.x,p.y+.5,p.z),axis=p=>axes[p.d],neighbor=(p,v)=>map.get([p.x+
  if(sortie&&body.deposit&&(payload>=capacity||!body.deposit.left)){
  if(!payload){trip=null;toast('Deposit empty · choose another crystal');return vec()}
  trip={body:home,stage:0,sortie:true}
- toast('Returning to Juniper · '+payload+' crystal aboard')
+ toast('Returning to Juniper · '+contents)
  return guidance(r,limit)
  }
  const center=tv(body.b.position),velocity=tv(body.b.velocity)
@@ -928,9 +951,10 @@ const xyz=p=>vec(p.x,p.y+.5,p.z),axis=p=>axes[p.d],neighbor=(p,v)=>map.get([p.x+
  const delta=goal.sub(r),distance=delta.length()
  if(stage>=2&&distance<1.5&&tv(ship.velocity).sub(velocity).length()<2){
  if(sortie&&body.deposit)trip.stage=3
- else if(sortie&&payload)trip.stage=4
+ else if((sortie||trip.delivery)&&payload)trip.stage=4
  else{
- trip=null;toast(sortie?'Delivered · crystal banked at Juniper':body.name+(body.crystal?' · Y to mine':' · F to step outside'))
+ const delivered=sortie||trip.delivery
+ trip=null;if(!delivered)toast(body.name+(body.crystal?' · Y to mine':' · F to step outside'))
  }}
  // Reserve some thrust for course corrections and local gravity.
  const braking=Math.min(10.5,limit*.72)
@@ -943,6 +967,10 @@ const xyz=p=>vec(p.x,p.y+.5,p.z),axis=p=>axes[p.d],neighbor=(p,v)=>map.get([p.x+
  document.exitPointerLock?.();keys.clear()
  el.hidden=false;el.innerHTML='<b>SOLAR CHART</b><h2>Choose a destination</h2><p>Fly on engine power. WASD takes back control.</p>'
  const origin=piloting?tv(ship.position):eye
+ if(payload){
+ const receipt=document.createElement('p')
+ receipt.textContent='Cargo · '+contents+' · '+payload*6+' kg · '+(piloting?'Choose Juniper to unload':'Board with F to carry this home')
+ el.append(receipt)}
  const deposits=oreBodies.filter(a=>a.g.visible).map(crystalTarget)
  deposits.sort((a,b)=>origin.distanceTo(a.b.position)-a.r-origin.distanceTo(b.b.position)+b.r)
  const options=[...planets,...deposits]
@@ -960,7 +988,7 @@ const xyz=p=>vec(p.x,p.y+.5,p.z),axis=p=>axes[p.d],neighbor=(p,v)=>map.get([p.x+
  el.append(label)
  }
  const button=document.createElement('button')
- button.textContent=body.name+(body.deposit?' · '+body.deposit.left+' left':'')+(scenario==='launch'&&planets.indexOf(body)>1?' · Guarded':'')+(planets.indexOf(body)>0&&veins.length?' · '+minerals[veins[(planets.indexOf(body)-1)*3].kind]:'')+' · '+(Math.max(0,origin.distanceTo(body.b.position)-body.r)/1000).toFixed(2)+' km'
+ button.textContent=body.name+(body===home&&payload?' · Deliver cargo':'')+(body.deposit?' · '+body.deposit.left+' left':'')+(scenario==='launch'&&planets.indexOf(body)>1?' · Guarded':'')+(planets.indexOf(body)>0&&veins.length?' · '+minerals[veins[(planets.indexOf(body)-1)*3].kind]:'')+' · '+(Math.max(0,origin.distanceTo(body.b.position)-body.r)/1000).toFixed(2)+' km'
  button.onclick=()=>{el.hidden=true;navigate(body,automatic&&!!body.deposit)}
  el.append(button)}
  }
@@ -983,6 +1011,10 @@ const xyz=p=>vec(p.x,p.y+.5,p.z),axis=p=>axes[p.d],neighbor=(p,v)=>map.get([p.x+
  if(!vehicle){
  if(jet){
  let speed=keys.has('shift')?115:15
+ if(speed===15&&scenario==='launch'&&h<22&&near!==home){
+ const {d}=closestVein(eye)
+ if(d<12)speed=Math.max(3,(d-3)*1.65)
+ }
  let input=aim.clone().multiplyScalar(+keys.has('w')-keys.has('s')).addScaledVector(right,+keys.has('d')-keys.has('a')).addScaledVector(normal,vertical)
  vel.lerp(input.normalize().multiplyScalar(speed).add(tv(near.b.velocity)),1-Math.exp(-dt*4))
  }else{
@@ -1165,7 +1197,7 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  if(h<65&&body.r>40){
  hold={body,offset:tv(ship.position).sub(tv(body.b.position)),limit:[...map.values()].filter(p=>p.b===ship&&p.k===2).length*500/ship.mass}
  const {best,d}=closestVein(eye)
- if(d<55)aim.copy(tv(best.body.b.position).add(best.g.position).sub(eye)).normalize()
+ if(d<55)aim.copy(tv(best.body.b.position).add(best.g.position).addScaledVector(up,1.2).sub(eye).addScaledVector(normal,-2)).normalize()
  }
  trip=null;flightMode='assist';ship.linearDamping=.055;piloting=false;overhead=false;jet=true;eye.addScaledVector(normal,2);vel.copy(ship.velocity);ui();return}
  let planCore=[...map.values()].find(p=>p.k===1)
@@ -1453,6 +1485,10 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  }
  if(trip){$('goal').textContent=trip.body.name+' · '+['Climbing','Cruising','Approach','Mining','Unloading'][trip.stage]
  $('desc').textContent=trip.stage===3?'Loading '+payload+'/'+capacity+' · automatic return · WASD cancels':(trip.sortie?'Mine & return · ':'')+Math.round(center.distanceTo(trip.body.b.position)-trip.body.r)+' m to surface · WASD cancels'}
+ if(scenario==='launch'&&payload){
+ $('panel').innerHTML+='<br>'+contents+' · '+payload*6+' kg cargo'
+ if(!piloting)$('desc').textContent='F to board · T → Juniper to deliver. Reset returns cargo to its source.'
+ }
  if(piloting&&scenario==='launch'){
  $('panel').innerHTML+='<br>Hold '+payload+'/'+capacity+' · '+ship.mass+' kg'
  if(payload&&!trip)$('desc').textContent='T → Juniper · slow below 12 m/s near the pad to unload.'

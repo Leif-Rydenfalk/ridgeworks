@@ -1,6 +1,36 @@
 // One catalogue for the orbital renderer, fleet navigation and extraction checks.
 // The generator is independent of mesh detail and graphics settings.
 export const minerals=['','iron','copper','titanium','crystal']
+// A unit stays tied to its source until delivered. Checkpoints restore
+// unbanked samples to the deposit because pilot sessions do not persist.
+const carried=new WeakMap()
+export function checkpointSource(source){
+ return {...source,left:source.left+(carried.get(source)||0)}
+}
+export function manifest(p){
+ const counts=[0,0,0,0,0]
+ for(const source of p.hold||[])counts[source.kind||4]++
+ return counts
+}
+export function stow(p,source,amount){
+ p.hold??=[]
+ const room=(p.plan?.capacity??p.holdCapacity??4)-p.hold.length
+ const take=Math.max(0,Math.min(room,source.left,amount))
+ if(!take)return 0
+ source.left-=take
+ carried.set(source,(carried.get(source)||0)+take)
+ for(let i=0;i<take;i++)p.hold.push(source)
+ return take
+}
+export function settleCargo(p,crew){
+ if(crew)p.work+=p.hold?.length||0
+ for(const source of p.hold||[]){
+ carried.set(source,carried.get(source)-1)
+ if(crew)crew.stock[source.kind||4]++
+ else source.left++
+ }
+ p.hold=[]
+}
 export function systemLayout(seed=731){
  let state=seed
  const random=()=>((state=state*16807%2147483647)/2147483647)
@@ -23,7 +53,7 @@ export function advanceSites(sites,worlds,t){
  site.x=650+(w.x-650)*c+w.z*s+site.dx
  site.z=w.z*c-(w.x-650)*s+site.dz
  site.y=w.y+site.dy
- if(!site.left&&site.renew<=t)site.left=48
+ if(!site.left&&site.renew<=t&&!carried.get(site))site.left=48
  if(site.owner>=0&&site.ready<=t&&site.left&&site.bin<16){
  site.left--;site.bin++;site.ready=t+5
  if(!site.left)site.renew=t+300
@@ -40,9 +70,8 @@ export function extract(p,c,site,t,drill){
  return 'Drill installed · pilot your ship and open K for a hauler'
  }
  if(!site.left)return 'Vein depleted · wait for regrowth'
- const amount=Math.min(3,site.left)
- site.left-=amount
+ const amount=stow(p,site,3)
+ if(!amount)return 'Hold full · F to board, then T → Juniper'
  if(!site.left)site.renew=t+300
- c.stock[site.kind]+=amount;p.work+=amount
- return 'Sent '+amount+' '+minerals[site.kind]+' to '+c.name
+ return 'Packed '+amount+' '+minerals[site.kind]+' · F to board, then T → Juniper'
 }

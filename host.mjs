@@ -10,6 +10,7 @@ import {reaperPlan,cutDeposit,haul,setHauling,loadRover,unloadRover,trailPlan,ro
 import {hullTypes,reach,launchHull,board,trackHull,park} from './rules/vehicles.mjs'
 import {systemLayout,surfaceSites,advanceSites,extract} from './rules/surface.mjs'
 import {integrate,fly} from './rules/motion.mjs'
+import {checkpointSource,manifest,stow,settleCargo,minerals} from './rules/surface.mjs'
 import http from 'node:http'
 import {randomBytes,createHash} from 'node:crypto'
 import {readFileSync,writeFileSync,renameSync,existsSync} from 'node:fs'
@@ -138,7 +139,7 @@ function checkpoint(){
  if(personal)remember([...players.values()].find(p=>!p.space))
  for(const p of activeProfiles.values())remember(p)
  expireProfiles()
- writeFileSync(save+'.new',JSON.stringify({profiles:[...profiles],t,crews,islands,personalKit,rocks,yards,patrols:patrols.map(({id,hp,ready})=>({id,hp,ready})),surface:sitesOnPlanets}))
+ writeFileSync(save+'.new',JSON.stringify({profiles:[...profiles],t,crews,islands,personalKit,rocks:rocks.map(checkpointSource),yards,patrols:patrols.map(({id,hp,ready})=>({id,hp,ready})),surface:sitesOnPlanets.map(checkpointSource)}))
  renameSync(save+'.new',save)
 }
 const nearestCache=new WeakMap()
@@ -178,8 +179,7 @@ function lower(p){
 }
 function restoreOre(p){
  // Return unbanked cargo on disconnect or rescue.
- for(const i of p.hold||[])rocks[i].left=Math.min(30,rocks[i].left+1)
- p.hold=[]
+ settleCargo(p)
 }
 function resume(key){
  // Close synchronously before reading stats so two tabs cannot both spend the same supplies.
@@ -600,7 +600,7 @@ advanceSites(sitesOnPlanets,worlds,t)
 priorRocks.forEach((a,i)=>{if(rocks[i])Object.assign(rocks[i],{left:a.left,t:a.t})})
 const spaceD2=(a,b)=>(a.x-b.x)**2+(a.y-b.y)**2+(a.z-b.z)**2
 function sendHold(p){
- peers.get(p.id)?.send(JSON.stringify({payload:p.hold.length,capacity:p.plan?.capacity||4}))
+ peers.get(p.id)?.send(JSON.stringify({payload:p.hold.length,capacity:p.plan?.capacity??p.holdCapacity??4,manifest:manifest(p)}))
 }
 function orbitCommand(p,m){
  const c=crews[p.crew]
@@ -612,11 +612,14 @@ function orbitCommand(p,m){
  return}
  if(!p.space)return
  const yard=yards[c.id]
+ if(m.op==='abandon'){
+ if(p.hold.length){restoreOre(p);sendHold(p);tell(p,'Cargo returned to its deposits')}
+ return}
  if(m.op==='hull'){
  if(m.cells===null){p.piloting=false;p.plan=null;p.version=(p.version||0)+1;return}
  let plan=describe(m.cells)
  if(!plan){p.version=(p.version||0)+1;p.plan=null;p.piloting=false;return tell(p,'Shared hull needs up to 384 connected blocks, a core and an engine')}
- p.plan=plan;p.version=(p.version||0)+1;sendHold(p)
+ p.plan=plan;p.holdCapacity=plan.capacity;p.version=(p.version||0)+1;sendHold(p)
  return}
  if(m.op==='reroute')return tell(p,reroute(yard,m.id,m.node,targetsForFleet,c.id))
  if(m.op==='commission'){
@@ -639,14 +642,16 @@ function orbitCommand(p,m){
  p.piloting=!!(m.pilot&&p.plan&&p.rotation)
  p.x=m.x;p.y=m.y;p.z=m.z;p.face=m.face;p.last=t;p.docked=!!m.docked
  if(p.hold.length&&p.piloting&&Math.hypot(p.x,p.y,p.z)<45&&p.velocity&&Math.hypot(...p.velocity)<12){
- c.stock[4]+=p.hold.length;tell(p,'Unloaded '+p.hold.length+' crystal at Juniper')
- p.hold=[];sendHold(p)}
+ const items=manifest(p).map((n,i)=>n?n+' '+minerals[i]:'').filter(Boolean)
+ settleCargo(p,c);sendHold(p);tell(p,'Unloaded '+items.join(', ')+' at Juniper')}
  }
  if((m.op==='surface'||m.op==='drill')&&Number.isInteger(m.node)){
  const drill=m.op==='drill',r=sitesOnPlanets[m.node]
  if(!drill&&p.harvest>t)return tell(p,'Tool cooling down')
  if(!drill)p.harvest=t+.55
+ const before=p.hold.length
  const message=extract(p,c,r,t,drill)
+ if(p.hold.length!==before)sendHold(p)
  if(drill&&r?.owner===c.id)peers.get(p.id)?.send(JSON.stringify({route:rocks.length+m.node}))
  return tell(p,message)}
  if(m.op==='mine'&&t>=p.next){
@@ -656,14 +661,10 @@ function orbitCommand(p,m){
  let r=Number.isInteger(m.node)?rocks[m.node]:rocks.filter(canMine).sort((a,b)=>Math.sqrt(spaceD2(p,a))-a.r-Math.sqrt(spaceD2(p,b))+b.r)[0];if(r&&!canMine(r))r=null
  if(!r)return tell(p,'Approach a marked asteroid to within 44 m')
  if(p.piloting&&(!p.velocity||Math.hypot(...p.velocity)>12))return tell(p,'Slow below 12 m/s to collect ore')
- const room=p.piloting?p.plan.capacity-p.hold.length:3
- if(room<=0)return tell(p,'Hold full · T → Juniper to unload')
- p.next=t+.65;let take=Math.min(3,r.left,room);r.left-=take;if(!r.left)r.t=t+140
- p.work+=take
- if(p.piloting){
- for(let i=0;i<take;i++)p.hold.push(rocks.indexOf(r))
+ const take=stow(p,r,3)
+ if(!take)return tell(p,'Hold full · T → Juniper to unload')
+ p.next=t+.65;if(!r.left)r.t=t+140
  sendHold(p);tell(p,'Loaded '+take+' crystal'+(m.automatic?'':' · fly to Juniper to unload'))
- }else{c.stock[4]+=take;tell(p,'Mined '+take+' crystal · sent to '+c.name)}
  }
  if(m.op==='salvo'&&t>=p.next){
  if(![m.dx,m.dy,m.dz].every(Number.isFinite)||Math.abs(Math.hypot(m.dx,m.dy,m.dz)-1)>.01)return
@@ -793,7 +794,7 @@ function broadcast(){
  const crewText=crewView.map(v=>serialize(v)),memberText=rosters.map(v=>serialize(v))
  const ranks=serialize(ranking),decks=serialize(deckPlans)
  const regional=new Map()
- for(let r of rocks)if(!r.left&&r.t<t&&!pilots.some(p=>p.hold.includes(rocks.indexOf(r))))r.left=30
+ for(let r of rocks)if(!r.left&&r.t<t&&!pilots.some(p=>p.hold.includes(r)))r.left=30
  const landRows=land.map(landRow)
  const vessels=yards.flatMap(y=>y.ships)
  const patrolView=pilots.length?patrols.filter(q=>q.hp>0&&q.center&&pilots.some(p=>spaceD2(q,p)<450**2)).map(q=>
@@ -1076,7 +1077,8 @@ if(process.argv.includes('--test')){
  check(team.hulls.map(b=>b.type).join(',')==='1,4,5'&&team.completed===4,'raft, workshop, plane and rocket paid once')
  leave(captain)
  for(let i=0;i<500;i++)player(i%8)
- orbitCommand(p,{op:'flight'});Object.assign(p,pos(rocks[0].x,rocks[0].z),{y:rocks[0].y});let v=c.stock[4];orbitCommand(p,{op:'mine'});check(c.stock[4]>v,'space mining')
+ orbitCommand(p,{op:'flight'});Object.assign(p,pos(rocks[0].x,rocks[0].z),{y:rocks[0].y});let v=c.stock[4];orbitCommand(p,{op:'mine'});check(c.stock[4]===v&&p.hold.length===3,'space mining reserves ore until delivery')
+ restoreOre(p)
  for(let p of players.values()){p.awake=true;p.patches=!!(p.id%2);peers.set(p.id,{bufferedAmount:0,send:()=>{},sendFrame:()=>true})}
  let begin=Date.now();for(let i=0;i<200;i++){step(.05);if(i%2===0)broadcast()}
  console.log(players.size,'simulated players, 200 ticks',Date.now()-begin,'ms')
