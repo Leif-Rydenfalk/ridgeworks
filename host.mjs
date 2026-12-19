@@ -555,6 +555,8 @@ function orbitCommand(p,m){
  if(drill&&r?.owner===c.id)peers.get(p.id)?.send(JSON.stringify({route:rocks.length+m.node}))
  return tell(p,message)}
  if(m.op==='mine'&&t>=p.next){
+ if(m.shipVersion!==undefined&&(!p.piloting||!p.plan||m.shipVersion!==p.version))
+ return tell(p,'Mining requires a confirmed ship · check your hull')
  const canMine=r=>r.left&&spaceD2(p,r)<(r.r+44)**2
  let r=Number.isInteger(m.node)?rocks[m.node]:rocks.filter(canMine).sort((a,b)=>Math.sqrt(spaceD2(p,a))-a.r-Math.sqrt(spaceD2(p,b))+b.r)[0];if(r&&!canMine(r))r=null
  if(!r)return tell(p,'Approach a marked asteroid to within 44 m')
@@ -565,7 +567,7 @@ function orbitCommand(p,m){
  p.work+=take
  if(p.piloting){
  for(let i=0;i<take;i++)p.hold.push(rocks.indexOf(r))
- sendHold(p);tell(p,'Loaded '+take+' crystal · fly to Juniper to unload')
+ sendHold(p);tell(p,'Loaded '+take+' crystal'+(m.automatic?'':' · fly to Juniper to unload'))
  }else{c.stock[4]+=take;tell(p,'Mined '+take+' crystal · sent to '+c.name)}
  }
  if(m.op==='salvo'&&t>=p.next){

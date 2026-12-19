@@ -9,7 +9,7 @@ const host=fork(resolve('host.mjs'),[],{cwd:dir,env:{...process.env,RIDGE_SCENAR
 async function main(){
  const [{port}]=await once(host,'message')
  const browser=await chromium.launch({executablePath:process.env.CHROME||'/usr/bin/google-chrome',args:['--enable-unsafe-swiftshader']})
- const page=await browser.newPage({deviceScaleFactor:process.env.RIDGE_PATROL ? .48 : process.env.RIDGE_CHASSIS||process.env.RIDGE_BELT ? .55 : 1,viewport:{width:1152,height:720}})
+ const page=await browser.newPage({deviceScaleFactor:process.env.RIDGE_PATROL||process.env.RIDGE_SORTIE ? .48 : process.env.RIDGE_CHASSIS||process.env.RIDGE_BELT ? .55 : 1,viewport:{width:1152,height:720}})
  const errors=[]
  page.on('pageerror',e=>{console.error(e);errors.push(e.message)})
  const shot=name=>page.screenshot({path:join(dir,name+'.jpg'),quality:80})
@@ -17,6 +17,42 @@ async function main(){
  const press=k=>page.keyboard.press(k)
  try{
  console.log('Evidence',dir)
+ if(process.env.RIDGE_SORTIE){
+ page.setDefaultTimeout(90000)
+ await page.addInitScript(()=>{
+ window.cargo=[]
+ window.WebSocket=class extends WebSocket{
+ constructor(...args){
+ super(...args)
+ this.addEventListener('message',e=>{
+ if(typeof e.data!=='string')return
+ const d=JSON.parse(e.data)
+ if(Number.isInteger(d.payload))window.cargo.push(d.payload)
+ if(d.id)window.pilotID=d.id
+ if(d.fleet)window.hullReady=!!d.fleet.find(row=>row[0]===window.pilotID)?.[8]
+ if(d.remaining)window.belt=[d.crystal,d.remaining[0]]
+ })
+ }
+ }
+ })
+ await page.goto('http://127.0.0.1:'+port+'/#launch')
+ await page.waitForFunction(()=>window.hullReady&&window.belt?.[1]===30)
+ const start=await page.evaluate(()=>window.belt[0])
+ await page.locator('#atlasbtn').click()
+ await page.locator('#sortie').check()
+ await shot('chart')
+ await page.locator('#atlas button').filter({hasText:/^Crystal 1 ·/}).click()
+ await page.locator('#goal').filter({hasText:'Crystal 1'}).waitFor()
+ await page.waitForFunction(()=>window.cargo.includes(4),null,{timeout:360000})
+ await shot('loaded')
+ await page.waitForFunction(n=>window.cargo.at(-1)===0&&window.belt[0]===n+4&&window.belt[1]===26,start,{timeout:360000})
+ await page.locator('#goal').filter({hasText:'Flight assist'}).waitFor()
+ await shot('home')
+ assert.deepEqual(await page.evaluate(()=>window.cargo.filter(Boolean)),[3,4])
+ assert.deepEqual(errors,[])
+ console.log('PASS browser mine and return, 4 crystal debited from asteroid and banked at Juniper')
+ return
+ }
  if(process.env.RIDGE_CONTROLS){
  page.setDefaultTimeout(60000)
  await page.addInitScript(()=>{
