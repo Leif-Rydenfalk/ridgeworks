@@ -19,36 +19,35 @@ async function main(){
  console.log('Evidence',dir)
  if(process.env.RIDGE_SORTIE){
  page.setDefaultTimeout(90000)
- await page.addInitScript(()=>{
- window.cargo=[]
- window.WebSocket=class extends WebSocket{
- constructor(...args){
- super(...args)
- this.addEventListener('message',e=>{
- if(typeof e.data!=='string')return
- const d=JSON.parse(e.data)
- if(Number.isInteger(d.payload))window.cargo.push(d.payload)
- if(d.id)window.pilotID=d.id
- if(d.fleet)window.hullReady=!!d.fleet.find(row=>row[0]===window.pilotID)?.[8]
- if(d.remaining)window.belt=[d.crystal,d.remaining[0]]
- })
+ const {isOrbitFrame,unpackOrbit}=await import('../rules/snapshot.mjs')
+ const cargo=[]
+ let pilotID,hullReady,belt
+ const waitForFlight=async (test,timeout=90000)=>{
+ const until=Date.now()+timeout
+ while(!test()){assert.ok(Date.now()<until,'flight data timed out');await page.waitForTimeout(80)}
  }
- }
- })
+ page.on('websocket',socket=>socket.on('framereceived',({payload})=>{
+ const data=typeof payload==='string'?payload:payload.buffer.slice(payload.byteOffset,payload.byteOffset+payload.byteLength)
+ const d=typeof data==='string'?JSON.parse(data):isOrbitFrame(data)?unpackOrbit(data):{}
+ if(Number.isInteger(d.payload))cargo.push(d.payload)
+ if(d.id)pilotID=d.id
+ if(d.fleet)hullReady=!!d.fleet.find(row=>row[0]===pilotID)?.[8]
+ if(d.remaining)belt=[d.crystal,d.remaining[0]]
+ }))
  await page.goto('http://127.0.0.1:'+port+'/#launch')
- await page.waitForFunction(()=>window.hullReady&&window.belt?.[1]===30)
- const start=await page.evaluate(()=>window.belt[0])
+ await waitForFlight(()=>hullReady&&belt?.[1]===30)
+ const start=belt[0]
  await page.locator('#atlasbtn').click()
  await page.locator('#sortie').check()
  await shot('chart')
  await page.locator('#atlas button').filter({hasText:/^Crystal 1 ·/}).click()
  await page.locator('#goal').filter({hasText:'Crystal 1'}).waitFor()
- await page.waitForFunction(()=>window.cargo.includes(4),null,{timeout:360000})
+ await waitForFlight(()=>cargo.includes(4),360000)
  await shot('loaded')
- await page.waitForFunction(n=>window.cargo.at(-1)===0&&window.belt[0]===n+4&&window.belt[1]===26,start,{timeout:360000})
+ await waitForFlight(()=>cargo.at(-1)===0&&belt[0]===start+4&&belt[1]===26,360000)
  await page.locator('#goal').filter({hasText:'Flight assist'}).waitFor()
  await shot('home')
- assert.deepEqual(await page.evaluate(()=>window.cargo.filter(Boolean)),[3,4])
+ assert.deepEqual(cargo.filter(Boolean),[3,4])
  assert.deepEqual(errors,[])
  console.log('PASS browser mine and return, 4 crystal debited from asteroid and banked at Juniper')
  return

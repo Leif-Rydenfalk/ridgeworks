@@ -1,7 +1,7 @@
 // Ridgeworks shared archipelago
 import {list,moveKit,runPlant,govern,equip,prepare,use,privateState} from './rules/index.mjs'
 import {stages,fabricate} from './rules/chips.mjs'
-import {readControls,cruiseLimit,packMotion,motionPatch,withDistant} from './rules/snapshot.mjs'
+import {packFleet,packOrbit,readControls,cruiseLimit,packMotion,motionPatch,withDistant} from './rules/snapshot.mjs'
 import {makePatrols,advancePatrols,patrolHit,reroute,contacts,freshYard,describe,commission,advanceYards,aimTarget} from './rules/orbital.mjs'
 import {flow,sailing,order,labor,charter,freight,helm,berth} from './rules/maritime.mjs'
 import {cutsPier,deckHeight,landing,harborContacts} from './rules/harbor.mjs'
@@ -613,8 +613,9 @@ function orbitMotion(){
  const x=Math.round(p.x/240)*240,y=Math.round(p.y/240)*240,z=Math.round(p.z/240)*240
  const key=x+','+y+','+z
  let sector=groups.get(key)
- if(!sector){sector={x,y,z,sockets:[],ships:[],guards:[]};groups.set(key,sector)}
- sector.sockets.push(sock)
+ if(!sector){sector={x,y,z,sockets:[],compact:[],ships:[],guards:[]};groups.set(key,sector)}
+ if(p.compactOrbit)sector.compact.push(sock)
+ else sector.sockets.push(sock)
  }
  if(!groups.size)return
  // A cell corner lies 208 m from its centre. Include every object
@@ -632,8 +633,13 @@ function orbitMotion(){
  for(const yard of yards)for(const q of yard.ships)emit(q,'ships',haulerRow)
  const patrolRow=q=>[q.hp,q.lock?.id||0,q.beam?[q.beam.x,q.beam.y,q.beam.z]:null]
  for(const q of patrols)if(q.center&&q.hp>0)emit(q,'guards',patrolRow)
- for(const {sockets,ships,guards} of groups.values()){
+ for(const {sockets,compact,ships,guards} of groups.values()){
  if(ships.length<=1&&!guards.length)continue
+ if(compact.length){
+ const bytes=binaryFrame(packOrbit(t,ships,guards))
+ for(const sock of compact)sock.sendFrame(bytes)
+ }
+ if(!sockets.length)continue
  const message=textFrame(JSON.stringify({orbitMotion:t,ships,guards}))
  for(const sock of sockets)sock.sendFrame(message)
  }
@@ -664,6 +670,7 @@ function motionOnly(){
 function landRow(x){
  return [x.id,x.name,x.crew,x.x,x.y,x.z,x.face,x.mode,x.hp,x.hunger,x.awake,x.pitch,x.roll,x.bearing??x.face]
 }
+let lastDesigns=new Map(),designRevision=0
 function broadcast(){
  const list=[...players.values()],land=list.filter(x=>!x.space),pilots=list.filter(x=>x.space)
  if(pilots.length>1)contacts(pilots,t,(p,impulse)=>peers.get(p.id)?.send(JSON.stringify({impulse,version:p.version})))
@@ -700,6 +707,11 @@ function broadcast(){
  for(let q of vessels)fleet.push([q.id,q.crew,q.x,q.y,q.z,Math.atan2(q.vx,-q.vz),q.hp,null,1,q.role,q.load,1-q.build/q.plan.duration,q.fire||0,Math.atan2(q.vy,Math.hypot(q.vx,q.vz))])
  const designs=new Map()
  for(let q of [...pilots,...vessels])if(q.plan&&(q.id<0||q.piloting))designs.set(q.id,[q.version||1,q.plan.cells])
+ // Recheck every recipient's version list only when a pilot or vessel changes.
+ // A backed-up socket retains its old revision until it receives the new designs.
+ if(designs.size!==lastDesigns.size||[...designs].some(([id,[v]])=>lastDesigns.get(id)?.[0]!==v))designRevision++
+ lastDesigns=designs
+ const designFrames=new Map()
  const surface=pilots.length?sitesOnPlanets.map(r=>[r.left,r.owner,r.bin]):[]
  const yardViews=yards.map((y,i)=>({belt:belt[i],haulers:y.ships.filter(s=>s.role==='cargo').map(s=>[s.id,s.pending??s.node,s.load]),operations:operations[i],iron:crews[i].stock[1],steel:crews[i].mill.steel,cpu:crews[i].parts.CPU,delivered:y.delivered,lost:y.lost,replace:y.replace,count:y.ships.length}))
  for(let [id,sock] of peers){
@@ -708,7 +720,7 @@ function broadcast(){
  if(!packets.has(key)){
  let region=pos((Math.floor(p.x/55)+.5)*55,(Math.floor(p.z/55)+.5)*55)
  if(p.space){
- packets.set(key,{motion:serialize({fleet,patrols:patrolView,t,surface,yard:yardViews[c.id],remaining:rocks.map(r=>r.left),crystal:c.stock[4]})})
+ packets.set(key,{state:{fleet,patrols:patrolView,t,surface,yard:yardViews[c.id],remaining:rocks.map(r=>r.left),crystal:c.stock[4]}})
  }else{
  // The sector owns positions and labels. Crew stock, members and parking
  // permissions must stay separate even for two people standing together.
@@ -737,14 +749,20 @@ function broadcast(){
  packets.set(key,{...area,state,variants:new Map()})
  }
  }
- if(p.space){
+ if(p.space&&p.designRevision!==designRevision){
  p.seenDesigns??=new Map()
  for(let id of p.seenDesigns.keys())if(!designs.has(id))p.seenDesigns.delete(id)
  for(let [n,[version,cells]] of designs)if(n!==p.id&&p.seenDesigns.get(n)!==version){
- sock.send(JSON.stringify({design:n,version,cells}));p.seenDesigns.set(n,version)}
+ if(!designFrames.has(n))designFrames.set(n,textFrame(serialize({design:n,version,cells})))
+ if(sock.sendFrame(designFrames.get(n)))p.seenDesigns.set(n,version)}
+ p.designRevision=designRevision
  }
  const packet=packets.get(key)
- if(p.space){if(sock.send(packet.motion))p.orbitReady=true}
+ if(p.space){
+ const format=p.compactOrbit?'compact':'text'
+ packet[format]??=p.compactOrbit?binaryFrame(packFleet(packet.state)):textFrame(serialize(packet.state))
+ if(sock.sendFrame(packet[format]))p.orbitReady=true
+ }
  else{
  const changed=Object.keys(packet.state).filter(field=>p.previous?.[field]!==packet.state[field])
  // Spread the 2 Hz updates over five settlement ticks. Everyone in one
@@ -959,7 +977,7 @@ attachWebSocket(server,{maxPayload:12288,onConnection(sock,req){
  if((req.headers.origin!==(process.env.RIDGE_ORIGIN||'http://'+host+':'+port)&&!(host==='127.0.0.1'&&!process.env.RIDGE_ORIGIN&&req.headers.origin==='http://localhost:'+port))||players.size>=512){sock.close(1008);return}
  let p=player(0)
  const options=new URL(req.url,'http://x').searchParams
- p.patches=options.has('patch');p.fastOrbit=options.has('orbit');peers.set(p.id,sock)
+ p.patches=options.has('patch');p.fastOrbit=options.has('orbit');p.compactOrbit=options.get('orbit')==='2';peers.set(p.id,sock)
  sock.send(JSON.stringify({id:p.id,islands,resources,tech,recipes,rocks,personal,motionHz,orbitHz:60,controls:1,reach,prereq,stages,actions:list}))
  let n=0
  sock.on('message',(data,binary)=>{

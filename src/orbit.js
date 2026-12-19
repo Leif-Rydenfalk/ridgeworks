@@ -72,10 +72,11 @@ function correctPosition(at){
 }
 function connectedSpace(){
  if(!location.host)return
- orbitalWS=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/mp?orbit')
+ orbitalWS=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/mp?orbit=2')
+ orbitalWS.binaryType='arraybuffer'
  orbitalWS.onmessage=e=>{
- if(typeof e.data!=='string')return
- let d=JSON.parse(e.data)
+ if(typeof e.data!=='string'&&!isOrbitFrame(e.data))return
+ let d=typeof e.data==='string'?JSON.parse(e.data):unpackOrbit(e.data)
  if(Number.isInteger(d.payload)){capacity=d.capacity;setLoad(d.payload);return}
  if(d.design){designs.set(d.design,d);return}
  if(d.impulse){
@@ -104,7 +105,7 @@ function connectedSpace(){
  const m=remoteShips.get(id)
  if(!m||m.version!==version)continue
  m.to.set(x/100,y/100,z/100);m.firing=fire
- if(Array.isArray(rotation))m.orientation.fromArray(rotation)
+ if(Array.isArray(rotation))m.orientation.fromArray(rotation).normalize()
  else m.orientation.setFromEuler(new T.Euler(pitch||0,-rotation,0,'YXZ'))
  }
  for(const [id,x,y,z,hp,lock,shot] of d.guards){
@@ -143,7 +144,7 @@ function connectedSpace(){
  if(m&&m.version!==version){forget(n,m);m=null}
  if(!m){m=remoteModel(n,version);m.position.set(x,y,z);remoteShips.set(n,m)}
  m.to.set(x,y,z);m.firing=fire
- if(q)m.orientation.fromArray(q)
+ if(q)m.orientation.fromArray(q).normalize()
  else m.orientation.setFromEuler(new T.Euler(pitch||0,-heading,0,'YXZ'))
  if(role)for(let [i,b] of m.children.entries())b.visible=i<=built*m.children.length
  }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {readControls,packControls,controlStream,withDistant,motionPatch,packMotion,unpackMotion} from '../rules/snapshot.mjs'
+import {packFleet,isOrbitFrame,packOrbit,unpackOrbit,readControls,packControls,controlStream,withDistant,motionPatch,packMotion,unpackMotion} from '../rules/snapshot.mjs'
 for(let bits=0;bits<512;bits++){
  const keys=[...'wasdcuqeb'].filter((_,i)=>bits&(1<<i)).join('')
  const yaw=(bits-256)*.135
@@ -17,6 +17,30 @@ assert.ok(input('w',.4,202))
 assert.ok(input('',.4,203))
 assert.ok(input('',.4,204,true))
 console.log('PASS all 512 control combinations, heading wrap, immediate changes, heartbeat and forced release')
+const formation=Array.from({length:512},(_,i)=>[65535+i,-699999+i,700000,20,i%2?0:17,i%2?-1.44:[0,Math.sin(i),0,Math.cos(i)]])
+const freighter=[-35,8,4,9,1,1.2,.01,'patrol-1-0']
+const beam=['patrol-1-0',1,2,3,36,-35,[1,2,3]]
+for(const withBots of [false,true]){
+ const packet=packOrbit(87.2,withBots?[...formation,freighter]:formation,withBots?[beam]:[])
+ assert.ok(isOrbitFrame(packet.buffer))
+ const sample=unpackOrbit(packet.buffer)
+ assert.equal(sample.orbitMotion,87.2)
+ assert.deepEqual(sample.guards,withBots?[beam]:[])
+ if(withBots)assert.deepEqual(sample.ships.pop(),freighter)
+ assert.equal(sample.ships.length,512)
+ for(const [i,row] of sample.ships.entries()){
+ assert.deepEqual(row.slice(0,5),formation[i].slice(0,5))
+ if(row[4])assert.ok(row[5].every((v,j)=>Math.abs(v-formation[i][5][j])<.000016))
+ else assert.equal(row[5],formation[i][5])
+ }
+}
+assert.ok(!isOrbitFrame(packMotion([],JSON.stringify({t:2})).buffer))
+const shared={t:8.25,crystal:11,remaining:[20,24],yard:{iron:18},patrols:[beam],
+ fleet:[[8,4,-7000,24.25,6400,1.5,77.5,[0,.6,0,.8],2],[9,2,1,3,-7,-1,100,null,0],[-1,6,9,4,3,1,12,null,1,'cargo']]}
+const fullOrbit=packFleet(shared).buffer
+assert.ok(isOrbitFrame(fullOrbit))
+assert.deepEqual(unpackOrbit(fullOrbit),shared)
+console.log('PASS 512 orbital poses, mixed jetpacks, haulers and patrol beams')
 const rows=Array.from({length:512},(_,i)=>[65536+i,'Crew '+i,i%8,810-i*3,i%64,-810+i*3,Math.sin(i)*6.28,i%4,99.4,5,!!(i%2),-.3,.65,-5.23])
 const names=Object.fromEntries(rows.map(a=>[a[0],a[1]]))
 const receive=(a,state,prior)=>unpackMotion(packMotion(a,JSON.stringify(state)).buffer,prior)

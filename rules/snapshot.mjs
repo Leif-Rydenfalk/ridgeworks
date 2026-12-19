@@ -31,6 +31,66 @@ export function controlStream(){
 // Land packets contain a fixed-width list of close players and a UTF-8 patch.
 // Distant players, labels and slow settlement state reuse the last received baseline.
 const stride=26, writer=new TextEncoder(),reader=new TextDecoder()
+// Orbit uses centimetres and a signed quaternion. Non-pilot rows keep
+// their variable-length construction, targeting and beam fields in the tail.
+const orbitTag=0x6001,fleetTag=0x6002,orbitStride=28
+export function isOrbitFrame(buffer){
+ const tag=buffer.byteLength>=12&&new DataView(buffer).getUint16(0,true)
+ return tag===orbitTag||tag===fleetTag
+}
+export function packFleet({t,fleet,...state}){
+ const ships=fleet.map(row=>{
+ if(row[0]<0)return row
+ const [id,crew,x,y,z,heading,shield,q,version]=row
+ return [id,Math.round(x*100),Math.round(y*100),Math.round(z*100),version,q||heading,crew,shield,heading]
+ })
+ return packOrbit(t,ships,null,state)
+}
+export function packOrbit(orbitMotion,ships,guards,state){
+ const vessels=ships.filter(q=>q[0]<0)
+ const count=ships.length-vessels.length
+ const tail=state||vessels.length||guards.length?writer.encode(JSON.stringify([vessels,state||guards])):null
+ const out=new Uint8Array(12+(orbitStride+(state?9:0))*count+(tail?.length||0)),view=new DataView(out.buffer)
+ view.setUint16(0,state?fleetTag:orbitTag,true);view.setUint16(2,count,true);view.setFloat64(4,orbitMotion,true)
+ let at=12
+ for(const row of ships){
+ if(row[0]<0)continue
+ view.setUint32(at,row[0],true)
+ for(let axis=1;axis<=3;axis++)view.setInt32(at+axis*4,row[axis],true)
+ view.setUint32(at+16,row[4],true)
+ if(row[4]){
+ for(let j=0;j<4;j++)view.setInt16(at+20+j*2,Math.round(row[5][j]*32000),true)
+ }else view.setFloat64(at+20,row[5],true)
+ if(state){
+ view.setUint8(at+28,row[6]);view.setFloat32(at+29,row[7],true);view.setFloat32(at+33,row[8],true)
+ at+=9
+ }
+ at+=orbitStride
+ }
+ if(tail)out.set(tail,at)
+ return out
+}
+export function unpackOrbit(buffer){
+ const view=new DataView(buffer),count=view.getUint16(2,true),ships=new Array(count)
+ const full=view.getUint16(0,true)===fleetTag
+ let at=12,guards=[]
+ for(let i=0;i<count;i++,at+=orbitStride){
+ const version=view.getUint32(at+16,true)
+ const orientation=version?[view.getInt16(at+20,true)/32000,view.getInt16(at+22,true)/32000,
+ view.getInt16(at+24,true)/32000,view.getInt16(at+26,true)/32000]:view.getFloat64(at+20,true)
+ const id=view.getUint32(at,true),x=view.getInt32(at+4,true),y=view.getInt32(at+8,true),z=view.getInt32(at+12,true)
+ if(full){
+ ships[i]=[id,view.getUint8(at+28),x/100,y/100,z/100,view.getFloat32(at+33,true),view.getFloat32(at+29,true),version?orientation:null,version]
+ at+=9
+ }else ships[i]=[id,x,y,z,version,orientation]
+ }
+ if(at<buffer.byteLength){
+ const [vessels,patrols]=JSON.parse(reader.decode(new Uint8Array(buffer,at)))
+ ships.push(...vessels);guards=patrols
+ }
+ if(full)return {...guards,t:view.getFloat64(4,true),fleet:ships}
+ return {orbitMotion:view.getFloat64(4,true),ships,guards}
+}
 export function packMotion(rows,metadata){
  const tail=writer.encode(metadata)
  const frame=new Uint8Array(2+stride*rows.length+tail.length)
