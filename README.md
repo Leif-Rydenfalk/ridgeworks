@@ -95,6 +95,12 @@ A Spring points toward the moving block. With Spring selected, press T to choose
 
 In the workshop click a face to attach a part. Right-click removes a part. Q cycles tool sets. R changes orientation. B connects a signal source to a destination. T selects a trigger. Enter runs or resets the experiment. J enables the jetpack. F pilots the first free Core. K manages blueprints, fleets and food. Click to fire in simulation. In connected orbit, click a turquoise deposit or use Y nearby. Press P for a raid.
 
+### Powered hinges in the workshop
+
+Open M and choose Crane · swing and lift. Press Enter to run. G turns the pedestal through 90°. Shift+G raises the weighted boom through 60° relative to that pedestal. Toggle them independently and watch the angles. Enter resets the rig for editing. Try moving the weight farther from the pivot to increase the torque needed to lift it.
+
+On the second tool page select Hinge. T cycles through free rotation and 30°, 60°, 90° or 120° travel. R aims the axis, and X reverses travel before placement. Give the moving side clearance. An extra welded path across the joint locks it. G drives an unwired servo. B connects a switch, sensor or gate instead. The gauge shows the measured angle and current target. STALLED means a hinge has stopped short of its target. Check the load and clearance. The motor returns to zero when its signal turns off. These articulated machines run in the physics workshop. Island tippers still use a motor opposite a free bearing.
+
 ## Building and flight
 
 B opens the coastal building palette. Select a structure, move and look to position the preview, and rotate with R. Click to build or press Escape to cancel. The server verifies each site and charges the crew’s stores on acceptance.

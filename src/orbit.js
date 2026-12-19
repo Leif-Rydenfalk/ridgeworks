@@ -365,7 +365,11 @@ function mineSpace(e){
  const labels=['Hull','Core','Engine','Motor','Wheel','Anchor','Belt','Feeder','Sensor','Cannon','Cargo','Ball','Glass','Weight','Hinge','Spring','Switch','Clock','AND','OR','NOT','XOR','Latch','Delay']
  const axes=[vec(0,0,-1),vec(1),vec(0,0,1),vec(-1),up,vec(0,-1)]
  const springModes=['Free','Soft','Trail','Heavy','Industrial']
- let springMode=2
+ let springMode=2,hingeMode=0
+ // Channels 0..7 on old hinges were ignored. Keep those bearings passive.
+ const hingeAngles=[0,30,60,90,120]
+ const servoAngle=p=>p.k===14&&hingeAngles[p.ch-8]||0
+ const hingeLabel=angle=>angle?'Servo '+angle+'°':'Free hinge'
  // Five constrained degrees of freedom. Re-enable the axial equation only
  // against a travel stop, so the shock can rebound without sticking.
  class Slide extends C.LockConstraint{
@@ -759,6 +763,13 @@ function battle(dt){
  put(4,0,1,5);put(4,1,1,9,0,2,false,['2,1,1'])
  }else if(n>=5&&n<=12){
  for(const row of n===12?combinePlan():n===11?tipperPlan():n===10?twinPlan():n===9?reaperPlan():n===8?switchPlan():trailPlan(n-3))put(...row)
+ }else if(n===13){
+ // The turntable carries the lift bearing, so its axis turns with the base.
+ put(0,0,0,5);put(-1,0,0,16);put(1,0,0,16,0,8)
+ put(0,1,0,14,4,11,false,['-1,0,0'])
+ put(0,2,0,0);put(0,3,0,14,1,10,false,['1,0,0'])
+ for(let z=0;z>=-3;z--)put(1,3,z,z===-2?12:0)
+ put(1,2,-3,13)
  }else if(n===3){
  put(0,0,0,5);put(0,1,0,3,4);for(let x=-3;x<=3;x++)put(x,2,0,x===3?13:0)
  }
@@ -772,7 +783,7 @@ const xyz=p=>vec(p.x,p.y+.5,p.z),axis=p=>axes[p.d],neighbor=(p,v)=>map.get([p.x+
  if(!map.size)return toast('Place a block first')
  running=true;wiring=false;wireFrom=null;simTime=0;netTime=0;resetCombat();resetFleet();sw=false;aux=false;seen=false;core=null;ship=null;hideGhost()
  const hoist=[...map.values()].some(p=>p.k===14)?roverSpec(JSON.parse(stamp()))?.bed:null
- for(let p of map.values()){p.hoist=hoist?.key===p.id;p.b=null;p.out=false;p.buffer=[];p.next=0;p.joint=null;p.wheelSpeed=0;p.slide=null;if(p.k===1&&!core)core=p}
+ for(let p of map.values()){p.hoist=hoist?.key===p.id;p.servo=servoAngle(p);p.angle=p.goal=p.stall=0;p.b=null;p.out=false;p.buffer=[];p.next=0;p.joint=null;p.wheelSpeed=0;p.slide=null;if(p.k===1&&!core)core=p}
  for(let p of map.values()){
  if(p.b)continue
  let list=[p],sum=0,c=vec(),fixed=false;p.b=true
@@ -809,8 +820,8 @@ const xyz=p=>vec(p.x,p.y+.5,p.z),axis=p=>axes[p.d],neighbor=(p,v)=>map.get([p.x+
  sim.addConstraint(p.slide);hinges.push(p.slide)}
  let sp=new C.Spring(base,end,{restLength:1,stiffness:[185,300,580,1100,2400][mode],damping:[11,53,76,105,210][mode],localAnchorA:cv(p.offset),localAnchorB:cv(n.offset)})
  links.push(sp);continue}
- let h=new C.HingeConstraint(base,end,{pivotA:cv(loc.clone().sub(tv(base.position))),pivotB:cv(loc.clone().sub(tv(end.position))),axisA:cv(a),axisB:cv(a),collideConnected:false,maxForce:2e5})
- if(p.k!==14){h.enableMotor();h.setMotorMaxForce(wheel?40:145)}
+ let h=new C.HingeConstraint(base,end,{pivotA:cv(loc.clone().sub(tv(base.position))),pivotB:cv(loc.clone().sub(tv(end.position))),axisA:cv(a),axisB:cv(a),collideConnected:!!p.servo,maxForce:2e5})
+ if(p.k!==14||p.servo){h.enableMotor();h.setMotorMaxForce(p.servo?1400:wheel?40:145)}
  p.joint=h;sim.addConstraint(h);hinges.push(h)
  }
  ui()
@@ -882,7 +893,7 @@ const xyz=p=>vec(p.x,p.y+.5,p.z),axis=p=>axes[p.d],neighbor=(p,v)=>map.get([p.x+
  let m=mesh(s,rock,gun?yellow:orange,0,0,0,gun?.17:.36,gun?.17:.36,gun?.17:.36)
  sim.addBody(b);flying.push({m,b,t:gun?5:18})
  }
- function enabled(p){return [true,sw,seen,simTime%2<.65,keys.has('arrowup'),keys.has('arrowdown'),keys.has('arrowleft'),keys.has('arrowright')][p.ch]}
+ function enabled(p){if(p.servo)return sw;return [true,sw,seen,simTime%2<.65,keys.has('arrowup'),keys.has('arrowdown'),keys.has('arrowleft'),keys.has('arrowright')][p.ch]}
  let flightMode='assist',traceAt=0,traceInfo=''
  const trace=new T.Line(new T.BufferGeometry(),new T.LineBasicMaterial({color:cyan,transparent:true,opacity:.92}))
  trace.visible=false;trace.frustumCulled=false;s.add(trace)
@@ -1053,7 +1064,7 @@ const xyz=p=>vec(p.x,p.y+.5,p.z),axis=p=>axes[p.d],neighbor=(p,v)=>map.get([p.x+
  for(let p of map.values()){
  const interlock=p.k===4&&p.inputs.length&&p.ch===4
  let active=interlock?enabled(p):p.inputs.length?p.out:enabled(p)
- if(p.joint&&p.k!==14){
+ if(p.joint&&(p.k!==14||p.servo)){
  let speed=p.k===4?12:2.6
  if(p.k===4&&keys.has('arrowdown')){active=true;speed=-speed}
  if(p.k===4&&(keys.has('arrowleft')||keys.has('arrowright'))){active=true;speed=(keys.has('arrowleft')?1:-1)*axis(p).x*8}
@@ -1064,6 +1075,18 @@ const xyz=p=>vec(p.x,p.y+.5,p.z),axis=p=>axes[p.d],neighbor=(p,v)=>map.get([p.x+
  let step=(desired===0?12:6)*dt
  p.wheelSpeed+=T.MathUtils.clamp(desired-p.wheelSpeed,-step,step)
  desired=p.wheelSpeed}
+ if(p.servo){
+ // Project relative rotation onto the bearing in its parent's local frame.
+ // A bounded motor leaves gravity, collisions and the reaction torque intact.
+ const local=quat(p.joint.bodyA.quaternion).invert().multiply(quat(p.joint.bodyB.quaternion))
+ const a=axis(p),twist=2*Math.atan2(local.x*a.x+local.y*a.y+local.z*a.z,local.w)
+ const last=p.angle
+ p.angle=Math.atan2(Math.sin(twist),Math.cos(twist))
+ p.goal=active?(p.rev?-1:1)*p.servo:0
+ const error=p.goal*pi/180-p.angle
+ p.stall=Math.abs(error)>.08&&Math.abs(p.angle-last)<dt*.1?p.stall+dt:0
+ desired=-T.MathUtils.clamp(6*error,-1.25,1.25)
+ }
  if(p.hoist){
  const local=new T.Quaternion().copy(p.joint.bodyA.quaternion).invert().multiply(new T.Quaternion().copy(p.joint.bodyB.quaternion))
  const angle=Math.atan2(2*local.w*local.x,1-2*local.x*local.x)
@@ -1135,7 +1158,7 @@ const xyz=p=>vec(p.x,p.y+.5,p.z),axis=p=>axes[p.d],neighbor=(p,v)=>map.get([p.x+
  }
  }
 document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').innerHTML+'</h1><button id="buildmode">Build</button><button id="launch">▶ Run</button><button id="bird">V · Orbit</button><button id="fleetbtn">K · Colony</button><button id="atlasbtn">T · Travel</button><button id="islebtn">Islands</button><button id="manual">?</button>'
- $('menu').innerHTML='<b>RIDGEWORKS / FREE BUILD</b><h2>Orbital workshop</h2><p>B toggles wiring. Click a source and then an input. Repeat to disconnect. Gates evaluate at 20 Hz. Latch uses set then reset. Delay stores 10 ticks. P starts raids. Click or hold E to fire while running. Click a face to attach a part. Right-click to remove. Drag to look or press L for mouse look. Scroll through parts. R turns the output, T changes its trigger, X reverses it. The arrow points out of the part.</p><p>Adjacent blocks weld together. Anchor fixes a structure. Motor and hinge connect to a separate assembly on their arrow side. Wheels attach by their back face. For suspension, point a Spring at the axle block. T selects Free, Soft, Trail or Heavy before placement. Leave room for the axle to move. Try adding Weight above the Trail rover core. Cargo and balls stay loose.</p><p>Enter runs or resets. G toggles the switch. Sensors activate every part set to Sensor. Use arrow keys for wheels. F pilots the first free Core with engines. Flight assist allocates engine power by mass. Space climbs, C descends, Shift boosts. O cuts flight assist. In free orbit, hold W to thrust along your sight line and S to brake against it. Above 25 m, R aims for circular speed. V and zoom out to see the predicted coast. Orange means a planet is in your path. J toggles jetpack. H returns home.</p><b>Load a design · Z undoes</b><div id="designs"></div><button id="valley">Foundry Valley · Production & defense</button><button id="back">Back to workshop</button>'
+ $('menu').innerHTML='<b>RIDGEWORKS / FREE BUILD</b><h2>Orbital workshop</h2><p>B toggles wiring. Click a source and then an input. Repeat to disconnect. Gates evaluate at 20 Hz. Latch uses set then reset. Delay stores 10 ticks. P starts raids. Click or hold E to fire while running. Click a face to attach a part. Right-click to remove. Drag to look or press L for mouse look. Scroll through parts. R turns the output, T changes its trigger, X reverses it. The arrow points out of the part.</p><p>Adjacent blocks weld together. Anchor fixes a structure. Motor and hinge connect to a separate assembly on their arrow side. T on Hinge selects a free bearing or a servo angle. G drives unwired servos. A wire overrides G. X reverses the angle. Try the Crane with G and Shift+G. Wheels attach by their back face. For suspension, point a Spring at the axle block. T selects Free, Soft, Trail or Heavy before placement. Leave room for the axle to move. Try adding Weight above the Trail rover core. Cargo and balls stay loose.</p><p>Enter runs or resets. G toggles the switch. Sensors activate every part set to Sensor. Use arrow keys for wheels. F pilots the first free Core with engines. Flight assist allocates engine power by mass. Space climbs, C descends, Shift boosts. O cuts flight assist. In free orbit, hold W to thrust along your sight line and S to brake against it. Above 25 m, R aims for circular speed. V and zoom out to see the predicted coast. Orange means a planet is in your path. J toggles jetpack. H returns home.</p><b>Load a design · Z undoes</b><div id="designs"></div><button id="valley">Foundry Valley · Production & defense</button><button id="back">Back to workshop</button>'
  let style=document.createElement('style');style.textContent=`
  header button{width:auto;padding:0 10px;font-size:17px}
  #atlas button{display:inline-flex;width:calc(33.33% - 8px);margin:4px;justify-content:center;padding:10px 3px;font:17px C}
@@ -1147,6 +1170,9 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  #reticle{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:9px;height:9px;border:2px solid white;box-shadow:0 0 3px #122;border-radius:50%;pointer-events:none}
  #designs{display:grid;grid-template-columns:1fr 1fr;gap:0 6px}#designs button,#menu button{font-size:17px}
  #panel{position:fixed;right:23px;top:82px;text-align:right;text-shadow:0 1px 3px #000;font:17px C;line-height:1.6;pointer-events:none}
+ #panel.instrument{background:#102932ea;border:1px solid #68978f;border-radius:12px;padding:12px 16px;text-shadow:none;text-align:left;font-size:16px;line-height:1.55}
+ #panel.instrument .joint{display:flex;align-items:center;justify-content:space-between;gap:14px;color:#aaf6df;border-top:1px solid #456263;margin-top:7px;padding-top:7px}
+ #panel.instrument .joint b{font-size:18px;color:#ffce76}
  #menu{z-index:6;width:min(480px,96vw)}#info{pointer-events:auto;display:flex;gap:13px;align-items:center}#info button{font:14px B;box-shadow:none;padding:4px 8px}
  #info button:hover{color:var(--gold)}#info strong{font-size:16px}nav button{width:clamp(63px,6.7vw,90px)}
  #keys{pointer-events:none}.beacon{position:fixed;transform:translate(-50%,-50%);font:16px C;color:#fff9e9;text-shadow:0 2px 4px #112;pointer-events:none}
@@ -1175,7 +1201,7 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  let b=document.createElement('button');b.innerHTML='<i>'+(j%8+1)+'</i><img draggable=false src="'+thumbs[j]+'">'+labels[j]
  b.classList.toggle('active',j===tool);b.onclick=()=>choose(j);nav.append(b)}}
  $('info').style.bottom=running?'31px':'115px'
- $('info').innerHTML=running?'<strong>'+(piloting?'Pilot':'Simulating')+'</strong><button id="fly">'+(piloting?'F · Exit':'F · Pilot')+'</button><button id="toggle">G · Switch '+(sw?'on':'off')+'</button>':'<strong>'+labels[tool]+'</strong><button id="turn">R · '+['North','East','South','West','Up','Down'][dir]+'</button><button id="signal">T · '+(tool===15?springModes[springMode]:tool===16?auxSelect?'Aux Shift+G':'Switch G':signals[channel])+'</button><button id="more">Q · '+(page+1)+'/3</button>'
+ $('info').innerHTML=running?'<strong>'+(piloting?'Pilot':'Simulating')+'</strong><button id="fly">'+(piloting?'F · Exit':'F · Pilot')+'</button><button id="toggle">G · Switch '+(sw?'on':'off')+'</button>':'<strong>'+labels[tool]+'</strong><button id="turn">R · '+['North','East','South','West','Up','Down'][dir]+'</button><button id="signal">T · '+(tool===14?hingeLabel(hingeAngles[hingeMode]):tool===15?springModes[springMode]:tool===16?auxSelect?'Aux Shift+G':'Switch G':signals[channel])+'</button><button id="more">Q · '+(page+1)+'/3</button>'
  if(piloting){
  let b=document.createElement('button');b.textContent=flightMode==='assist'?'O · Coast':'O · Assist'
  b.onclick=()=>flightSetting(flightMode==='assist'?'coast':'assist');$('info').append(b)
@@ -1184,7 +1210,7 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  let b=document.createElement('button')
  b.textContent='Shift+G · Aux '+(aux?'on':'off')
  b.onclick=()=>{aux=!aux;ui()};$('info').append(b)}
- if(!running&&tool===4){
+ if(!running&&(tool===4||tool===14&&hingeMode)){
  let b=document.createElement('button')
  b.textContent=reverse?'X · Reversed':'X · Normal';b.onclick=reverseWheel;$('info').append(b)}
  if(!running){let b=document.createElement('button');b.textContent=wiring?(wireFrom?'B · Select input':'B · Select source'):'B · Wire';b.onclick=toggleWire;$('info').append(b)}
@@ -1195,7 +1221,7 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  function reverseWheel(){reverse=!reverse;toast(reverse?'Direction reversed':'Normal direction');ui()}
  function choose(k){wiring=false;wireFrom=null;tool=k;page=Math.floor(k/8);hideGhost();ui()}
  function turn(){dir=(dir+1)%6;hideGhost();ui()}
- function trigger(){if(tool===16)auxSelect=!auxSelect;else if(tool===15)springMode=(springMode+1)%springModes.length;else channel=(channel+1)%signals.length;ui()}
+ function trigger(){if(tool===14)hingeMode=(hingeMode+1)%hingeAngles.length;else if(tool===16)auxSelect=!auxSelect;else if(tool===15)springMode=(springMode+1)%springModes.length;else channel=(channel+1)%signals.length;ui()}
  function pilot(){
  releaseCamera(true)
  if(piloting){
@@ -1217,8 +1243,8 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  function toggleJet(){if(piloting)return pilot();jet=!jet;ui();toast(jet?'Jetpack • Space lifts, Shift boosts':'Walking')}
  $('manual').onclick=$('back').onclick=guide;$('bird').onclick=changeView;$('launch').onclick=()=>running?stop():start();$('buildmode').onclick=toggleJet
  $('valley').onclick=()=>{location.hash='valley';location.reload()}
- for(let [i,name] of ['Starling ship','Scout rover','Sorting line','Rotary arm','Empty pad','Trail rover','Six-wheel hauler','Eight-wheel hauler','Switchback · wired hauler','Reaper · rotary harvester','Twinfin · paired cutters','Tipper · hinged bed','Combine · linked tools'].entries()){
- let b=document.createElement('button');b.textContent=name;b.onclick=()=>{if(running)stop();record();example(i);homeView();hideGhost();guide();ui()};$('designs').append(b)}
+ for(let [i,name] of ['Starling ship','Scout rover','Sorting line','Rotary arm','Empty pad','Trail rover','Six-wheel hauler','Eight-wheel hauler','Switchback · wired hauler','Reaper · rotary harvester','Twinfin · paired cutters','Tipper · hinged bed','Combine · linked tools','Crane · swing and lift'].entries()){
+ let b=document.createElement('button');b.textContent=name;b.onclick=()=>{if(running)stop();record();example(i);homeView();if(i===13){overhead=true;target.set(0,3,-1);zoom=12;az=-.42;elev=.36}hideGhost();guide();ui()};$('designs').append(b)}
  const aimRay=new T.Raycaster(),padPlane=new T.Plane(up,0)
  let arrow=new T.ArrowHelper(front,vec(),1.05,0xffb432,.22,.17);s.add(arrow)
  let highlight=new T.Box3Helper(new T.Box3(),0xffcf48);s.add(highlight)
@@ -1260,7 +1286,7 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  if(i<0)p.inputs.push(wireFrom.id);else p.inputs.splice(i,1)
  toast(i<0?'Connected':'Disconnected');wireFrom=null;persist();ui();return}
  if(remove&&mark?.p){record();map.delete(mark.p.id);for(let p of map.values())p.inputs=p.inputs.filter(x=>x!==mark.p.id);s.remove(mark.p.m)}
- else if(!remove&&mark?.v&&!map.has(mark.id)){record();put(...mark.v.toArray(),tool,dir,tool===15?springMode:tool===16?auxSelect?8:0:channel,reverse)}
+ else if(!remove&&mark?.v&&!map.has(mark.id)){record();put(...mark.v.toArray(),tool,dir,tool===14?hingeMode?8+hingeMode:0:tool===15?springMode:tool===16?auxSelect?8:0:channel,reverse)}
  else return toast('Aim at a block face or the building pad')
  persist();hideGhost()
  }
@@ -1476,7 +1502,7 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  $('desc').textContent=piloting?'WASD moves. Drag to steer. Space climbs. C descends. Shift boosts.':running?'Enter resets the design. G toggles motors and engines on Switch.':jet?'Fly with WASD. Hold Shift to boost. Space climbs and C descends.':'F pilots the ship. J enables jetpack. V changes view. M opens designs.'
  $('progress').innerHTML='<span>'+Math.max(0,Math.round(h))+' m altitude</span><span>'+Math.round(following?ship.velocity.length():vel.length())+' m/s</span>'
  $('bar').style.width=Math.min(100,Math.max(h,0)/2)+'%'
- $('panel').innerHTML=running?(piloting?'FLIGHT':'SIMULATION')+'　'+simTime.toFixed(1)+' s<br>'+items.length+' rigid bodies　'+hinges.length+' joints<br>Sensor '+(seen?'ON':'OFF'):'<span style="color:#ffca62">WORKSHOP</span>　'+sys+'<br>'+(mark?.p?labels[mark.p.k]+' · '+(mark.p.k===15?springModes[mark.p.ch]||'Free':mark.p.k===16?(mark.p.ch===8?'Aux Shift+G':'Switch G'):signals[mark.p.ch]):'L · Mouse look')
+ $('panel').innerHTML=running?(piloting?'FLIGHT':'SIMULATION')+'　'+simTime.toFixed(1)+' s<br>'+items.length+' rigid bodies　'+hinges.length+' joints<br>Sensor '+(seen?'ON':'OFF'):'<span style="color:#ffca62">WORKSHOP</span>　'+sys+'<br>'+(mark?.p?labels[mark.p.k]+' · '+(mark.p.k===14?hingeLabel(servoAngle(mark.p))+(mark.p.rev&&servoAngle(mark.p)?' reversed':''):mark.p.k===15?springModes[mark.p.ch]||'Free':mark.p.k===16?(mark.p.ch===8?'Aux Shift+G':'Switch G'):signals[mark.p.ch]):'L · Mouse look')
  if(running&&!piloting){
  const slides=hinges.filter(j=>j instanceof Slide)
  if(slides.length){
@@ -1489,6 +1515,20 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  $('goal').textContent=spec?spec.contacts.length+' wheels · '+spec.mass+' kg':'Campaign design'
  $('desc').textContent=spec?(spec.auxiliary?'G primary · Shift+G auxiliary. ':spec.bed?(spec.bed.wired?'Wired hoist. ':'G raises the bed. '):spec.drum?(spec.drums.length>1?spec.drums.length+' independent drums. ':spec.drum.wired?'Wired drum. ':spec.drum.channel?'G tests the drum. ':'Always-on drum. '):'')+spec.wood+' wood + '+spec.iron+' iron · '+spec.capacity+' cargo. K saves a slot. Build under Vehicles on the islands.':feedback.reason
  }
+ const servos=piloting?[]:[...map.values()].filter(p=>servoAngle(p))
+ const instrument=servos.length>0&&!raid&&scenario!=='launch'
+ $('panel').classList.toggle('instrument',instrument)
+ if(!piloting){
+ if(servos.length){
+ const auxInput=[...map.values()].some(p=>p.k===16&&p.ch===8)
+ $('goal').textContent='Powered hinges · '+servos.length
+ $('desc').textContent=running?(auxInput?'G primary · Shift+G auxiliary':'G toggles unwired hinges')+' · Enter resets':'Enter to run · B wires a hinge · T sets angle before placement'
+ $('panel').innerHTML+=servos.slice(0,4).map((p,i)=>{
+ const label='H'+(i+1)+' '
+ const angle=running&&p.joint?Math.round(p.angle*180/pi)+'° → '+p.goal+'°':(running?'unlinked · ':'')+(p.rev?-1:1)*servoAngle(p)+'°'
+ return '<div class="joint"><span>'+label+angle+'</span><b>'+(running&&p.stall>.4?'STALLED':['N','E','S','W','Up','Down'][p.d])+'</b></div>'
+ }).join('')
+ }}
  if(trip){$('goal').textContent=trip.body.name+' · '+['Climbing','Cruising','Approach','Mining','Unloading'][trip.stage]
  $('desc').textContent=trip.stage===3?'Loading '+payload+'/'+capacity+' · automatic return · WASD cancels':(trip.sortie?'Mine & return · ':'')+Math.round(center.distanceTo(trip.body.b.position)-trip.body.r)+' m to surface · WASD cancels'}
  if(scenario==='launch'&&payload){
@@ -1500,7 +1540,7 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  if(payload&&!trip)$('desc').textContent='T → Juniper · slow below 12 m/s near the pad to unload.'
  }
  if(piloting&&flightMode!=='assist')$('desc').textContent=traceInfo+(scenario==='launch'&&ship.velocity.length()>cruiseLimit-.1?' · speed limit':'')
- if(running){$('panel').innerHTML+='<br>Hull '+Math.ceil(life)+'%　Kills '+score+(raid?'<br>Raid active':'');$('bar').style.width=life+'%';$('bar').style.background=life<35?'#ff504c':'#52ffce'}
+ if(running&&!instrument){$('panel').innerHTML+='<br>Hull '+Math.ceil(life)+'%　Kills '+score+(raid?'<br>Raid active':'');$('bar').style.width=life+'%';$('bar').style.background=life<35?'#ff504c':'#52ffce'}
  else{$('bar').style.background='';if(wiring)$('desc').textContent=wireFrom?'Click the destination part. Repeat a connection to remove it.':'Click a source, then a destination. B returns to building.'}
  let summary='Ore '+stock+'　Food '+food+'　Hunger '+Math.round(100-hunger)+'%'
  if(orbitActive){
@@ -1539,12 +1579,12 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  }
  if($('sharedResources'))$('sharedResources').textContent=y.iron+' iron · '+y.steel+' steel · '+y.cpu+' CPUs · '+y.count+'/8 ships · '+y.delivered+' delivered · '+y.lost+' lost · Rebuild '+(y.replace?'on':'off')
  $('panel').innerHTML+='<br>'+y.count+' crew ships · '+y.delivered+' ore delivered'
- }else if(running)$('panel').innerHTML+='<br>'+summary+'<br>'+fleet.length+' ships　'+losses+' lost'+(building?'<br>Building '+Math.round(100*building.index/building.plan.length)+'%':'')
+ }else if(running&&!instrument)$('panel').innerHTML+='<br>'+summary+'<br>'+fleet.length+' ships　'+losses+' lost'+(building?'<br>Building '+Math.round(100*building.index/building.plan.length)+'%':'')
  if($('resources'))$('resources').textContent=summary+' · '+fleet.length+' ships · '+deliveredOre+' ore delivered · '+(chosen?'Slot '+chosen:'Current pad')+' · '+(blueprint().some(p=>p[3]===1)&&blueprint().some(p=>p[3]===2)?Math.max(8,Math.ceil(blueprint().length*.72))+' ore per ship':'Needs Core and Engine')
  canvas.style.filter=simTime-hitAt<.19?'sepia(.65) saturate(2.5)':''
  for(let a of planets){
  let p=tv(a.b.position),d=p.distanceTo(center)-a.r;p.project(cam)
- a.label.hidden=p.z>1||p.z< -1||Math.abs(p.x)>.92||Math.abs(p.y)>.8||d<100
+ a.label.hidden=instrument||p.z>1||p.z< -1||Math.abs(p.x)>.92||Math.abs(p.y)>.8||d<100
  a.label.style.left=(p.x+1)*50+'%';a.label.style.top=(1-p.y)*50+'%';a.label.textContent=a.name+'  ·  '+(d/1000).toFixed(2)+' km'}
  }
  orbitalFrame(t,center);renderer.render(s,cam);requestAnimationFrame(render)

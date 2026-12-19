@@ -263,6 +263,26 @@ async function main(){
  console.log('PASS browser automated asteroid delivery and island freight report')
  return
  }
+ if(process.env.RIDGE_CHASSIS==='crane'){
+ page.setDefaultTimeout(90000)
+ await page.goto('http://127.0.0.1:'+port+'/#trail')
+ await page.locator('#launch').filter({hasText:'Reset'}).waitFor()
+ await press('Enter');await press('m')
+ await page.getByRole('button',{name:'Crane · swing and lift'}).click()
+ await page.locator('#goal').filter({hasText:'Powered hinges · 2'}).waitFor()
+ await press('Enter');await press('g')
+ const gauge=text=>page.locator('#panel').filter({hasText:text}).waitFor()
+ await gauge(/H1 (89|90|91)°/)
+ await press('Shift+g')
+ await gauge(/H2 (59|60|61)°/)
+ await shot('crane')
+ await press('g');await gauge('H1 0°')
+ await press('Shift+g');await gauge('H2 0°')
+ await press('Enter')
+ assert.deepEqual(errors,[])
+ console.log('PASS browser crane independent swing, lift and return')
+ return
+ }
  if(process.env.RIDGE_CHASSIS==='combine'){
  page.setDefaultTimeout(90000)
  await page.goto('http://127.0.0.1:'+port+'/#trail')

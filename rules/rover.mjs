@@ -93,6 +93,7 @@ export function roverSpec(plan,feedback={},legacy=false){
  drives.push(part)}
  if(k===4)wheels.push(part)
  if(k===14){
+ if(ch>=9)return fail('Use a free bearing opposite the tipper motor. Powered hinges run in the workshop.')
  if(bearing)return fail('Use one support Hinge opposite the tipper motor.')
  bearing=part}
  if(k===13)weights++
