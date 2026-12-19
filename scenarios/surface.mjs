@@ -1,6 +1,17 @@
+import {runPlant} from '../rules/production.mjs'
 import assert from 'node:assert/strict'
 import {systemLayout,surfaceSites,advanceSites,extract} from '../rules/surface.mjs'
 import {reroute,freshYard,commission,describe,advanceYards} from '../rules/orbital.mjs'
+const camp={stock:[34,9,6],mill:{steel:0,power:0,coal:0,fuel:0,priority:0,boards:0},built:[{k:16},{k:12},{k:13,x:0,z:0}],known:[5]}
+for(let i=0;i<10;i++)runPlant(camp,{islands:[]})
+assert.deepEqual(camp.stock,[22,5,6])
+assert.equal(camp.mill.steel,4)
+assert.equal(camp.mill.boards,0)
+camp.mill.coal=1
+for(let i=0;i<2;i++)runPlant(camp,{islands:[]})
+assert.equal(camp.mill.steel,4)
+assert.equal(camp.mill.boards,1)
+console.log('PASS empty furnace recovery, timber conservation and construction reserve')
 const worlds=systemLayout()
 let sites=surfaceSites(worlds),t=417,yards=[freshYard()]
 const crews=[{name:'Test',id:0,stock:[0,30,0,0,0],mill:{steel:5},parts:{CPU:4},treaties:[]}]

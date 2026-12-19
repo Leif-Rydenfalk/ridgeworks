@@ -33,11 +33,11 @@ These are the additional actions registered by rules/index.mjs. The scenario in 
 | 27 | Structures | Orchard | Grow fruit every four production turns. |
 | 28 | Structures | Granary | Increase settlement food storage by 200. |
 | 29 | Structures | Charcoal kiln | Turn wood into furnace fuel. |
-| 30 | Structures | Blast furnace | Combine iron and coal or charcoal into steel. |
+| 30 | Structures | Blast furnace | Smelt iron using coal or charcoal. Rocket crews short of steel can burn three spare wood instead. |
 | 31 | Structures | Wind generator | Generate electricity based on the local trade wind. |
 | 32 | Structures | Battery bank | Store up to 40 excess grid units. |
 | 33 | Structures | Irrigation pump | Spend one power to water all gardens on this island. |
-| 34 | Structures | Electronics bench | Convert copper and steel to circuit boards using power. |
+| 34 | Structures | Electronics bench | Use power to make boards from copper and steel, retaining four steel for building. |
 | 35 | Structures | Power drill | Automatically mine the current island with two power. |
 | 36 | Structures | Sawmill | Mill three timber into six planks for construction. |
 | 37 | Structures | Clinic | Spend a meal to heal a nearby injured resident. |

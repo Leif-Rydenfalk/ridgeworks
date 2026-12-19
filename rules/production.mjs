@@ -10,11 +10,11 @@ export function production(add){
  station('orchard','Orchard','Grow fruit every four production turns.',[4,0,0,0,0,2],9)
  station('granary','Granary','Increase settlement food storage by 200.',[6,1],10)
  station('kiln','Charcoal kiln','Turn wood into furnace fuel.',[5,2],11)
- station('furnace','Blast furnace','Smelt iron with mined coal or charcoal to make steel.',[4,5],12)
+ station('furnace','Blast furnace','Smelt iron with coal or charcoal. At low reserves a rocket crew can burn three spare wood per steel.',[4,5],12)
  station('windmill','Wind generator','Generate more power inside a trade wind corridor.',[5,2,2],13)
  station('bank','Battery bank','Store up to 40 excess grid units.',[1,2,4],14)
  station('pump','Irrigation pump','Spend one power to water all gardens on this island.',[2,2,3],15)
- station('lab','Electronics bench','Turn copper and steel into boards. Reserves four steel until rocket research.',[4,2,4],16)
+ station('lab','Electronics bench','Turn copper and steel into boards. Keeps four steel available for construction.',[4,2,4],16)
  station('quarry','Power drill','Automatically mine the current island with two power.',[4,4,2],17)
  station('sawmill','Sawmill','Mill three timber into six planks for construction.',[6,2],18)
  station('medic','Clinic','Spend a meal to heal a nearby injured resident.',[6,2,2,0,0,2],19)
@@ -65,9 +65,18 @@ export function runPlant(c,world){
  case 8:for(let p of group)if(dist(b,p)<5)p.water=p.kit.flask?8:2;break
  case 9:if(++b.charge>=4){c.food+=m.compost?7:3;if(m.compost)m.compost--;b.charge=0};break
  case 11:if(c.stock[0]>=2){c.stock[0]-=2;m.fuel+=3;b.busy=true}break
- case 12:if((m.coal||m.fuel)&&c.stock[1]){c.stock[1]--;if(m.coal)m.coal--;else m.fuel--;m.steel++;b.busy=true}break
+ case 12:{
+ // A small batch of pit charcoal is less efficient than a dedicated kiln.
+ const timber=c.known.includes(5)&&m.steel<4&&c.stock[0]>=23&&!count(11)
+ if((m.coal||m.fuel||timber)&&c.stock[1]){
+ c.stock[1]--
+ if(m.coal)m.coal--
+ else if(m.fuel)m.fuel--
+ else c.stock[0]-=3
+ m.steel++;b.busy=true}
+ break}
  case 15:if(energy>=1&&active.some(x=>x.k===3&&dist(a,x)<a.radius)){c.food+=3;energy--;b.busy=true}break
- case 16:if(energy>=2&&c.stock[2]&&m.steel>=(c.known.includes(5)?1:5)){m.steel--;c.stock[2]--;m.boards++;energy-=2;b.busy=true}break
+ case 16:if(energy>=2&&c.stock[2]&&m.steel>4){m.steel--;c.stock[2]--;m.boards++;energy-=2;b.busy=true}break
  case 17:if(energy>=2&&a?.ore>0){a.ore--;c.stock[a.tier]++;energy-=2;b.busy=true}break
  case 18:if(c.stock[0]>=3){c.stock[0]-=3;m.planks+=6;b.busy=true}break
  case 19:{let p=group.find(p=>p.hp<100&&dist(p,b)<14);if(p&&c.food){c.food--;p.hp=Math.min(100,p.hp+20);b.busy=true}}break

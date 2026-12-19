@@ -48,7 +48,7 @@ async function main(){
  await press('y')
  await panel('45 left')
  await press('u')
- await panel('Drill')
+ await panel('/16 stored')
  await shot('surface')
  await press('f');await press('k')
  await page.locator('#colony h3').filter({hasText:'Saffron'}).waitFor()
