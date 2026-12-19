@@ -1,6 +1,6 @@
 // Ridgeworks shared archipelago
 import {list,moveKit,runPlant,govern,equip,prepare,use,privateState} from './rules/index.mjs'
-import {stages,fabricate} from './rules/chips.mjs'
+import {stages,fabricate,steelCost} from './rules/chips.mjs'
 import {packFleet,packOrbit,readControls,cruiseLimit,packMotion,motionPatch,withDistant} from './rules/snapshot.mjs'
 import {makePatrols,advancePatrols,patrolHit,reroute,contacts,freshYard,describe,commission,advanceYards,aimTarget} from './rules/orbital.mjs'
 import {flow,sailing,order,labor,charter,freight,helm,berth,shipment} from './rules/maritime.mjs'
@@ -349,10 +349,16 @@ function act(p,m){
  if(m.op==='tool'&&[0,1,2].includes(arg)&&!c.tools.includes(arg)){
  if(c.stock[0]<2)return tell(p,'Needs two wood')
  c.stock[0]-=2;c.tools.push(arg);tell(p,'Crafted '+['axe','net','spear'][arg]);return}
+ if(m.op==='project'){
+ if(c.leader!==p.id)return tell(p,'Only the elected leader can change the shared project')
+ if(!tech[arg])return
+ c.project=arg
+ for(const member of members(c.id))tell(member,arg?'Tribe project · '+tech[arg]+' · R for supplies':'Tribe project cleared')
+ return}
  if(m.op==='research'){
  let tier=arg>=1&&arg<=5?arg:tech.findIndex((n,i)=>i>0&&!c.known.includes(i))
  if((c.known.includes(tier)&&!hullTypes.includes(tier))||c.sites.some(b=>b.tech===tier))return
- let steel=[0,0,0,0,2,4][tier]||0
+ let steel=steelCost[tier]||0
  if(c.mill.steel<steel)return tell(p,'Smelt '+steel+' steel in Craft or a blast furnace')
  let cost=recipes[tier-1];if(prereq[tier-1]?.some(k=>!c.known.includes(k)))return tell(p,'Requires '+prereq[tier-1].map(i=>tech[i]).join(' and '))
  if(!cost||cost.some((n,i)=>n>c.stock[i]))return tell(p,'Missing materials · see Craft')

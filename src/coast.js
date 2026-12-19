@@ -465,6 +465,12 @@ const clouds=group(s),heavens=group(s)
  st.textContent+=`
  body:after{content:"";position:fixed;inset:0;pointer-events:none;box-shadow:inset 0 0 105px #4828042e}
  body.sleeping header,body.sleeping aside,body.sleeping footer,body.sleeping #stock,body.sleeping #cross,body.sleeping #route{display:none}
+ #project{padding:15px;margin:12px 0;border:1px solid #ffffff28;border-radius:12px;background:#173639}
+ #project b{color:#ffca70}#project h2{font-size:22px;margin:5px 0}
+ #project .materials{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;margin:12px 0}
+ #project .materials span{padding-bottom:7px;font:16px C;text-transform:capitalize;background:linear-gradient(90deg,#ffbc48 var(--filled),#112528 var(--filled)) left bottom / 100% 4px no-repeat}
+ #project .materials .enough{color:#97edc2;background-image:linear-gradient(#70d9af,#70d9af)}
+ #project button:first-of-type{background:#ffc66a;color:#152a2d}
  #wake{position:fixed;bottom:10vh;left:7vw;text-shadow:0 3px 12px #3e21199c;z-index:3}
  #wake span{font:18px C;letter-spacing:3px}#wake h2{font:clamp(54px,6vw,99px) C;letter-spacing:-.024em;line-height:1;margin:7px 0 24px}
  #wake button{padding:12px 26px;color:#302921;background:#ffcc6b;font:23px C}
@@ -580,6 +586,61 @@ const clouds=group(s),heavens=group(s)
  focusGame()
  }
  let delegate=false
+ function supplyNode(i,from){
+ if(i<0)return
+ const c=snap.crew
+ let best=Infinity,point
+ for(const a of world.islands){
+ if(a.owner>=0&&a.owner!==c.id&&!c.treaties.includes(a.owner))continue
+ const range=Math.hypot(from.x-a.x,from.z-a.z)
+ if(range-a.radius-3>best)continue
+ if(i>0&&i<5&&(a.tier!==i||!a.ore))continue
+ for(let j=0;j<(a.tier?36:53);j++){
+ if(a.empty[j]>snap.t)continue
+ if(j<18?(!a.ore||a.tier!==i):i===5?(j-18)%8!==0:i!==0||(j-18)%4===0)continue
+ const q=gatherAt(a,j),d=Math.hypot(q.x-from.x,q.z-from.z)
+ if(d<best){best=d;point={...q,island:a.id,node:j}}
+ }}
+ return point
+ }
+ function projectBoard(box){
+ const c=snap.crew,plan=projectPlan(world,c),names=[...world.resources,'fuel']
+ const {next,steps,totals,missing,have,waiting,resource}=plan
+ const title=c.project?'Tribe project':'Suggested next build'
+ const action=!next?'Complete':waiting?'Under construction':resource>=0?'Gather '+plan.short+' '+names[resource]:steelCost[next]>c.mill.steel?'Forge '+(steelCost[next]-c.mill.steel)+' steel':'Ready to build'
+ const signature=JSON.stringify([c.id,c.leader,c.project,steps,have,plan.smelt,waiting,delegate])
+ if(box.dataset.signature===signature)return
+ box.dataset.signature=signature
+ box.replaceChildren()
+ function label(text,tag='p'){let el=document.createElement(tag);el.textContent=text;box.append(el);return el}
+ function button(text,fn){let b=label(text,'button');b.onclick=fn;return b}
+ label(title.toUpperCase(),'b')
+ label((world.tech[plan.target]||'Orbital travel')+' · '+action,'h2')
+ if(next){
+ label(steps.map(i=>world.tech[i]).join('  →  '))
+ const bars=label('','div');bars.className='materials'
+ totals.forEach((n,k)=>{
+ if(!n)return
+ const row=document.createElement('span')
+ row.textContent=names[k]+' '+have[k]+' / '+n
+ row.style.setProperty('--filled',Math.min(100,have[k]*100/n)+'%')
+ if(!missing[k])row.className='enough'
+ bars.append(row)
+ })
+ if(plan.steel)label(plan.steel+' steel needed · '+c.mill.steel+' stored'+(plan.smelt?' · totals include '+plan.smelt+' iron and '+plan.smelt+' coal or charcoal for forging':''))
+ if(resource>=0)button('Find '+names[resource],()=>{hints=true;openPanel('');toast('Follow the diamond · I hides hints')})
+ if(!waiting&&resource<0){
+ if(c.mill.steel<steelCost[next])button('Forge 1 steel',()=>send('refine',{n:6}))
+ else button((delegate?'Assign ':'Build ')+world.tech[next],()=>{send('research',{n:next,delegate});openPanel('')})
+ }}
+ if(c.leader===id){
+ label('Choose a shared goal. Everyone can still build freely.')
+ world.tech.forEach((name,i)=>{
+ if(i&&!c.known.includes(i)&&i!==c.project)button('Plan '+name,()=>send('project',{n:i}))
+ })
+ if(c.project)button('Clear project',()=>send('project',{n:0}))
+ }else label('Your elected leader can choose the shared goal.')
+ }
  function laborControls(btn,line,panel){
  let c=snap.crew
  if(!c.jobs.reduce((n,k)=>n+k,0)&&!c.robots){
@@ -752,7 +813,9 @@ const clouds=group(s),heavens=group(s)
  if(which==='craft'){
  line('Craft','h2')
  if(!world||!snap)return line('Waiting for your tribe…')
- let c=snap.crew;laborControls(btn,line,'craft')
+ let c=snap.crew
+ const board=document.createElement('section');board.id='project';el.append(board);projectBoard(board)
+ laborControls(btn,line,'craft')
  line(world.resources.map((n,i)=>n+' '+c.stock[i]).join(' · '))
  btn('Forge steel · 1 iron + 1 coal',()=>send('refine',{n:6}))
  btn('Make chips by hand',()=>{tab='Chip factory';openPanel('tools')})
@@ -765,7 +828,7 @@ const clouds=group(s),heavens=group(s)
  if(free.length)btn('Find '+n+' · '+free.length+' parked',()=>{walkTo(free[0])})
  }
  const missing=world.prereq[i-1].filter(t=>!c.known.includes(t));if(missing.length){line(n+' needs '+missing.map(t=>world.tech[t]).join(' and '));continue}
- line(world.recipes[i-1].map((v,j)=>v+' '+world.resources[j]).join(' · ')+(i>=4?' · '+(i===4?2:4)+' steel':''))
+ line(world.recipes[i-1].map((v,j)=>v+' '+world.resources[j]).join(' · ')+(steelCost[i]?' · '+steelCost[i]+' steel':''))
  if(c.sites.some(b=>b.tech===i))line('Crew crafting '+n)
  else btn((delegate?'Assign ':'Build ')+n,()=>{send('research',{n:i,delegate});openPanel('')})}
  btn('Construction',()=>openPanel('build'));return}
@@ -847,7 +910,7 @@ const clouds=group(s),heavens=group(s)
  return}
  if(!snap)return
  let c=snap.crew,l=c.leader===id
- line(c.name+' · '+snap.members.length+' members','h2')
+ line(c.name+' · '+snap.members.length+(snap.members.length===1?' member':' members'),'h2')
  let input=document.createElement('input');input.value=me[1];input.maxLength=18;el.append(input)
  btn('Set name',()=>{send('name',{name:input.value});openPanel('')})
  if(!world.personal)line(world.saved?'Progress saves in this browser for up to 30 days. Use a separate browser profile for each student.':'Guest session · only shared progress will be saved.')
@@ -1147,15 +1210,14 @@ const clouds=group(s),heavens=group(s)
  if(dialog==='vehicles'||dialog==='routes')$('menu').refreshFerries?.()
  if(dialog==='vehicles')$('menu').refreshHauling?.()
  if(dialog==='routes'&&$('freightReport'))showFreight(c,$('freightReport'))
- let cost=world.recipes[c.tech],need=cost?cost.map((n,i)=>Math.max(0,n-c.stock[i])):[],i=need.findIndex(n=>n>0)
- let dest=world.islands.filter(a=>a.tier===i&&a.ore>0&&(a.owner<0||a.owner===crew||c.treaties.includes(a.owner))).sort((a,b)=>dist(a)-dist(b))[0]
+ if(dialog==='craft'&&$('project'))projectBoard($('project'))
+ const plan=projectPlan(world,c),i=plan.resource,material=i===5?'coal':world.resources[i]
+ const dest=hints&&supplyNode(i,{x,z})
  document.querySelector('aside').hidden=!hints
  $('phase').textContent=c.name.toUpperCase()
- $('goal').textContent=world.tech[c.tech+1]||'Orbital travel'
- $('desc').textContent='E gathers nearby resources. Q fishes at the water. B builds and R crafts. I hides hints.'
- if(c.tech===3||c.tech===4){
- let steel=(c.tech===3?2:4)-c.mill.steel
- if(steel>0)$('desc').textContent='Smelt '+steel+' more steel. Mine dark coal rocks and iron. Forge in R, or automate with a blast furnace.'}
+ const finished=c.project&&!plan.next
+ $('goal').textContent=finished?world.tech[c.project]+' complete':world.tech[plan.next]||'Orbital travel'
+ $('desc').textContent=(finished?'Project finished. Choose another goal in Craft.':!plan.next?'Research complete. Explore or build a fleet.':plan.waiting?'Your crew is building this project.':i>=0?'Gather '+plan.short+' '+material+'. '+(dest?'Click the marked resource.':'Wait for deposits or trade with a tribe.'):steelCost[plan.next]>c.mill.steel?'Forge steel in Craft or use a blast furnace.':'Ready to build in Craft.')+' R for plans · I hides hints.'
  $('progress').innerHTML='<span>Health '+Math.round(hp)+'</span><span>Hunger '+Math.round(hunger)+'%</span>';$('bar').style.width=hp+'%'
  $('stock').innerHTML=world.resources.map((n,j)=>c.stock[j]?n+' '+c.stock[j]:'').filter(Boolean).concat(['Coal '+c.mill.coal,'Steel '+c.mill.steel,'Meals '+c.food,'HP '+Math.round(hp)]).join('　')
  $('info').textContent=mode===3?'Plane · W + Shift climb · C descend':mode?'F · Disembark':'Q · Fish　　 B · Build　　 I · Hints'
@@ -1174,7 +1236,11 @@ if(!mode&&hovered)$('info').textContent=hovered.range>(extra.kit.lens?20:12)?'Ap
  nav.children[2].dataset.ready=ready?'yes':''
  nav.children[2].querySelector('i').textContent=mode||ready?'F':'Fleet'
  let route=$('route');route.hidden=!hints||!dest
- if(dest&&dest.id===near.id){let q=Array.from({length:18},(_,j)=>j).filter(j=>!(near.empty[j]>snap.t)).map(j=>gatherAt(near,j)).sort((a,b)=>dist(a)-dist(b))[0];if(q)dest={...q,radius:-.3}}
+ const deposit=dest&&drops.get(dest.island)?.[dest.node]
+ if(!hovered&&!trial&&!marked&&mode!==5&&deposit?.visible&&dist(dest)<24){
+ outline.visible=true;oreBox.setFromObject(deposit).expandByScalar(.07)
+ }
+
  for(let [j,btn] of [...nav.children].entries())btn.style.display=[!mode,true,c.known.some(x=>[1,2,4,5].includes(x)),mode<3,c.food>0,c.tech===5&&(!mode||mode===4)][j]?'flex':'none'
  trialButton.textContent=trial?'Y · End run':'Y · Buoy run'
  if(trial){
@@ -1195,7 +1261,7 @@ if(!mode&&hovered)$('info').textContent=hovered.range>(extra.kit.lens?20:12)?'Ap
  }else if(dest&&hints){
  let a=Math.atan2(dest.x-x,z-dest.z)-yaw,d=dist(dest)
  route.style.left=clamp(50+X(a)*42,14,86)+'%';route.style.top=first?'34%':clamp(50-Z(a)*28,25,73)+'%'
- route.textContent=d<dest.radius+4?'◆ '+world.resources[i]+' · E':(Z(a)<0?'↶ ':'◆ ')+world.resources[i]+' · '+Math.round(d)+' m'}
+ route.textContent=d<10?'◆ '+material+' · Click':(Z(a)<0?'↶ ':'◆ ')+material+' · '+Math.round(d)+' m'}
  }
  renderer.render(s,cam)
  }

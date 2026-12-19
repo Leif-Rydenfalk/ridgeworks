@@ -1,6 +1,27 @@
 import assert from 'node:assert/strict'
 import {prepare,runPlant,use} from '../rules/index.mjs'
-import {stages} from '../rules/chips.mjs'
+import {stages,projectPlan} from '../rules/chips.mjs'
+{
+ const world={tech:['Camp','Raft','Boat','Shop','Plane','Rocket'],prereq:[[],[1],[1],[3],[3,4]],recipes:[[8],[4,6],[6,4,6],[4,6,4,5],[4,10,6,6,5]]}
+ const tribe={known:[],sites:[],stock:[0,0,0,0,0],mill:{steel:0,coal:0,fuel:0},project:5}
+ const plan=projectPlan(world,tribe)
+ assert.deepEqual(plan.steps,[1,3,4,5])
+ assert.deepEqual(plan.missing,[22,26,16,11,5,6])
+ assert.equal(plan.short,8)
+ tribe.known=[1,3];tribe.sites=[{tech:4}]
+ tribe.mill={steel:1,coal:1,fuel:2}
+ tribe.stock=[4,10,6,6,5]
+ const queued=projectPlan(world,tribe)
+ assert.ok(queued.waiting)
+ assert.deepEqual(queued.missing,[0,3,0,0,0,0])
+ tribe.sites=[];tribe.known.push(4)
+ assert.equal(projectPlan(world,tribe).resource,1)
+ tribe.stock[1]+=3;tribe.mill.fuel--
+ assert.equal(projectPlan(world,tribe).resource,5)
+ tribe.known.push(5)
+ assert.deepEqual(projectPlan(world,tribe).steps,[])
+ console.log('PASS rocket dependency graph, paid jobs, steel feedstock and charcoal substitution')
+}
 const c={id:0,built:[],stock:[40,40,40,0,0],known:[1,2,3],robots:0}
 prepare(c)
 const p={x:0,z:0,mode:0,face:0}

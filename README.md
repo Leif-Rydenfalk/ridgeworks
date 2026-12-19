@@ -24,6 +24,10 @@ Use Node 22 or newer. For a fresh source checkout, npm ci and npm run build prod
 
 ## From sailing to computing
 
+Open Craft with R. The elected leader can choose a tribe project, and everyone can see the shared stock against the cost of the remaining steps. Choosing Rocket on a new beach includes the raft, workshop, plane and rocket. The motorboat is optional. Iron totals include what you need for steel, and fuel can be coal or charcoal. A paid construction order counts once. The plan reserves nothing, so you can take a detour and see how it changes the remaining costs.
+
+Choose Find to turn on the optional resource guide. It points to an available deposit for the next step. Click the deposit when close. Press I to hide the guide. The project stays with the tribe when leadership changes.
+
 On a new beach, click driftwood or a palm. Eight wood makes the first sailing raft. Look for it off your home beach. Click a parked vehicle or choose one in Vehicles to walk to its seat. WASD cancels the walk. You can also board with F within 3.8 m, or 5.5 m for a plane. Each craft has one seat. Parked craft stay where you left them. A crew can build five of each kind. Aircraft must land before a normal exit. Look for alternating northbound and southbound wind corridors on the chart. Wind and underwater currents vary by location. Near an owned shoreline, build a tidal rotor or a wave buoy in Tools → Marine power. Outpost owners can use B to commission a cargo sailboat. It carries up to eight ore home per trip.
 
 Catch fish with Q, wake a helper in B and switch construction to the crew. They gather wood, carry it back, and build at marked sites. Shift-click assigns a deposit. R also lets the crew craft a vessel. Workers need food. Robots can work without meals. The tribe shares materials, project costs, generators and machines.

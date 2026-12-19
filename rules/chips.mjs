@@ -8,6 +8,38 @@ export const stages=[
  ['Chip fab','wafer',1,'die',4,4,'Print patterns, etch layers, add switches and copper connections, then cut the wafer into dies.','copper'],
  ['Test and package','die',2,'CPU',2,2,'Test the dies and fit protective packages with electrical contacts. This line uses a CPU design.']
 ]
+// The same costs drive host debits and the optional tribe project board.
+export const steelCost=[0,0,0,0,2,4]
+export function projectPlan(world,c,target=c.project||world.tech.findIndex((_,i)=>i&&!c.known.includes(i))){
+ const steps=[],seen=new Set(c.known),paid=new Set(c.sites.map(s=>s.tech))
+ function visit(i){
+ if(!(i>0)||seen.has(i))return
+ seen.add(i)
+ for(const parent of world.prereq[i-1])visit(parent)
+ steps.push(i)
+ }
+ visit(target)
+ const totals=c.stock.map(()=>0)
+ let steel=0
+ for(const i of steps)if(!paid.has(i)){
+ world.recipes[i-1].forEach((n,k)=>totals[k]+=n)
+ steel+=steelCost[i]
+ }
+ const smelt=Math.max(0,steel-c.mill.steel)
+ totals[1]+=smelt
+ totals.push(smelt)
+ const have=[...c.stock,c.mill.coal+c.mill.fuel]
+ const missing=totals.map((n,k)=>Math.max(0,n-have[k]))
+ const next=steps[0],waiting=paid.has(next)&&!!next
+ const immediate=totals.map(()=>0)
+ if(next&&!waiting){
+ const forge=Math.max(0,steelCost[next]-c.mill.steel)
+ world.recipes[next-1].forEach((v,k)=>immediate[k]=v)
+ immediate[1]+=forge;immediate[5]=forge
+ }
+ const resource=immediate.findIndex((n,k)=>n>have[k])
+ return {target,next,steps,waiting,totals,have,missing,steel,smelt,resource,short:resource<0?0:immediate[resource]-have[resource]}
+}
 export function prepareChips(c){
  c.parts??={quartz:0}
  for(let row of stages)c.parts[row[3]]??=0
