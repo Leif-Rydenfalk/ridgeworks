@@ -34,7 +34,7 @@ export function use(id,ctx){
  return ''
 }
 export function privateState(p,height){
- return {course:p.course?.legs.slice(p.course.leg,p.course.leg+24),kit:p.kit,energy:Math.round(p.energy),water:p.water,rations:p.rations,partner:p.partner,shield:p.shielding,pin:p.pin,
+ return {throttle:Math.round((p.throttle||0)*100),climb:Math.round(p.vy),course:p.course?.legs.slice(p.course.leg,p.course.leg+24),kit:p.kit,energy:Math.round(p.energy),water:p.water,rations:p.rations,partner:p.partner,shield:p.shielding,pin:p.pin,
  depth:Math.max(0,-Math.round(height)),speed:Math.round(Math.hypot(p.vx,p.vz)),goal:p.goal}
 }
 

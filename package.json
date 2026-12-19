@@ -8,6 +8,7 @@
     "shared": "RIDGE_SCENARIO=islands node host.mjs",
     "test:foundry": "node scenarios/foundry.cjs",
     "test": "node test.cjs",
+    "test:boarding": "node scenarios/boarding.cjs",
     "test:network": "node scenarios/multiplayer.mjs",
     "build": "node build.cjs"
   },

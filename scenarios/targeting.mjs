@@ -15,7 +15,7 @@ const deposits=[0,1,2].map(node=>({visible:true,userData:{island:0,node},getWorl
 const drops=new Map([[0,deposits]])
 const mineRay={setFromCamera(){},intersectObjects(nodes){return nodes[hitIndex]?[{object:{parent:nodes[hitIndex]}}]:[]}}
 function send(op,data){messages.push({op,...data})}
-function toast(){}
+let placement=null;function clickVehicle(){return false}function toast(){}
 function grab(){captured=true}
 
 ${targeting}

@@ -149,7 +149,7 @@ function mineSpace(e){
  const dome=new T.Mesh(new T.SphereGeometry(4600,40,24),new T.ShaderMaterial({side:T.BackSide,depthWrite:false,uniforms:{zenith:{value:up.clone()},air:{value:1}},vertexShader:'varying vec3 v;void main(){v=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',fragmentShader:'varying vec3 v;uniform vec3 zenith;uniform float air;void main(){vec3 p=normalize(v);float h=max(0.,dot(p,zenith));vec3 c=mix(vec3(.61,.84,.92),vec3(.055,.19,.39),pow(h,.45));vec3 base=mix(vec3(.013,.025,.085),vec3(.18,.095,.26),pow(1.-abs(dot(p,normalize(vec3(.4,.85,-.3)))),9.));gl_FragColor=vec4(mix(base,c,air),1.);}' }))
  dome.renderOrder=-10;s.add(dome)
  function planet(name,p,r,palette,rate=0){
- let geo=new T.SphereGeometry(r,80,48).toNonIndexed(),a=geo.attributes.position,cl=[],phase=rand()*8
+ let geo=new T.SphereGeometry(r,48,28).toNonIndexed(),a=geo.attributes.position,cl=[],phase=rand()*8
  for(let i=0;i<a.count;i+=3){
  let q=vec().fromBufferAttribute(a,i).normalize(),n=Math.sin(q.x*9+phase)+Math.cos(q.z*7+q.y*6)+Math.sin(q.y*19+q.x*5)*.48+Math.cos(q.z*26)*.21
  let c=new T.Color(palette[n<-.6?0:n<-.36?1:n<.65?2:3]).multiplyScalar(.89+rand()*.16)
@@ -160,7 +160,7 @@ function mineSpace(e){
  let b=new C.Body({type:rate?C.Body.KINEMATIC:C.Body.STATIC,shape:new C.Sphere(r),position:cv(p)});sim.addBody(b)
  let obj={name,g,b,r,rate,base:p,palette};bodies.push(obj)
  let props=group(g)
- for(let i=0;i<420;i++){
+ for(let i=0;i<165;i++){
  let n=vec(rand()-.5,rand()-.5,rand()-.5).normalize();if(n.y>.98)continue
  let root=group(props);root.position.copy(n.multiplyScalar(r-.3));root.quaternion.setFromUnitVectors(up,n.normalize())
  let size=r*(.006+rand()*.029)
@@ -168,11 +168,22 @@ function mineSpace(e){
  batch(props);props.children[0].castShadow=false
  return obj
  }
- let home=planet('Juniper',vec(0,-265,0),265,[0x36869d,0xe8bb70,0x91b94b,0x6ba74d])
- let terra=planet('Saffron',vec(-197,545,-1740),365,[0x9a4051,0xf79455,0xde6841,0xffbb68],.0009)
- let ice=planet('Lumen',vec(1320,1340,-1130),255,[0x4084bf,0x87e6ed,0xd9e8fa,0x779dc8],-.0014)
- planet('Violet',vec(-1820,-335,800),305,[0x493685,0x9779d6,0xd265a4,0x924696],.0011)
- for(let i=0;i<5;i++){let ring=new T.Mesh(new T.RingGeometry(470+i*32,495+i*32,110),new T.MeshBasicMaterial({color:i%2?0xffbb77:0xffdead,transparent:true,opacity:.5-i*.04,side:T.DoubleSide}));ring.rotation.set(1.25,.21,-.23);terra.g.add(ring)}
+ // Coordinates rotate with Juniper so the launch pad and island save stay fixed.
+ const star=vec(650,-145,0),planets=[]
+ const sunDisc=new T.Mesh(new T.SphereGeometry(184,36,24),new T.MeshBasicMaterial({color:0xffe9a0}))
+ sunDisc.position.copy(star);s.add(sunDisc)
+ for(let j=1;j<=4;j++)sunDisc.add(new T.Mesh(new T.SphereGeometry(184+j*13,32,16),new T.MeshBasicMaterial({color:0xffab36,transparent:true,opacity:.17/j,depthWrite:false})))
+ let home=planet('Juniper',vec(0,-145,0),145,[0x36869d,0xe8bb70,0x91b94b,0x6ba74d])
+ planets.push(home)
+ for(const [index,name] of ['Saffron','Lumen','Violet','Sorrel','Nimbus','Copper','Mirage','Lagoon','Flint','Dusk','Opal'].entries()){
+ const radius=1750+index*356+rand()*25,angle=rand()*pi*2,hue=(index*.38+.035)%1
+ const palette=[.24,.71,.48,.6].map((l,i)=>new T.Color().setHSL((hue+i*.026)%1,.55,l).getHex())
+ const center=vec(star.x+radius*Math.sin(angle),rand()*340-260,radius*Math.cos(angle))
+ let a=planet(name,center,index===0?188:85+rand()*65,palette,.0016*((650/radius)**1.5-1))
+ a.focus=star;planets.push(a)
+ }
+ const terra=planets[1],ice=planets[2]
+ for(let i=0;i<5;i++){let ring=new T.Mesh(new T.RingGeometry(213+i*14,223+i*14,110),new T.MeshBasicMaterial({color:i%2?0xffbb77:0xffdead,transparent:true,opacity:.5-i*.04,side:T.DoubleSide}));ring.rotation.set(1.25,.21,-.23);terra.g.add(ring)}
  for(let i=0;i<61;i++){
  let a=rand()*pi*2,r=720+rand()*450,p=vec(r*Math.sin(a),180+rand()*290,r*Math.cos(a)),rad=4+rand()*24
  let g=mesh(s,rock,pick([0x76636b,0x84778d,0xb59786]),...p.toArray(),rad,rad,rad)
@@ -186,7 +197,7 @@ function mineSpace(e){
  batch(pad)
  sim.addBody(new C.Body({shape:new C.Box(new C.Vec3(7.5,.35,7.5)),position:new C.Vec3(0,-.35,0)}))
  for(let i=0;i<130;i++){
- let a=rand()*2*pi,r=11+rand()*41,x=r*Math.cos(a),z=r*Math.sin(a),y=Math.sqrt(265**2-r*r)-265,h=1.3+rand()*5
+ let a=rand()*2*pi,r=11+rand()*41,x=r*Math.cos(a),z=r*Math.sin(a),y=Math.sqrt(home.r**2-r*r)-home.r,h=1.3+rand()*5
  if(i%3){cyl(scenery,0x71422a,x,y+h*.25,z,.22,h*.55)
  for(let j=0;j<3;j++)cyl(scenery,[0x16634e,0x26835e,0x55a562][j],x,y+h*(.48+.24*j),z,h*(.33-j*.047),h*.63,.035,7)}
  else stone(scenery,x,y,z,h*.4,0x758190)}
@@ -231,7 +242,7 @@ function mineSpace(e){
  }
  const parts=labels.map((_,k)=>part(k)),map=new Map(),history=[],items=[],hinges=[],flying=[],links=[]
  const fleet=[],crew=[],plots=[],bits=[],dock=vec(-9,3,-4),sheds=group(s)
-let stock=110,deliveredOre=0,food=3,hunger=95,autofarm=true,autoeat=false,autoBuild=true,orders=[2,2],route=1,building=null,losses=0,chosen=0,library=[],fleetPlan,slotActive=false
+let stock=110,deliveredOre=0,food=3,hunger=95,autofarm=true,autoeat=scenario==='launch',autoBuild=true,orders=[2,2],route=1,building=null,losses=0,chosen=0,library=[],fleetPlan,slotActive=false
 try{library=JSON.parse(localStorageSafe('rw-plans'))||[]}catch{}
 const dockPad=box(sheds,iron,-9,.02,-4,6,.32,6)
 for(let x of [-11.6,-6.4])for(let z of [-6.6,-1.4]){
@@ -366,7 +377,7 @@ function colonyPanel(){
  btn('Toggle automatic replacement',()=>spaceSend({op:'replace'}))
  }else{
  btn('Auto-build '+(autoBuild?'on':'off'),()=>autoBuild=!autoBuild)
- btn('Route · '+bodies[route].name,()=>route=route%3+1)
+ btn('Route · '+bodies[route].name,()=>route=route%(planets.length-1)+1)
  for(let i of [0,1]){btn((i?'Escorts ':'Haulers ')+orders[i]+'  +',()=>orders[i]=Math.min(8,orders[i]+1));btn('−',()=>orders[i]=Math.max(0,orders[i]-1))}
  }
  btn('Harvest',harvest);btn('Plant',seedPlot);btn('Robot farm '+(autofarm?'on':'off'),()=>autofarm=!autofarm);btn('Auto-eat '+(autoeat?'on':'off'),()=>autoeat=!autoeat);btn('Eat · N',eat)
@@ -426,7 +437,7 @@ function alien(a,i,attack=false){
 function resetCombat(){
  for(let q of [...bolts,...invaders])s.remove(q.m)
  invaders.length=bolts.length=0;life=100;score=0;raid=false;raidDelay=12;nextShot=0;hitAt=-10
- for(let a of bodies.slice(1,4))for(let i=0;i<5;i++)alien(a,i)
+ for(let a of planets.slice(1))for(let i=0;i<5;i++)alien(a,i)
 }
 function firePulse(origin,dir,hostile=false,owner=null){
  let m=mesh(s,rock,hostile?0xff3655:0x31ffff,...origin.toArray(),.135,.135,.93)
@@ -577,7 +588,7 @@ const xyz=p=>vec(p.x,p.y+.5,p.z),axis=p=>axes[p.d],neighbor=(p,v)=>map.get([p.x+
  ui()
  }
  function stop(){
- flightMode='assist';running=false;piloting=false;ship=null;resetCombat();resetFleet();core=null
+ trip=null;flightMode='assist';running=false;piloting=false;ship=null;resetCombat();resetFleet();core=null
  for(let h of hinges)sim.removeConstraint(h)
  for(let b of items)sim.removeBody(b)
  for(let f of flying){sim.removeBody(f.b);s.remove(f.m)}
@@ -592,22 +603,23 @@ const xyz=p=>vec(p.x,p.y+.5,p.z),axis=p=>axes[p.d],neighbor=(p,v)=>map.get([p.x+
  function trackAt(a,seconds){
  if(!a.rate)return a.base.clone()
  let angle=a.rate*seconds,c=Math.cos(angle),s=Math.sin(angle)
- return vec(a.base.x*c+a.base.z*s,a.base.y,a.base.z*c-a.base.x*s)}
+ let x=a.focus?.x||0
+ return vec(x+(a.base.x-x)*c+a.base.z*s,a.base.y,a.base.z*c-(a.base.x-x)*s)}
  function field(r,seconds){
  // Blend into a planet-relative two-body orbit near the surface. Include
  // the planet's translation acceleration so satellites follow their primary.
  const g=vec(),local=vec()
  let blend=0
- for(let a of bodies.slice(0,4)){
+ for(let a of planets){
  let center=trackAt(a,seconds),d=center.clone().sub(r),radius=Math.max(a.r,d.length())
  d.normalize().multiplyScalar(9.81*(a.r/radius)**2);g.add(d)
  let influence=1-T.MathUtils.smoothstep(radius/a.r,1.65,2.25)
  if(influence>blend){
  blend=influence;local.copy(d)
- local.x-=center.x*a.rate*a.rate;local.z-=center.z*a.rate*a.rate}}
+ local.x-=(center.x-(a.focus?.x||0))*a.rate*a.rate;local.z-=center.z*a.rate*a.rate}}
  return g.lerp(local,blend)}
  function orbitalState(r,v){
- let planet=bodies.slice(0,4).reduce((a,b)=>r.distanceToSquared(a.b.position)/a.r**2<r.distanceToSquared(b.b.position)/b.r**2?a:b)
+ let planet=planets.reduce((a,b)=>r.distanceToSquared(a.b.position)/a.r**2<r.distanceToSquared(b.b.position)/b.r**2?a:b)
  let axis=r.clone().sub(tv(planet.b.position)),radius=axis.length()
  axis.normalize()
  let relative=v.clone().sub(tv(planet.b.velocity)),climb=relative.dot(axis)
@@ -619,7 +631,7 @@ const xyz=p=>vec(p.x,p.y+.5,p.z),axis=p=>axes[p.d],neighbor=(p,v)=>map.get([p.x+
  for(let i=1;i<=180;i++){
  v.addScaledVector(field(r,time),dt*.5);r.addScaledVector(v,dt);time+=dt
  v.addScaledVector(field(r,time),dt*.5);points.push(r.clone())
- let ground=bodies.slice(0,4).find(a=>trackAt(a,time).distanceTo(r)<a.r+1)
+ let ground=planets.find(a=>trackAt(a,time).distanceTo(r)<a.r+1)
  if(ground){impact=ground.name;break}}
  return {points,impact}}
  function gravity(r){
@@ -662,7 +674,7 @@ const xyz=p=>vec(p.x,p.y+.5,p.z),axis=p=>axes[p.d],neighbor=(p,v)=>map.get([p.x+
  }
  function alignClock(seconds){
  // Carry nearby objects along with their primary after a hidden tab or network pause.
- for(let a of bodies.slice(1,4)){
+ for(let a of planets.slice(1)){
  const old=tv(a.b.position),next=trackAt(a,seconds),move=next.clone().sub(old)
  const deltaV=vec(a.rate*move.z,0,-a.rate*move.x)
  for(let b of [...items,...flying.map(f=>f.b)])if(b.mass&&old.distanceTo(b.position)<a.r*1.65){
@@ -672,12 +684,45 @@ const xyz=p=>vec(p.x,p.y+.5,p.z),axis=p=>axes[p.d],neighbor=(p,v)=>map.get([p.x+
  }
  planetTime=seconds
  }
+ let trip=null
+ function navigate(body){
+ if(!piloting)return toast('Pilot a ship with F first')
+ flightSetting('assist');keys.clear()
+ trip={body,stage:0}
+ if(!overhead)changeView()
+ toast('Heading to '+body.name+' · steer to cancel')
+ }
+ function guidance(r){
+ const {body,stage}=trip,center=tv(body.b.position),velocity=tv(body.b.velocity)
+ const goal=center.clone().addScaledVector(up,body.r+(body.crystal?15:6))
+ // Travel above the asteroid belt. Match the destination velocity on approach.
+ if(stage===0){goal.copy(r);goal.y=680;velocity.set(0,0,0);if(r.y>660)trip.stage++}
+ else if(stage===1){goal.y=680;if(r.distanceTo(goal)<16)trip.stage++}
+ const delta=goal.sub(r),distance=delta.length()
+ if(stage===2&&distance<1.5&&tv(ship.velocity).sub(velocity).length()<2){
+ trip=null;toast(body.name+(body.crystal?' · Y to mine':' · F to step outside'))}
+ const speed=Math.min(distance*1.2,Math.sqrt(21*distance),180)
+ return delta.setLength(speed).add(velocity)
+ }
+ function destinations(){
+ const el=$('atlas')
+ if(!el.hidden){el.hidden=true;return}
+ document.exitPointerLock?.();keys.clear()
+ el.hidden=false;el.innerHTML='<b>SOLAR CHART</b><h2>Choose a destination</h2><p>Fly on engine power. WASD takes back control.</p>'
+ const origin=piloting?tv(ship.position):eye
+ const options=[...planets,...oreBodies.flatMap(({g,b,r},i)=>g.visible?[{name:'Crystal '+(i+1),b,r:r.r,crystal:true}]:[])]
+ for(const body of options){
+ const button=document.createElement('button')
+ button.textContent=body.name+' · '+(Math.max(0,origin.distanceTo(body.b.position)-body.r)/1000).toFixed(2)+' km'
+ button.onclick=()=>{el.hidden=true;navigate(body)}
+ el.append(button)}
+ }
  function tick(dt){
  planetTime+=dt
  if(clockTarget!==null){clockTarget+=dt;planetTime+=T.MathUtils.clamp((clockTarget-planetTime)*dt*4,-.1*dt,.1*dt)}
  for(let a of bodies)if(a.rate){
  a.b.position.copy(trackAt(a,planetTime))
- let q=tv(a.b.position).sub(home.base);a.b.velocity.set(a.rate*q.z,0,-a.rate*q.x)}
+ let q=tv(a.b.position).sub(a.focus||home.base);a.b.velocity.set(a.rate*q.z,0,-a.rate*q.x)}
  simTime+=dt
  let vehicle=piloting&&ship,ref=vehicle?tv(ship.position):eye
  let [near,h]=nearest(ref),outward=ref.clone().sub(tv(near.b.position)).normalize()
@@ -743,9 +788,11 @@ const xyz=p=>vec(p.x,p.y+.5,p.z),axis=p=>axes[p.d],neighbor=(p,v)=>map.get([p.x+
  }
  if(vehicle){
  let engines=[...map.values()].filter(p=>p.b===ship&&p.k===2)
- let desired=walk.normalize().addScaledVector(normal,vertical).normalize().multiplyScalar(keys.has('shift')?190:36)
+ let desired=walk.clone().normalize().addScaledVector(normal,vertical).normalize().multiplyScalar(keys.has('shift')?190:36)
  if(keys.has('w')||keys.has('s'))desired.addScaledVector(normal,aim.dot(normal)*(keys.has('w')?1:-1)*(keys.has('shift')?170:30))
  desired.add(tv(near.b.velocity))
+ if(trip&&(walk.lengthSq()||vertical||flightMode!=='assist'))trip=null
+ if(trip)desired=guidance(ref)
  let limit=engines.length*500/ship.mass,accel
  ship.linearDamping=flightMode==='assist'?.055:0
  if(flightMode==='assist')accel=desired.sub(tv(ship.velocity)).multiplyScalar(2).sub(gravity(tv(ship.position))).clampLength(0,limit)
@@ -769,7 +816,7 @@ const xyz=p=>vec(p.x,p.y+.5,p.z),axis=p=>axes[p.d],neighbor=(p,v)=>map.get([p.x+
  }
  colony(dt);if(running){battle(dt);if(keys.has('e'))shoot()}
  sim.step(dt)
- if(vehicle&&scenario==='launch'&&ship.velocity.length()>cruiseLimit)ship.velocity.scale(cruiseLimit/ship.velocity.length(),ship.velocity)
+ if(vehicle&&ship&&scenario==='launch'&&ship.velocity.length()>cruiseLimit)ship.velocity.scale(cruiseLimit/ship.velocity.length(),ship.velocity)
  for(let a of bodies)if(a.rate){a.g.position.copy(a.b.position);a.g.quaternion.copy(a.b.quaternion)}
  if(running){
  for(let p of map.values()){p.m.position.copy(pos(p));p.m.quaternion.copy(p.b.quaternion).multiply(p.rest)}
@@ -777,10 +824,13 @@ const xyz=p=>vec(p.x,p.y+.5,p.z),axis=p=>axes[p.d],neighbor=(p,v)=>map.get([p.x+
  if(vehicle)eye.copy(core.m.position).addScaledVector(normal,.62).addScaledVector(aim,.62)
  }
  }
-document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').innerHTML+'</h1><button id="buildmode">Build</button><button id="launch">▶ Run</button><button id="bird">V · Orbit</button><button id="fleetbtn">K · Colony</button><button id="manual">?</button>'
+document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').innerHTML+'</h1><button id="buildmode">Build</button><button id="launch">▶ Run</button><button id="bird">V · Orbit</button><button id="fleetbtn">K · Colony</button><button id="atlasbtn">T · Travel</button><button id="islebtn">Islands</button><button id="manual">?</button>'
  $('menu').innerHTML='<b>RIDGEWORKS / FREE BUILD</b><h2>Orbital workshop</h2><p>B toggles wiring. Click a source and then an input. Repeat to disconnect. Gates evaluate at 20 Hz. Latch uses set then reset. Delay stores 10 ticks. P starts raids. Click or hold E to fire while running. Click a face to attach a part. Right-click to remove. Drag to look or press L for mouse look. Scroll through parts. R turns the output, T changes its trigger, X reverses it. The arrow points out of the part.</p><p>Adjacent blocks weld together. Anchor fixes a structure. Motor and hinge connect to a separate assembly on their arrow side. Wheels attach by their back face. Cargo and balls stay loose.</p><p>Enter runs or resets. G toggles the switch. Sensors activate every part set to Sensor. Use arrow keys for wheels. F pilots the first free Core with engines. Flight assist allocates engine power by mass. Space climbs, C descends, Shift boosts. O cuts flight assist. In free orbit, hold W to thrust along your sight line and S to brake against it. Above 25 m, R aims for circular speed. V and zoom out to see the predicted coast. Orange means a planet is in your path. J toggles jetpack. H returns home.</p><b>Load a design · Z undoes</b><div id="designs"></div><button id="valley">Foundry Valley · Production & defense</button><button id="back">Back to workshop</button>'
  let style=document.createElement('style');style.textContent=`
- header button{width:auto;padding:0 14px;font-size:18px}#launch{background:#ffba42;color:#162527}#manual{width:44px}
+ header button{width:auto;padding:0 10px;font-size:17px}
+ #atlas button{display:inline-flex;width:calc(33.33% - 8px);margin:4px;justify-content:center;padding:10px 3px;font:17px C}
+ #atlas button:nth-of-type(-n+12){background:#24565a;color:#aef7dc}
+ #atlasbtn{background:#347775}#launch{background:#ffba42;color:#162527}#manual{width:44px}
  #reticle{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:9px;height:9px;border:2px solid white;box-shadow:0 0 3px #122;border-radius:50%;pointer-events:none}
  #designs{display:grid;grid-template-columns:1fr 1fr;gap:0 6px}#designs button,#menu button{font-size:17px}
  #panel{position:fixed;right:23px;top:82px;text-align:right;text-shadow:0 1px 3px #000;font:17px C;line-height:1.6;pointer-events:none}
@@ -790,7 +840,7 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  @media(max-width:800px){nav button{width:10.5vw}header button{font-size:15px;padding:0 6px}#panel{display:none}#info{gap:4px}}
  `;document.head.append(style)
  document.body.insertAdjacentHTML('beforeend','<div id="reticle"></div><div id="panel"></div>')
- for(let a of bodies.slice(0,4)){a.label=document.createElement('div');a.label.className='beacon';document.body.append(a.label)}
+ for(let a of planets){a.label=document.createElement('div');a.label.className='beacon';document.body.append(a.label)}
  let nav=document.querySelector('nav'),thumbs=[]
  renderer.setSize(130,130,false)
  for(let part of parts){
@@ -826,7 +876,7 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  function turn(){dir=(dir+1)%6;hideGhost();ui()}
  function trigger(){channel=(channel+1)%signals.length;ui()}
  function pilot(){
- if(piloting){flightMode='assist';ship.linearDamping=.055;piloting=false;jet=true;eye.addScaledVector(normal,2);vel.copy(ship.velocity);ui();return}
+ if(piloting){trip=null;flightMode='assist';ship.linearDamping=.055;piloting=false;overhead=false;jet=true;eye.addScaledVector(normal,2);vel.copy(ship.velocity);ui();return}
  let planCore=[...map.values()].find(p=>p.k===1)
  if(!planCore)return toast('Add a Core to pilot')
  if(!running)start()
@@ -909,6 +959,8 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  onkeydown=e=>{
  let k=e.key.toLowerCase();if([' ','enter','arrowup','arrowdown','arrowleft','arrowright'].includes(k))e.preventDefault()
  if(e.repeat)return
+ if(k==='t'&&running||k==='escape'&&!$('atlas').hidden){destinations();return}
+ if(!$('atlas').hidden)return
  if(k==='k'||k==='escape'&&!$('colony').hidden){openColony();return}
  if(k==='n')eat()
  if(k==='escape'||k==='?'||k==='m'){guide();return}
@@ -935,10 +987,15 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  }
  onblur=()=>{keys.clear();down=null};onfocus=()=>{if($('menu').hidden)canvas.focus({preventScroll:true})}
  onresize=()=>{resize();cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()}
+ document.body.insertAdjacentHTML('beforeend','<section id="atlas" hidden style="position:fixed;top:14%;left:50%;transform:translateX(-50%);width:min(610px,94vw);max-height:74vh;padding:22px;overflow:auto;background:#112833f7;border:1px solid #70cabd66;border-radius:16px;z-index:10"></section>')
+ $('atlas').hidden=true
+ $('atlasbtn').onclick=destinations
+ $('islebtn').hidden=scenario!=='launch'
+ $('islebtn').onclick=()=>goScenario('islands')
  onresize();ui();hideGhost()
  let previous=performance.now(),lag=0,hudTime=0
  if(scenario==='defense'){example(0);pilot();raid=true;raidDelay=1}
- if(scenario==='launch'){document.body.insertAdjacentHTML('beforeend','<div class="beacon" id="ore-guide">◆ Crystal</div>');connectedSpace();pilot()}
+ if(scenario==='launch'){document.body.insertAdjacentHTML('beforeend','<div class="beacon" id="ore-guide">◆ Crystal</div>');connectedSpace();pilot();if(piloting)changeView()}
  if(location.hash==='#diagnostics'){
  let report=document.createElement('output');report.id='report';document.body.append(report)
  let original=stamp()
@@ -991,6 +1048,8 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  $('progress').innerHTML='<span>'+Math.max(0,Math.round(h))+' m altitude</span><span>'+Math.round(piloting?ship.velocity.length():vel.length())+' m/s</span>'
  $('bar').style.width=Math.min(100,Math.max(h,0)/2)+'%'
  $('panel').innerHTML=running?(piloting?'FLIGHT':'SIMULATION')+'　'+simTime.toFixed(1)+' s<br>'+items.length+' rigid bodies　'+hinges.length+' joints<br>Sensor '+(seen?'ON':'OFF'):'<span style="color:#ffca62">WORKSHOP</span>　'+sys+'<br>'+(mark?.p?labels[mark.p.k]+' · '+signals[mark.p.ch]:'L · Mouse look')
+ if(trip){$('goal').textContent=trip.body.name+' · '+['Climbing','Cruising','Approach'][trip.stage]
+ $('desc').textContent=Math.round(center.distanceTo(trip.body.b.position)-trip.body.r)+' m to surface · WASD cancels'}
  if(piloting&&flightMode!=='assist')$('desc').textContent=traceInfo+(scenario==='launch'&&ship.velocity.length()>cruiseLimit-.1?' · speed limit':'')
  if(running){$('panel').innerHTML+='<br>Hull '+Math.ceil(life)+'%　Kills '+score+(raid?'<br>Raid active':'');$('bar').style.width=life+'%';$('bar').style.background=life<35?'#ff504c':'#52ffce'}
  else{$('bar').style.background='';if(wiring)$('desc').textContent=wireFrom?'Click the destination part. Repeat a connection to remove it.':'Click a source, then a destination. B returns to building.'}
@@ -1003,7 +1062,7 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  }else if(running)$('panel').innerHTML+='<br>'+summary+'<br>'+fleet.length+' ships　'+losses+' lost'+(building?'<br>Building '+Math.round(100*building.index/building.plan.length)+'%':'')
  if($('resources'))$('resources').textContent=summary+' · '+fleet.length+' ships · '+deliveredOre+' ore delivered · '+(chosen?'Slot '+chosen:'Current pad')+' · '+(blueprint().some(p=>p[3]===1)&&blueprint().some(p=>p[3]===2)?Math.max(8,Math.ceil(blueprint().length*.72))+' ore per ship':'Needs Core and Engine')
  canvas.style.filter=simTime-hitAt<.19?'sepia(.65) saturate(2.5)':''
- for(let a of bodies.slice(0,4)){
+ for(let a of planets){
  let p=tv(a.b.position),d=p.distanceTo(center)-a.r;p.project(cam)
  a.label.hidden=p.z>1||p.z< -1||Math.abs(p.x)>.92||Math.abs(p.y)>.8||d<100
  a.label.style.left=(p.x+1)*50+'%';a.label.style.top=(1-p.y)*50+'%';a.label.textContent=a.name+'  ·  '+(d/1000).toFixed(2)+' km'}

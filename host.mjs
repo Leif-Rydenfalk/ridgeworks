@@ -3,10 +3,10 @@ import {list,moveKit,runPlant,govern,equip,prepare,use,privateState} from './rul
 import {stages,fabricate} from './rules/chips.mjs'
 import {cruiseLimit,packMotion} from './rules/snapshot.mjs'
 import {contacts,freshYard,describe,commission,advanceYards,aimTarget} from './rules/orbital.mjs'
-import {flow,sailing,order,labor,charter,freight,helm} from './rules/maritime.mjs'
+import {flow,sailing,order,labor,charter,freight,helm,berth} from './rules/maritime.mjs'
 import {cutsPier,deckHeight,landing,harborContacts} from './rules/harbor.mjs'
 import {hullTypes,reach,launchHull,board,trackHull,park} from './rules/vehicles.mjs'
-import {integrate} from './rules/motion.mjs'
+import {integrate,fly} from './rules/motion.mjs'
 import http from 'node:http'
 import {readFileSync,writeFileSync,renameSync,existsSync} from 'node:fs'
 import {attachWebSocket} from './ws.mjs'
@@ -75,11 +75,21 @@ if(personal&&!crews[0].chipLine){
  for(let x of [-12,-9,10,13])c.built.push({k:24,x,z:-168,y:0,r:0,source:0})
 }
 for(const c of crews){
+ for(const [i,w] of c.routes.entries()){
+ if(w.driver||!w.berth){delete w.out;delete w.back}
+ if(!w.berth){w.start=berth(islands[c.id],islands[w.target],i);w.berth=true}
+ Object.assign(w,{driver:0,id:-1-w.target,type:1,y:.34})}
+ const pad=c.built.find(b=>b.k===5)
+ c.built=c.built.filter(b=>b.k!==5)
  if(!c.hulls){
  c.hulls=[]
- for(const type of hullTypes)if(c.known.includes(type))launchHull(c,type,islands[c.id],beachHeight)
+ for(const type of hullTypes)if(c.known.includes(type)&&type!==5)launchHull(c,type,islands[c.id],beachHeight)
  }
- for(const b of c.hulls){b.driver=0;b.y=Math.max(b.type===4?0:.34,beachHeight(nearbyHull(b),b.x,b.z))}
+ if(c.known.includes(5)&&!c.hulls.some(b=>b.type===5)){
+ if(pad)c.hulls.push({id:c.hulls.length+1,type:5,x:pad.x,z:pad.z,r:pad.r})
+ else launchHull(c,5,islands[c.id],beachHeight)
+ }
+ for(const b of c.hulls){b.driver=0;b.y=Math.max(b.type>=4?0:.34,beachHeight(nearbyHull(b),b.x,b.z))}
 }
 function nearbyHull(b){return islands.reduce((a,q)=>distance(q,b)-q.radius<distance(a,b)-a.radius?q:a)}
 function releaseHull(p){
@@ -117,7 +127,7 @@ function elect(c){
  let win=group.sort((a,b)=>count(b.id)-count(a.id)||b.work-a.work||a.id-b.id)[0]
  if(!group.some(m=>m.id===c.leader)||count(win.id)>group.length/2)c.leader=win.id
 }
-function spawn(p){releaseHull(p);lower(p);let a=islands[p.crew];Object.assign(p,{x:a.x,y:beachHeight(a,a.x,a.z-a.radius+5),z:a.z-a.radius+5,hp:100,vx:0,vz:0,vy:0,omega:0,spin:0,roll:0,pitch:0,mode:0,face:0,keys:'',next:t,hunger:0})}
+function spawn(p){p.approach=null;releaseHull(p);lower(p);let a=islands[p.crew];Object.assign(p,{x:a.x,y:beachHeight(a,a.x,a.z-a.radius+5),z:a.z-a.radius+5,hp:100,vx:0,vz:0,vy:0,omega:0,spin:0,roll:0,pitch:0,mode:0,face:0,keys:'',next:t,hunger:0})}
 function player(crew){
  let id=++serial,p={id,awake:false,crew,name:'Builder '+id,work:0};equip(p);players.set(id,p);spawn(p);if(personal&&crew===0){p.awake=true;p.x=-.45;p.z=islands[0].z-31.3;p.y=1.34;p.face=1.8;if(personalKit)Object.assign(p,personalKit)}elect(crews[crew]);return p
 }
@@ -139,6 +149,7 @@ function act(p,m){
  return tell(p,resources[tier]+' island · '+Math.round(distance(p,p.pin))+' m · P to navigate')
  }
  if(m.op==='action'){
+ if(p.mode>=3&&['autopilot','anchor','cruise','rudder','drift'].includes(m.action))return tell(p,'Boat controls only')
  if(p.hull&&m.action==='embassy')return tell(p,'Step out before travelling')
  let fail=use(m.action,{p,c,t,a,delegate:!!m.delegate,dist:distance,crews,islands,monsters,shots,height:beachHeight(a,p.x,p.z),group:members(c.id)})
  if(p.hull&&!p.mode)releaseHull(p)
@@ -152,7 +163,7 @@ function act(p,m){
  if(m.op==='vote'){if(players.get(arg)?.crew===c.id)c.votes[p.id]=arg;elect(c);return}
  if(m.op==='join'&&crews[arg]&&arg!==p.crew){let old=p.crew;p.crew=arg;p.work=0;equip(p);delete crews[old].votes[p.id];elect(crews[old]);spawn(p);elect(crews[arg]);return}
  if(m.op==='home'){if(p.homeAt>t)return tell(p,'Rescue cooldown');let hp=p.hp,h=p.hunger;spawn(p);p.hp=hp;p.hunger=h;p.homeAt=t+60;return}
- if(m.op==='orbit')return tell(p,'Research rockets first')
+ if(m.op==='orbit'){if(c.tech<5)return tell(p,'Research rockets first');if(p.mode)return tell(p,'Exit before boarding the rocket');return act(p,{op:'vehicle',n:5,walk:true})}
  if(m.op==='gather'){
  const targeted=Number.isInteger(m.node)&&m.node>=0&&m.node<(islands[m.island]?.tier?36:53)&&Number.isInteger(m.island)&&islands[m.island]
  if(targeted)a=targeted
@@ -207,13 +218,14 @@ function act(p,m){
  if(m.op==='place'){
  let plan=[['Fire',3],['Shelter',6],['Pier',4],['Farm',5],['Bench',8]][arg]
  if(!plan||!near||p.mode||c.stock[0]<plan[1]||c.built.length>=100)return tell(p,'Need wood and solid ground')
- let q={x:p.x+Math.sin(p.face)*2.6,z:p.z-Math.cos(p.face)*2.6,r:p.face,k:arg}
+ if(Number.isFinite(m.yaw))p.face=m.yaw%(2*Math.PI)
+ let q={x:p.x+Math.sin(p.face)*2.6,z:p.z-Math.cos(p.face)*2.6,r:p.face+(Number.isInteger(m.turn)?m.turn%4*Math.PI/2:0),k:arg}
  q.y=beachHeight(a,q.x,q.z)
  if(arg===2){
  if(q.y< -1.1)return tell(p,'Start your pier closer to shore')
- if(crews.some(w=>w.hulls.some(b=>cutsPier(q,b))))return tell(p,'Move the boat before building a pier here')
+ if(crews.some(w=>[...w.hulls,...w.routes].some(b=>cutsPier(q,b))))return tell(p,'Move the boat before building a pier here')
  q.y=Math.max(.06,q.y)}
- if(q.y<.1&&arg!==2||crews.some(w=>w.built.some(b=>distance(q,b)<2)))return tell(p,'Find a clear patch of ground')
+ if(q.y<.1&&arg!==2||crews.some(w=>[...w.built,...w.sites,...w.hulls,...w.routes].some(b=>distance(q,b)<2)))return tell(p,'Find a clear patch of ground')
  if(a.owner>=0&&a.owner!==c.id&&!c.treaties.includes(a.owner))return tell(p,'Treaty needed to build here')
  q.source=a.id;if(m.delegate)q.paid=[plan[1]]
  let failure=order(c,q,!!m.delegate)
@@ -258,9 +270,13 @@ function act(p,m){
  if(!foot)return tell(p,'Find a clear place to step out')
  park(p,floor);p.x=foot.x;p.y=foot.y;p.z=foot.z
  return}
- const b=c.hulls.filter(h=>!h.driver&&Math.abs(h.y-p.y)<=2.2&&(arg<0||arg===h.type)).sort((u,v)=>distance(u,p)-distance(v,p))[0]
+ if(p.approach&&!m.id&&!m.walk){p.approach=null;return tell(p,'Walk cancelled')}
+ const b=[...c.hulls,...c.routes.filter(w=>w.id===m.id)].filter(h=>!h.driver&&(m.id||m.walk||Math.abs(h.y-p.y)<=2.2)&&(!m.id||h.id===m.id)&&(arg<0||arg===h.type)).sort((u,v)=>distance(u,p)-distance(v,p))[0]
  if(!b)return tell(p,'No free vehicle · craft one with R')
- if(!board(p,b))return tell(p,'Walk closer to the '+tech[b.type]+' · '+Math.ceil(distance(b,p))+' m')
+ p.approach=null
+ if(!board(p,b)){
+ if(m.walk||m.id){p.approach=b;p.bestRange=Infinity;p.until=t+12;return tell(p,'Walking to '+tech[b.type]+' · WASD cancels')}
+ return tell(p,'Walk closer to the '+tech[b.type]+' · '+Math.ceil(distance(b,p))+' m')}
  return}
  if(m.op==='eat'&&c.food>0&&p.hunger>0){c.food--;p.hunger=Math.max(0,p.hunger-40);p.hp=Math.min(100,p.hp+(p.kit.pouch?35:10));return}
  if(m.op==='shoot'&&p.next<=t){
@@ -306,11 +322,21 @@ function step(dt){
  if(t-p.last>=.6)p.keys=''
  let c=crews[p.crew],a=nearby(p),land=beachHeight(a,p.x,p.z)>.08,keys=t-p.last<.6?p.keys:''
  let f=+keys.includes('w')-keys.includes('s'),side=+keys.includes('d')-keys.includes('a'),motion=moveKit(p,land,t,dt),speed=motion.speed,heading=motion.heading
- if(p.hull&&p.mode!==3&&(f||side)&&p.kit.autopilot){
+ if(p.approach){
+ const b=p.approach
+ const range=distance(p,b)
+ if(range<p.bestRange-.5){p.bestRange=range;p.until=t+12}
+ if(f||side||p.mode||!c.hulls.includes(b)&&!c.routes.includes(b))p.approach=null
+ else if(b.driver||t>p.until){tell(p,b.driver?'Seat taken':'Cannot catch this vehicle');p.approach=null}
+ else if(board(p,b))p.approach=null
+ else{f=1;heading=Math.atan2(b.x-p.x,p.z-b.z)}
+ }
+ if(p.mode===3)fly(p,dt,beachHeight(a,p.x,p.z))
+ else if(p.mode!==4){
+ if(p.hull&&(f||side)&&p.kit.autopilot){
  p.kit.autopilot=false;p.course=null;p.kit.cruise=false;tell(p,'Manual steering')}
- if(p.mode===3&&p.y<1&&speed===0)p.chute=false
  if(p.mode&&p.kit.cruise&&!f)f=1
- if(p.hull&&p.mode!==3&&p.kit.autopilot&&p.pin){
+ if(p.hull&&p.kit.autopilot&&p.pin){
  const nav=helm(p,islands,t)
  if(nav.message){tell(p,nav.message);speed=motion.wind=0}
  heading=nav.heading;f=nav.throttle;side=0
@@ -320,10 +346,12 @@ function step(dt){
  if(p.mode===2&&p.turbo>t)speed*=1.8
  if(p.mode&&p.kit.ballast)speed*=.78
  if(p.hull){
- const turn=(p.mode===3?1.1:p.mode===1?1.5:2.2)*dt
+ const turn=(p.mode===1?1.15:1.45)*dt
+ const ahead=p.vx*Math.sin(p.bearing)-p.vz*Math.cos(p.bearing)
+ p.steer+=(side-p.steer)*dt*5
  const delta=heading-p.bearing
  const auto=p.kit.autopilot&&p.pin
- heading=p.bearing+(auto?clamp(Math.atan2(Math.sin(delta),Math.cos(delta)),-turn,turn):p.kit.rudder||p.kit.anchor?0:side*turn)
+ heading=p.bearing+(auto?clamp(Math.atan2(Math.sin(delta),Math.cos(delta)),-turn,turn):p.kit.rudder||p.kit.anchor?0:p.steer*turn*clamp(ahead/5,-1,1))
  heading%=2*Math.PI;side=0
  }
  let sx=Math.sin(heading),cz=Math.cos(heading),gain=dt*(p.mode?p.kit.drift?.15:1.65:9)
@@ -338,7 +366,8 @@ function step(dt){
  p.bearing=heading
  let ground=beachHeight(a,p.x,p.z)
  if(!p.mode)ground=deckHeight(p.x,p.z,crews,ground)
- integrate(p,dt,t,ground,heading);trackHull(p)
+ integrate(p,dt,t,ground,heading)}
+ trackHull(p)
  p.hunger=Math.min(100,p.hunger+(p.kit.coat&&land?.12:.24)*dt);if(p.hunger>=100)p.hp-=dt*2
  if(p.hp<=0){spawn(p);if(p.bed?.crew===p.crew)Object.assign(p,p.bed);tell(p,'Rescued by your tribe')}
  }
@@ -462,7 +491,7 @@ function broadcast(){
  if(pilots.length>1)contacts(pilots,t,(p,impulse)=>peers.get(p.id)?.send(JSON.stringify({impulse,version:p.version})))
  const ranking=crews.map(c=>[c.name,c.score,c.leader,c.tech,c.trust])
  const packets=new Map(),rosters=crews.map(c=>members(c.id).map(a=>[a.id,a.name,a.work])),bases=crews.flatMap(w=>w.built)
- const workers=crews.flatMap(c=>c.hands.map(({x,y,z,r,load,bot,boat})=>({x,y,z,r,load,bot,boat}))),sites=crews.flatMap(c=>c.sites),ships=crews.flatMap(c=>c.routes.map(({x,z,r,load})=>({x,z,r,load})))
+ const workers=crews.flatMap(c=>c.hands.map(({x,y,z,r,load,bot,boat})=>({x,y,z,r,load,bot,boat}))),sites=crews.flatMap(c=>c.sites),ships=crews.flatMap(c=>c.routes.filter(w=>!w.driver).map(({x,z,r,load,id})=>({x,z,r,load,id,crew:c.id,type:1})))
  const parked=crews.flatMap(c=>c.hulls.filter(b=>!b.driver).map(b=>({...b,crew:c.id})))
  const crewView=crews.map(({hands,routes,hulls,...c})=>({...c,owned:islands.filter(a=>a.owner===c.id&&a.tier).map(a=>a.id),routes:routes.map(({target,load,off,deliveries})=>({target,load,off,deliveries}))}))
  const serialize=JSON.stringify,round=x=>Math.round(x*100)/100
@@ -519,7 +548,7 @@ if(process.argv.includes('--test')){
  const check=(ok,name)=>{if(!ok)throw Error(name);console.log('PASS',name)}
  if(personal){
  let p=player(0),c=crews[0]
- check(!p.mode&&c.hulls.length===3,'physical hulls at midgame pier')
+ check(!p.mode&&c.hulls.length===4,'physical hulls at midgame pier')
  act(p,{op:'vehicle'})
  check(p.mode===2&&p.awake&&c.known.includes(5)&&c.robots>0,'midgame ship and launch gear')
  const copper=c.stock[2]
@@ -552,6 +581,18 @@ if(process.argv.includes('--test')){
  for(let i=0;i<4800;i++)step(.05)
  check(c.routes.every(w=>w.deliveries>0),'all three trade routes returned cargo')
  check(c.hands.length===8&&c.stock[0]>84,'crew harvested and delivered timber')
+ const cargo=c.routes[0]
+ Object.assign(p,{x:cargo.x,y:cargo.y,z:cargo.z})
+ act(p,{op:'vehicle',id:cargo.id})
+ const load=cargo.load,trips=cargo.deliveries
+ check(p.hull===cargo&&p.mode===1,'take cargo helm')
+ freight(c,1,islands)
+ check(cargo.load===load&&cargo.deliveries===trips,'no duplicate cargo payout under manual command')
+ act(p,{op:'vehicle'})
+ check(!cargo.driver&&!cargo.out,'release cargo helm and invalidate old path')
+ spawn(p);act(p,{op:'orbit'})
+ for(let i=0;i<300&&!p.mode;i++)step(1/60)
+ check(p.mode===4&&p.hull.type===5,'walk to launch pad and board rocket')
  orbitCommand(p,{op:'flight'});check(p.space,'personal launch');process.exit(0)}
  let p=player(0),b=player(0),c=crews[0];act(p,{op:'wake'});act(b,{op:'wake'})
  let first=player(5);act(first,{op:'wake'});let free=crews[5]
@@ -559,7 +600,8 @@ if(process.argv.includes('--test')){
  check(islands[5].empty[1]>0&&!islands[5].empty[0]&&free.stock[0]===3,'exact click')
  first.harvest=0;act(first,{op:'gather',island:8,node:3});check(!islands[8].empty[3],'reject far click')
  act(first,{op:'fish'});check(free.food>0&&!free.built.length,'unrestricted beach')
- free.food=12;act(first,{op:'helper'});act(first,{op:'place',n:0,delegate:true})
+ free.food=12;act(first,{op:'helper'});act(first,{op:'place',n:0,delegate:true,yaw:Math.PI/2,turn:1})
+ check(free.sites[0]?.r===Math.PI&&Math.abs(free.sites[0].x-first.x-2.6)<.01,'use preview bearing and quarter turn')
  check(free.sites.length===1&&free.stock[0]===0&&!free.built.length,'paid crew blueprint')
  for(let i=0;i<230;i++)step(.05)
  check(free.built.length===1&&free.completed===1&&!free.sites.length,'helper built campfire')
@@ -618,7 +660,7 @@ attachWebSocket(server,{maxPayload:12288,onConnection(sock,req){
  let n=0
  sock.on('message',data=>{
  if(++n>60)return
- try{let m=JSON.parse(data);if(m.op==='flight'||p.space){if(!p.space)remember(p);orbitCommand(p,m)}else if(m.op==='orbit'&&crews[p.crew].tech>=5){sock.send('{"launch":true}')}else act(p,m)}catch{}
+ try{let m=JSON.parse(data);if(m.op==='flight'||p.space){if(!p.space)remember(p);orbitCommand(p,m)}else if(m.op==='orbit'&&p.mode===4&&crews[p.crew].tech>=5){sock.send('{"launch":true}')}else act(p,m)}catch{}
  })
  sock.on('close',()=>{leave(p);if(!players.size)checkpoint()})
  let timer=setInterval(()=>{n=0;if(!sock.open)clearInterval(timer)},1000)

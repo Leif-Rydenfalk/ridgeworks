@@ -18,13 +18,13 @@ npm start
 
 The build produces a self-contained browser payload in play/index.html. The campaign uses the Node server for simulation, multiplayer and state. Opening the HTML file alone loads the offline orbital workshop.
 
-The private profile starts on the pier facing your orange motorboat. Press F to board, W for throttle, A or D to steer and V for an overhead view. Release the throttle and slow below 3 m/s before stepping out with F. The crew has a rocket, an aircraft, three robots, ten workers, a garden, a pier, and wood, iron, copper and titanium production. Press O for spaceflight. The private profile binds to loopback only. The shared campaign starts players asleep on a beach with no buildings or tools.
+The private profile starts on the pier facing your orange motorboat. Press F to board, W for throttle, A or D to steer and V for an overhead view. Release the throttle and slow below 3 m/s before stepping out with F. The crew has a rocket, an aircraft, three robots, ten workers, a garden, a pier, and wood, iron, copper and titanium production. Press O to walk to the rocket. Once seated, press Space to launch. The private profile binds to loopback only. The shared campaign starts players asleep on a beach with no buildings or tools.
 
 Use Node 22 or newer. For a fresh source checkout, npm ci and npm run build produce the browser bundle. npm start selects the private midgame on port 8946. npm run shared selects the primitive campaign on port 8945. Neither command opens a window. Each profile writes a different save in the host working directory. Keep the two profiles on separate origins.
 
 ## From sailing to computing
 
-On a new beach, click driftwood or a palm. Eight wood makes the first sailing raft. Look for it off your home beach. Open R and choose Find to mark the closest free raft, boat or plane of a particular kind. Get within 3.8 m and press F to board. Each craft has one seat. Parked craft stay where you left them. A crew can build five of each kind. Aircraft must land before a normal exit. Look for alternating northbound and southbound wind corridors on the chart. Wind and underwater currents vary by location. Near an owned shoreline, build a tidal rotor or a wave buoy in Tools → Marine power. Outpost owners can use B to commission a cargo sailboat. It carries up to eight ore home per trip.
+On a new beach, click driftwood or a palm. Eight wood makes the first sailing raft. Look for it off your home beach. Click a parked vehicle or choose one in Vehicles to walk to its seat. WASD cancels the walk. You can also board with F within 3.8 m, or 5.5 m for a plane. Each craft has one seat. Parked craft stay where you left them. A crew can build five of each kind. Aircraft must land before a normal exit. Look for alternating northbound and southbound wind corridors on the chart. Wind and underwater currents vary by location. Near an owned shoreline, build a tidal rotor or a wave buoy in Tools → Marine power. Outpost owners can use B to commission a cargo sailboat. It carries up to eight ore home per trip.
 
 Catch fish with Q, wake a helper in B and switch construction to the crew. They gather wood, carry it back, and build at marked sites. Shift-click assigns a deposit. R also lets the crew craft a vessel. Workers need food. Robots can work without meals. The tribe shares materials, project costs, generators and machines.
 
@@ -53,9 +53,21 @@ Press T and click a colored island on the chart. Board a boat and press P to fol
 
 In the workshop click a face to attach a part. Right-click removes a part. Q cycles tool sets. R changes orientation. B connects a signal source to a destination. T selects a trigger. Enter runs or resets the experiment. J enables the jetpack. F pilots the first free Core. K manages blueprints, fleets and food. Click to fire in simulation. In connected orbit, click a turquoise deposit or use Y nearby. Press P for a raid.
 
+## Building and flight
+
+B opens the coastal building palette. Select a structure, move and look to position the preview, and rotate with R. Click to build or press Escape to cancel. The server verifies each site and charges the crew’s stores on acceptance.
+
+The plane starts in chase view. Drag to orbit, scroll to zoom, Z to center, V for cockpit view. W and S adjust retained engine power. Pull back with Down or Shift, push forward with Up or C. A and D bank, Q and E operate the rudder. On the ground use Space to cut power and brake. The flight model uses assisted trim and a 64 m ceiling.
+
+Run npm run test:boarding after building to exercise the browser with a disposable campaign. Set CHROME to the browser executable if needed.
+
 ## Spaceflight and shared crews
 
-In the campaign, O launches a researched rocket. F pilots the first unanchored core with engines. Hold Space to climb at least 25 m above the surface. Press R to build up sideways speed. Once the engines cut out, coast under gravity. Use V and zoom out to see the predicted path. Orange marks a possible planet impact. W applies forward thrust in free flight, S applies reverse thrust, and O restores assisted flight. The forecast assumes no future thrust and ignores collisions with smaller bodies. Near a planet the simulation uses planet-relative gravity. At greater distances the four gravity fields blend together.
+Board the rocket, then press Space or O to enter the orbital scene. T opens the travel chart in flight. Pick one of twelve worlds or a marked crystal deposit. The ship climbs, brakes and matches the destination’s motion using the installed engines. WASD cancels guidance. Press Y near crystal to mine it. F exits into a jetpack. The Islands button returns to the campaign through a scene change.
+
+Juniper has a 145 m radius in the orbital simulation. The island campaign uses its own flat chart. Planets follow seeded paths around a central sun in a rotating frame with Juniper fixed. The star is visual. Asteroid mining, crew fleets and player ships are shared. Planet terrain and guided flight are simulated locally.
+
+ F pilots the first unanchored core with engines. Hold Space to climb at least 25 m above the surface. Press R to build up sideways speed. Once the engines cut out, coast under gravity. Use V and zoom out to see the predicted path. Orange marks a possible planet impact. W applies forward thrust in free flight, S applies reverse thrust, and O restores assisted flight. The forecast assumes no future thrust and ignores collisions with smaller bodies. Near a planet the simulation uses planet-relative gravity. At greater distances the twelve planetary gravity fields blend together.
 
 In connected orbit, K opens the crew shipyard. Select an asteroid and build a hauler or an armed escort. The yard copies the piloted core's welded blocks. Engines and weight affect acceleration and speed. Feeder modules increase cargo space. A cannon is required for an escort. Each build consumes island iron, steel and a CPU. The crew can maintain up to eight vessels. Automatic replacement spends the same resources on each new copy. Haulers deplete shared asteroids, and the crew receives crystals when the ship returns. A crew's fleet keeps working while someone is in the world. The host saves outstanding orders and cargo.
 

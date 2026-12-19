@@ -64,7 +64,7 @@ function shoreline(a,island,height,ballast){
  if(slope<.025){nx=a.x-island.x;nz=a.z-island.z;slope=Math.hypot(nx,nz)||1}
  return {nx:nx/slope,nz:nz/slope,depth:Math.min(.75,(high-(ballast?-.1:.04))*.8/Math.max(.15,slope))}
 }
-function mass(p){return (p.mode===1?260:760)+(p.kit.ballast?180:0)}
+function mass(p){return (p.mode===1?260:760)+(p.kit.ballast?180:0)+(p.hull?.load||0)*24}
 function resolve(a,b,{nx,nz,depth},bounce){
  const ia=1/mass(a),ib=b?1/mass(b):0,f=ia/(ia+ib)
  const closing=(a.vx-(b?.vx||0))*nx+(a.vz-(b?.vz||0))*nz
@@ -77,10 +77,11 @@ function resolve(a,b,{nx,nz,depth},bounce){
 }
 export function harborContacts(crews,players,nearby,height){
  const moving=[],fixed=[]
- for(const crew of crews)for(const b of crew.hulls){
- if(b.type===4)continue
+ for(const crew of crews)for(const b of [...crew.hulls,...(crew.routes||[])]){
+ if(b.type>=4)continue
  const p=players.get(b.driver)
  if(p&&p.hull===b&&!p.kit.anchor)moving.push(p)
+ else if(!p&&b.id<0&&!b.off)moving.push({x:b.x,z:b.z,vx:b.vx||0,vz:b.vz||0,mode:1,bearing:b.r,hull:b,kit:{}})
  else fixed.push(hull(b))
  }
  if(!moving.length)return
@@ -107,5 +108,5 @@ export function harborContacts(crews,players,nearby,height){
  }
  if(!changed)break
  }
- for(const p of moving){p.hull.x=p.x;p.hull.z=p.z}
+ for(const p of moving){p.hull.x=p.x;p.hull.z=p.z;if(p.hull.id<0){p.hull.vx=p.vx;p.hull.vz=p.vz}}
 }

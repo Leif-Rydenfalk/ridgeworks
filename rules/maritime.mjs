@@ -162,6 +162,12 @@ export function helm(p,islands,t){
  const heading=Math.atan2(target.x-p.x,p.z-target.z)
  return {heading,throttle:Math.max(0,Math.cos(heading-p.bearing))*Math.min(1,range/13)}
 }
+// Stagger cargo berths away from the central pier and leave room to turn.
+export function berth(home,a,i){
+ const angle=Math.atan2(a.x-home.x,home.z-a.z)+(i%2?1:-1)*(.42+.26*Math.floor(i/2))
+ const reach=home.radius+7
+ return {x:home.x+Math.sin(angle)*reach,z:home.z-Math.cos(angle)*reach}
+}
 export function charter(c,a,islands){
  if(!c.known.includes(1))return 'Build a sailing raft first'
  if(!a||a.owner!==c.id||!a.tier)return 'Claim an ore island by building there'
@@ -170,13 +176,14 @@ export function charter(c,a,islands){
  c.stock[0]-=6
  const home=islands[c.id],d=Math.hypot(home.x-a.x,home.z-a.z)
  const port=(p,q)=>({x:p.x+(q.x-p.x)*(p.radius+4)/d,z:p.z+(q.z-p.z)*(p.radius+4)/d})
- const start=port(home,a),end=port(a,home)
- c.routes.push({...start,start,end,out:passage(start,end,islands),back:passage(end,start,islands),leg:0,r:0,target:a.id,load:0,deliveries:0})
+ const start=berth(home,a,c.routes.length),end=port(a,home)
+ c.routes.push({berth:true,id:-1-a.id,type:1,y:.34,driver:0,...start,start,end,out:passage(start,end,islands),back:passage(end,start,islands),leg:0,r:0,target:a.id,load:0,deliveries:0})
 }
 export function freight(c,dt,islands){
  for(let w of c.routes){
  const a=islands[w.target]
- if(w.off)continue
+ if(w.driver)continue
+ if(w.off){w.vx=w.vz=0;continue}
  if(!w.out||!w.back){
  const position={x:w.x,z:w.z}
  w.out=passage(w.load?w.start:position,w.end,islands)
@@ -186,7 +193,36 @@ export function freight(c,dt,islands){
  let d=Math.max(.1,Math.hypot(w.x-q.x,w.z-q.z))
  const f=flow(w.x,w.z),dx=(q.x-w.x)/d,dz=(q.z-w.z)/d
  w.speed=Math.max(2,sailing(f,dx,dz))
- if(!travel(w,q,dt,w.speed))continue
+ if(d>(w.leg===path.length-1?4.5:2)){
+ if(!w.best||d<w.best-.25){w.best=d;w.stuck=0}
+ else if((w.stuck+=dt)>3){
+ // Replan from the actual contact point, giving headlands a wider margin.
+ w.stuck=w.best=0
+ const padded=islands.map(a=>({...a,radius:a.radius+3}))
+ const shore=islands.find(a=>Math.hypot(w.x-a.x,w.z-a.z)<a.radius+10)
+ let from=w
+ if(shore){
+ const angle=Math.atan2(w.x-shore.x,shore.z-w.z)+(w.target%3===0?-.4:.4)
+ from={x:shore.x+Math.sin(angle)*(shore.radius+16),z:shore.z-Math.cos(angle)*(shore.radius+16)}
+ }
+ const course=passage(from,w.load?w.start:w.end,padded)
+ if(from!==w)course.unshift(from)
+ if(w.load)w.back=course;else w.out=course
+ w.leg=0;continue}
+ // Rudder corrections are starboard in a head-on pass. Leave room for loaded vessels.
+ let avoid=0
+ for(const other of [...c.routes,...(c.hulls||[])]){
+ if(other===w||other.type>=4)continue
+ const x=other.x-w.x,z=other.z-w.z,ahead=dx*x+dz*z,side=-dz*x+dx*z
+ if(ahead>0&&ahead<12&&Math.abs(side)<4.8)avoid+=(side>1?-1:1)*(12-ahead)*.22
+ }
+ const speed=Math.min(w.speed,Math.max(1.6,d*1.7))/Math.hypot(1,avoid)
+ const vx=(dx-avoid*dz)*speed,vz=(dz+avoid*dx)*speed
+ w.vx=(w.vx||0)+(vx-(w.vx||0))*Math.min(1,dt*5)
+ w.vz=(w.vz||0)+(vz-(w.vz||0))*Math.min(1,dt*5)
+ w.r=Math.atan2(w.vx,-w.vz)
+ w.x+=w.vx*dt;w.z+=w.vz*dt;continue}
+ w.stuck=w.best=w.vx=w.vz=0
  if(++w.leg<path.length)continue
  w.leg=0
  if(w.load){c.stock[a.tier]+=w.load;w.load=0;w.deliveries++}

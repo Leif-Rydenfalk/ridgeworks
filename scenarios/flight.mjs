@@ -23,8 +23,9 @@ const requestAnimationFrame=f=>frame=f
 ${section(base,'onkeyup=e=>',';onblur=')}
 `
 const scenario=`
- for(let a of bodies.slice(0,4))for(let b of bodies.slice(0,4))if(a!==b){
- let gap=Math.hypot(Math.hypot(a.base.x,a.base.z)-Math.hypot(b.base.x,b.base.z),a.base.y-b.base.y)
+ assert.equal(planets.length,12)
+ for(let a of planets)for(let b of planets)if(a!==b){
+ let gap=Math.hypot(Math.hypot(a.base.x-star.x,a.base.z)-Math.hypot(b.base.x-star.x,b.base.z),a.base.y-b.base.y)
  assert.ok(gap>a.r+b.r,'overlapping planetary paths')}
  console.log('PASS separated orbital paths')
  const run=n=>{for(let i=0;i<n;i++)tick(1/90)}
@@ -79,6 +80,15 @@ const scenario=`
  ship.position.copy(landing);alignClock(planetTime+2550)
  assert.ok(Math.abs(tv(ship.position).distanceTo(terra.b.position)-terra.r-10)<.001)
  console.log('PASS independent assembly correction and paused planet-relative position')
+ ship.position.set(0,4,0);ship.velocity.setZero();normal.copy(up);aim.copy(front)
+ const crystal={name:'Crystal',r:8,b:new C.Body({position:new C.Vec3(0,65,-315)}),crystal:true}
+ for(const destination of [terra,planets.at(-1),crystal,home]){
+ navigate(destination)
+ for(let i=0;i<90*130&&trip;i++)tick(1/90)
+ const gap=tv(ship.position).distanceTo(destination.b.position)-destination.r
+ assert.ok(!trip&&Math.abs(gap-(destination.crystal?15:6))<3,destination.name+' gap '+gap+' stage '+trip?.stage)
+ console.log('PASS guided arrival',destination.name,gap.toFixed(1),'m')
+ }
  location.host='test.invalid'
  connectedSpace()
  let packet=data=>socket.onmessage({data:JSON.stringify(data)})
@@ -94,6 +104,8 @@ const scenario=`
  reconnect();packet(hello);packet(fleetPacket)
  assert.ok(oreBodies.length===1&&oreBodies[0].g.visible&&orbitActive)
  console.log('PASS correction, reconnect and single asteroid collider')
+ life=-10;tick(1/90)
+ assert.ok(!running&&!piloting&&!trip,'ship loss cancels guidance and resets safely')
  console.log('PASS surface warning, trajectory mesh and manual return to assisted control')
 `
 const code=source.replace(' requestAnimationFrame(render)\n}',scenario+'\n}')

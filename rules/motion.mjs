@@ -1,8 +1,34 @@
+// Assisted trim, dynamic pressure lift and coordinated turns. Metres and seconds.
+export function fly(p,dt,terrain){
+ const key=k=>+p.keys.includes(k),limit=(x,a,b)=>Math.min(b,Math.max(a,x))
+ const floor=Math.max(0,terrain),ground=p.y<=floor+.12&&p.vy<=.1
+ const brake=ground&&key('b')
+ p.throttle=brake?0:limit(p.throttle+(key('w')-key('s'))*.55*dt,0,1)
+ let speed=Math.hypot(p.vx,p.vz)
+ const elevator=key('u')-key('c'),bank=key('d')-key('a'),rudder=key('e')-key('q')
+ const authority=Math.min(1,speed/18)
+ p.spin+=((ground?0:bank*.98*authority)-p.roll)*18*dt-p.spin*6*dt
+ p.roll+=p.spin*dt
+ const trim=p.kit.glide&&speed>23?limit((9.81/(speed**2*Math.cos(p.roll))-.011)/.043,-.22,.16):limit((30-speed)*.009,-.21,.09)
+ p.omega+=((elevator*.32*authority+trim*(ground?0:1)-p.pitch)*16-6*p.omega)*dt
+ p.pitch+=p.omega*dt
+ const turn=ground?(rudder||bank)*.82*authority:9.81*Math.tan(p.roll)/Math.max(speed,14)+rudder*.24*authority
+ p.bearing=(p.bearing+turn*dt)%(Math.PI*2)
+ const alpha=p.pitch-Math.atan2(p.vy,Math.max(6,speed))
+ const lift=speed**2*limit(.011+.043*alpha,-.013,.022)*limit(2.4-3*Math.abs(alpha),.24,1)
+ speed=Math.max(0,speed+dt*(15*p.throttle-speed**2*(.005+.012*alpha**2)-9.81*Math.sin(p.pitch)-(ground?brake?16:1:0)))
+ p.vx=Math.sin(p.bearing)*speed;p.vz=-Math.cos(p.bearing)*speed
+ p.x=limit(p.x+p.vx*dt,-810,810);p.z=limit(p.z+p.vz*dt,-810,810)
+ p.vy+=(lift*Math.cos(p.roll)-9.81-.42*p.vy)*dt
+ p.y=limit(p.y+p.vy*dt,floor,64)
+ if(p.y<=floor)p.vy=Math.max(p.vy,0)
+ if(p.y>=64)p.vy=Math.min(p.vy,0)
+}
 export function ocean(x,z,t){
  return .13*Math.sin(x*.36+t*1.4)+.09*Math.cos(z*.64+t)+.038*Math.sin(.94*x+.45*z+t*2)
 }
 export function integrate(p,dt,t,ground,heading){
- const boat=p.mode===1||p.mode===2,plane=p.mode===3
+ const boat=p.mode===1||p.mode===2
  const surface=ocean(p.x,p.z,t),dx=Math.sin(heading),dz=-Math.cos(heading)
  const level=Math.max(ground,surface)
  const forward=p.vx*dx+p.vz*dz,side=p.vz*dx-p.vx*dz
@@ -22,14 +48,6 @@ export function integrate(p,dt,t,ground,heading){
  let drag=Math.min(.9,dt*(afloat?2.7:10))
  p.vx+=dz*side*drag;p.vz-=dx*side*drag
  if(!afloat){const drag=Math.pow(.48,dt*20);p.vx*=drag;p.vz*=drag}
- }else if(plane){
- let lift=Math.min(19,Math.max(0,forward)**2*.0085)
- let flap=p.keys.includes('u')?1:p.keys.includes('c')?.09:.52
- let accel=lift*flap-9.81-p.vy*.39
- if(p.kit.glide&&flap===.52&&lift>=10)accel=-p.vy*2.5
- p.vy+=accel*dt
- p.pitch+=(Math.atan2(p.vy,Math.max(6,forward))-p.pitch)*3*dt
- p.roll+=(-Math.atan2(side,28)-p.roll)*3*dt
  }else{
  p.vy-=9.81*dt;p.roll=p.pitch=p.spin=p.omega=0
  if(p.chute)p.vy=Math.max(-2,p.vy)
