@@ -1,0 +1,54 @@
+// Exercise actual meshes and the campaign picker with Three.js, without a browser or display.
+import assert from 'node:assert/strict'
+import {T,mergeGeometries,coast,base,section,built} from './engine.mjs'
+if(built.includes('id="game-source"'))assert.ok(built.includes(coast),'stale campaign payload')
+const setup=[
+ section(base,'const cube=','const names='),
+ 'const copy=(()=>{'+section(base,'const names=','renderer.setSize(168')+';return copy})()',
+ section(base,'let seed=','let land='),
+ section(base,'function stone','function pine'),
+ section(coast,' const v=',' s.background='),
+ section(coast,' function beachHeight','const clouds='),
+ section(coast,' const threads=',' const sea=new T.Mesh'),
+ section(coast,' const colors=',' const templates='),
+ section(coast,' const templates=[]',' const models=new Map()'),
+ section(coast,' const mineRay=',' let hints=false')
+].join('\n')
+new Function('T','mergeGeometries','assert',`
+const pi=Math.PI,V=T.Vector3,s=new T.Scene(),cam=new T.PerspectiveCamera(68,16/9,.06,3800)
+const me={},awake=true,dialog=false,models=new Map(),document={pointerLockElement:true},first=true
+const innerWidth=1600,innerHeight=900,world={islands:[]},cameraPos=new V(),extra={kit:{}}
+const messages=[],send=(op,data)=>messages.push({op,...data}),toast=()=>{}
+${setup}
+drawWind(.6,0,0)
+assert.ok(points.array.every(Number.isFinite))
+for(let j=0;j<threads;j++){
+ let n=j*2*(segments+1)
+ let x=points.getX(n),end=n+segments*2
+ let slope=(points.getZ(end)-points.getZ(n))/(points.getX(end)-x)
+ let center=(points.getX(n)+points.getX(end))/2
+ assert.ok(slope*Math.cos(center*Math.PI/84)<0,'wind ribbon direction')
+}
+console.log('PASS 48 visible trade wind ribbons follow sailing lanes')
+assert.equal(templates.length,39)
+for(let o of templates)assert.ok(!new T.Box3().setFromObject(o.clone()).isEmpty())
+for(let tier of [0,1]){
+ let a={x:0,z:-130-tier*142,radius:27,tier,id:tier}
+ world.islands.push(a);terrain.set(tier,island(a))
+ s.updateMatrixWorld(true)
+ for(let node of [0,18,19,22]){
+ const m=drops.get(tier)[node],goal=m.getWorldPosition(v())
+ goal.y+=node===0?(tier?.2:.09):node===19?1:.52
+ cameraPos.copy(goal).add(v(0,0,-3))
+ cam.position.copy(cameraPos).add(v(0,1,0));cam.lookAt(goal);cam.updateMatrixWorld()
+ assert.equal(mineTarget()?.node,node,'locked '+tier+' '+node)
+ document.pointerLockElement=null
+ assert.ok(clickMine(800,450,true))
+ assert.deepEqual(messages.pop(),{op:'gather',island:tier,node,assign:true})
+ const wall=box(s,white,goal.x,goal.y+.5,goal.z-1,2,3,.1)
+ wall.updateMatrixWorld();models.set('base0',wall)
+ assert.equal(mineTarget(800,450),null)
+ models.clear();s.remove(wall);document.pointerLockElement=true
+ }}
+`)(T,mergeGeometries,assert)
+console.log('PASS Three.js island raycasts on wood, ore, coal, quartz, palms, delegated clicks and solid occlusion')

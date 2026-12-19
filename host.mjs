@@ -1,0 +1,650 @@
+// Ridgeworks shared archipelago
+import {list,moveKit,runPlant,govern,equip,prepare,use,privateState} from './rules/index.mjs'
+import {stages,fabricate} from './rules/chips.mjs'
+import {cruiseLimit,packMotion} from './rules/snapshot.mjs'
+import {contacts,freshYard,describe,commission,advanceYards,aimTarget} from './rules/orbital.mjs'
+import {flow,sailing,order,labor,charter,freight,helm} from './rules/maritime.mjs'
+import {cutsPier,deckHeight,landing,harborContacts} from './rules/harbor.mjs'
+import {hullTypes,reach,launchHull,board,trackHull,park} from './rules/vehicles.mjs'
+import {integrate} from './rules/motion.mjs'
+import http from 'node:http'
+import {readFileSync,writeFileSync,renameSync,existsSync} from 'node:fs'
+import {attachWebSocket} from './ws.mjs'
+import {networkInterfaces} from 'node:os'
+function beachHeight(a,x,z){
+ let dx=x-a.x,dz=z-a.z,r=Math.hypot(dx,dz),q=Math.atan2(dz,dx),u=r/a.radius
+ let b=a.radius-r+Math.sin(q*3+a.id)*1.45+Math.cos(q*7)*.74+Math.sin(x*.87+z*.24)*.25
+ return Math.min(1.7,b*.19)+Math.max(0,1-u*1.52)**1.6*(4.2+2*Math.sin(dx*.3)+2*Math.cos(dz*.35))
+}
+function gatherAt(a,i){
+ if(i>=18){
+ let n=i-18,q=n*2.4,r=a.radius*(.21+.48*(.5+.5*Math.sin(n*53+a.id*7)))
+ return {x:a.x+Math.sin(q)*r,z:a.z+Math.cos(q)*r}}
+ let q=i*2.39996,r=a.radius*(.7+.15*Math.sin(i*2))
+ if(i===0)return {x:a.x+1.6,z:a.z-a.radius+4}
+ if(i===1)return {x:a.x+4.9,z:a.z-a.radius+4.3}
+ return {x:a.x+Math.sin(q)*r,z:a.z+Math.cos(q)*r}
+}
+const islands=[],crews=[],monsters=[],claims=[],players=new Map(),shots=[],peers=new Map()
+const tags=['Kestrel','Tide','Ember','Grove','Pearl','Reef','Sail','Dawn']
+const resources=['wood','iron','copper','titanium','crystal']
+const tech=['Camp','Sailing raft','Motorboat','Workshop','Plane','Rocket']
+const prereq=[[],[1],[1],[3],[3,4]]
+const recipes=[[8],[4,6],[6,4,6],[4,6,4,5],[4,10,6,6,5]]
+const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z),clamp=(x,l,h)=>Math.min(h,Math.max(l,x))
+let t=0,serial=0,personalKit=null,priorRocks=[]
+const pos=(x,z)=>({x,z})
+for(let ring=0;ring<5;ring++)for(let i=0;i<8*(1+ring);i++){
+ let a=2*Math.PI*i/(8*(1+ring)),r=130+ring*142
+ let island={id:islands.length,...pos(Math.sin(a)*r,-Math.cos(a)*r),radius:ring?19+6*Math.cos(i*7):27,tier:ring,ore:38,empty:{},owner:ring?-1:i}
+ islands.push(island)
+ if(ring>=2)monsters.push({...pos(island.x,island.z+8),island:island.id,hp:ring*15,at:0})
+}
+for(let i=0;i<8;i++)crews.push({id:i,name:tags[i],leader:0,stock:[0,0,0,0,0],tech:0,known:[],tools:[],food:0,jobs:[0,0,0,0],built:[],robots:0,policy:0,trust:70,treaties:[],offers:[],votes:{},score:0})
+let yards=crews.map(freshYard)
+const personal=process.env.RIDGE_SCENARIO==='midgame'
+let save=process.env.RIDGE_SAVE||(personal?'midgame-world.json':'shore-world.json')
+function midgame(){
+ const c=crews[0],a=islands[0]
+ Object.assign(c,{stock:[84,52,36,21,12],food:54,tech:5,known:[1,2,3,4,5],tools:[0,1,2],jobs:[3,3,2,2],robots:3,trust:88})
+ for(let [k,x,z] of [[0,-4,-20],[1,6,-17],[2,0,-25],[3,-7,-16],[4,3,-19],[5,9,-19],[6,-8,-20]])c.built.push({x,y:beachHeight(a,x,a.z+z),z:a.z+z,r:0,k})
+ for(let i of [8,24,48])islands[i].owner=c.id
+}
+if(personal&&(!existsSync(save)||process.argv.includes('--test')))midgame()
+if(process.argv.includes('--test'))save=''
+if(save&&existsSync(save)){
+ let d=JSON.parse(readFileSync(save,'utf8'));t=d.t;personalKit=d.personalKit||null;priorRocks=d.rocks||[];yards=d.yards??yards
+ for(let c of d.crews){
+ for(let b of c.built)if(b.lifted){b.off=!!b.wasOff;delete b.lifted;delete b.wasOff}
+ Object.assign(crews[c.id],c,{leader:0,votes:{}})}
+ for(let c of crews){if(!c.known.length&&c.tech)c.known=Array.from({length:c.tech},(_,i)=>i+1)}
+ for(let a of d.islands)Object.assign(islands[a.id],a)
+}
+for(let c of crews)prepare(c)
+if(personal&&!crews[0].shipyard){
+ let c=crews[0];c.shipyard=true;c.mill.coal+=16;c.mill.steel+=8
+ for(let [k,x,z] of [[23,-7,-163],[24,6,-164],[14,12,-145],[12,-12,-144],[16,-11,-148],[17,11,-151]]){
+ c.built.push({k,x,z,y:k>=23?0:beachHeight(islands[0],x,z),r:0,source:0,charge:0})}
+ for(let i of [8,24,48])if(!charter(c,islands[i],islands))c.stock[0]+=6
+}
+if(personal&&!crews[0].chipLine){
+ const c=crews[0];c.chipLine=true;c.parts.quartz+=12
+ for(let [i] of stages.entries()){
+ const x=-8+i*3,z=-138
+ c.built.push({k:27+i,x,z,y:beachHeight(islands[0],x,z),source:0,r:0})}
+ for(let x of [-12,-9,10,13])c.built.push({k:24,x,z:-168,y:0,r:0,source:0})
+}
+for(const c of crews){
+ if(!c.hulls){
+ c.hulls=[]
+ for(const type of hullTypes)if(c.known.includes(type))launchHull(c,type,islands[c.id],beachHeight)
+ }
+ for(const b of c.hulls){b.driver=0;b.y=Math.max(b.type===4?0:.34,beachHeight(nearbyHull(b),b.x,b.z))}
+}
+function nearbyHull(b){return islands.reduce((a,q)=>distance(q,b)-q.radius<distance(a,b)-a.radius?q:a)}
+function releaseHull(p){
+ if(p.hull)park(p,beachHeight(nearby(p),p.x,p.z))
+}
+function remember(p){
+ if(personal&&p&&p.crew===0&&!p.space){
+ const {name,work,water,rations,kit,bed,pin,shielding,goal}=p
+ personalKit={name,work,water,rations,kit,bed,pin,shielding,goal}
+ }
+}
+function checkpoint(){
+ if(!save)return
+ if(personal)remember([...players.values()].find(p=>!p.space))
+ writeFileSync(save+'.new',JSON.stringify({t,crews,islands,personalKit,rocks,yards}))
+ renameSync(save+'.new',save)
+}
+const nearestCache=new WeakMap()
+function nearby(p){
+ let cached=nearestCache.get(p)
+ if(cached&&(p.x-cached.x)**2+(p.z-cached.z)**2<cached.safe2)return cached.node
+ let first=Infinity,next=Infinity,node
+ for(let a of islands){
+ let d=Math.sqrt((p.x-a.x)**2+(p.z-a.z)**2)-a.radius
+ if(d<first){next=first;first=d;node=a}else if(d<next)next=d
+ }
+ nearestCache.set(p,{node,x:p.x,z:p.z,safe2:Math.min(25,(next-first)**2/4)})
+ return node
+}
+function tell(p,text){if(peers.get(p.id)?.open)peers.get(p.id).send(JSON.stringify({notice:text}))}
+function members(id){return [...players.values()].filter(x=>x.crew===id)}
+function elect(c){
+ let group=members(c.id),count=id=>Object.values(c.votes).filter(x=>x===id).length
+ if(!group.length){c.leader=0;return}
+ let win=group.sort((a,b)=>count(b.id)-count(a.id)||b.work-a.work||a.id-b.id)[0]
+ if(!group.some(m=>m.id===c.leader)||count(win.id)>group.length/2)c.leader=win.id
+}
+function spawn(p){releaseHull(p);lower(p);let a=islands[p.crew];Object.assign(p,{x:a.x,y:beachHeight(a,a.x,a.z-a.radius+5),z:a.z-a.radius+5,hp:100,vx:0,vz:0,vy:0,omega:0,spin:0,roll:0,pitch:0,mode:0,face:0,keys:'',next:t,hunger:0})}
+function player(crew){
+ let id=++serial,p={id,awake:false,crew,name:'Builder '+id,work:0};equip(p);players.set(id,p);spawn(p);if(personal&&crew===0){p.awake=true;p.x=-.45;p.z=islands[0].z-31.3;p.y=1.34;p.face=1.8;if(personalKit)Object.assign(p,personalKit)}elect(crews[crew]);return p
+}
+function lower(p){
+ if(!p.carry)return
+ p.carry.off=!!p.carry.wasOff;delete p.carry.wasOff;delete p.carry.lifted;delete p.carry
+}
+function leave(p){releaseHull(p);lower(p);remember(p);players.delete(p.id);peers.delete(p.id);let c=crews[p.crew];delete c.votes[p.id];elect(c)}
+function act(p,m){
+ if(!m||typeof m!=='object')return
+ let c=crews[p.crew],a=nearby(p),near=distance(a,p)<a.radius+4&&p.y<6,arg=Number.isInteger(m.n)?m.n:-1
+ if(m.op==='wake'){p.awake=true;return}
+ if(!p.awake&&m.op!=='name'&&m.op!=='join')return
+ if(m.op==='destination'){
+ if(!islands[arg])return
+ const {x,z,tier}=islands[arg]
+ p.course=null;p.pin={x,z,tier}
+ p.kit.autopilot=false
+ return tell(p,resources[tier]+' island · '+Math.round(distance(p,p.pin))+' m · P to navigate')
+ }
+ if(m.op==='action'){
+ if(p.hull&&m.action==='embassy')return tell(p,'Step out before travelling')
+ let fail=use(m.action,{p,c,t,a,delegate:!!m.delegate,dist:distance,crews,islands,monsters,shots,height:beachHeight(a,p.x,p.z),group:members(c.id)})
+ if(p.hull&&!p.mode)releaseHull(p)
+ if(!fail&&m.action==='anchor'&&p.kit.anchor){p.kit.autopilot=false;p.kit.cruise=false;p.course=null}
+ return tell(p,fail||list.find(x=>x.id===m.action)?.title||'Done')
+ }
+ if(m.op==='move'){
+ if(Number.isFinite(m.yaw))p.face=m.yaw%(Math.PI*2)
+ p.keys=typeof m.keys==='string'?m.keys.slice(0,14):'';p.last=t;return}
+ if(m.op==='name'){p.name=String(m.name).replace(/[^ a-z0-9_-]/gi,'').trim().slice(0,18)||p.name;return}
+ if(m.op==='vote'){if(players.get(arg)?.crew===c.id)c.votes[p.id]=arg;elect(c);return}
+ if(m.op==='join'&&crews[arg]&&arg!==p.crew){let old=p.crew;p.crew=arg;p.work=0;equip(p);delete crews[old].votes[p.id];elect(crews[old]);spawn(p);elect(crews[arg]);return}
+ if(m.op==='home'){if(p.homeAt>t)return tell(p,'Rescue cooldown');let hp=p.hp,h=p.hunger;spawn(p);p.hp=hp;p.hunger=h;p.homeAt=t+60;return}
+ if(m.op==='orbit')return tell(p,'Research rockets first')
+ if(m.op==='gather'){
+ const targeted=Number.isInteger(m.node)&&m.node>=0&&m.node<(islands[m.island]?.tier?36:53)&&Number.isInteger(m.island)&&islands[m.island]
+ if(targeted)a=targeted
+ else if(!near)return tell(p,'Aim at a resource or walk closer')
+ if(p.harvest>t)return; if(!a.ore&&!(targeted&&m.node>=18))return tell(p,'Deposit regenerating')
+ let node=targeted?m.node:Array.from({length:18},(_,i)=>i).filter(i=>!(a.empty[i]>t)).sort((i,j)=>distance(p,gatherAt(a,i))-distance(p,gatherAt(a,j)))[0]
+ if(node===undefined||a.empty[node]>t)return tell(p,'Depleted · try another deposit')
+ let hit=gatherAt(a,node)
+ if(Math.hypot(distance(p,hit),p.y-beachHeight(a,hit.x,hit.z))>(targeted?p.kit.lens?20:12:4.5))return tell(p,'Move within 12 m of the deposit')
+ 
+ if(a.owner>=0&&a.owner!==c.id&&!c.treaties.includes(a.owner))return tell(p,'Trade treaty needed here')
+ if(m.assign){
+ if(!c.jobs[0]&&!c.jobs[2]&&!c.robots)return tell(p,'Recruit a helper first')
+ if(c.harvests.length>=20||c.harvests.some(q=>q.node===node&&q.island===a.id))return tell(p,'Queue full or already assigned')
+ c.harvests.push({island:a.id,node});return tell(p,'Crew assigned to deposit')}
+ if(node>=18){
+ const quartz=(node-18)%8===4,coal=!quartz&&(node-18)%4===0,qty=coal||quartz?(p.kit.pick?6:3):(c.tools.includes(0)?6:3)
+ if(quartz)c.parts.quartz+=qty;else if(coal)c.mill.coal+=qty;else c.stock[0]+=qty
+ p.harvest=t+.22;a.empty[node]=t+70;p.work+=qty
+ return tell(p,'+'+qty+(quartz?' quartz':coal?' coal':' wood'))}
+ a.empty[node]=t+42;p.harvest=t+.22;let n=Math.min(a.ore,((c.known.includes(3)?6:c.tools.includes(0)?5:3)+(p.kit.basket?2:0))*(p.kit.pick&&a.tier?2:1));a.ore-=n;p.work+=n
+ if(c.gov.levy){let duty=Math.floor(n/4);n-=duty;c.gov.vault[a.tier]+=duty}
+ c.stock[a.tier]+=n
+ tell(p,'+'+n+' '+resources[a.tier]+(a.owner<0&&a.tier>0?' · build to claim':''))
+ return}
+ if(m.op==='lift'){
+ if(p.mode||p.y>8)return tell(p,'Stand on the island first')
+ if(!p.carry){
+ const b=c.built.filter(q=>q.k>=8&&q.k!==23&&q.k!==24&&distance(q,p)<4).sort((a,b)=>distance(a,p)-distance(b,p))[0]
+ if(!b)return tell(p,'Stand beside a land machine to lift it')
+ if(b.lifted)return tell(p,'Already being moved')
+ p.carry=b;b.wasOff=b.off;b.off=true;b.lifted=p.id;return tell(p,'Machine lifted · U to place')}
+ let x=p.x+Math.sin(p.face)*2.6,z=p.z-Math.cos(p.face)*2.6,y=beachHeight(a,x,z)
+ if(a.owner!==c.id||y<.35||crews.some(w=>[...w.built,...w.sites].some(b=>b!==p.carry&&distance({x,z},b)<2.1)))return tell(p,'Face a clear spot on your island')
+ Object.assign(p.carry,{x,y,z,source:a.id,r:p.face});lower(p);return tell(p,'Machine placed')}
+ if(m.op==='refine'){
+ if(arg===6){
+ if(!c.stock[1]||!(c.mill.coal||c.mill.fuel))return tell(p,'Need iron and coal or charcoal')
+ c.stock[1]--;if(c.mill.coal)c.mill.coal--;else c.mill.fuel--
+ c.mill.steel++;p.work++;return tell(p,'+1 steel')}
+ if(!stages[arg])return
+ let b={k:27+arg}
+ fabricate(c,b,Infinity)
+ if(b.wait)return tell(p,'Need '+b.wait)
+ p.work++;return tell(p,'+'+stages[arg][4]+' '+stages[arg][3])}
+ if(m.op==='helper'){
+ if(c.jobs.reduce((s,n)=>s+n,0))return tell(p,'Recruit more helpers at a shelter')
+ if(!c.food)return tell(p,'Catch a fish or forage first')
+ c.jobs[0]++;return tell(p,'A survivor joined your crew')}
+ if(m.op==='charter')return tell(p,charter(c,islands[arg],islands)||'Cargo route opened')
+ if(m.op==='route'&&c.routes[arg]){let w=c.routes[arg];w.off=!w.off;return}
+ if(m.op==='place'){
+ let plan=[['Fire',3],['Shelter',6],['Pier',4],['Farm',5],['Bench',8]][arg]
+ if(!plan||!near||p.mode||c.stock[0]<plan[1]||c.built.length>=100)return tell(p,'Need wood and solid ground')
+ let q={x:p.x+Math.sin(p.face)*2.6,z:p.z-Math.cos(p.face)*2.6,r:p.face,k:arg}
+ q.y=beachHeight(a,q.x,q.z)
+ if(arg===2){
+ if(q.y< -1.1)return tell(p,'Start your pier closer to shore')
+ if(crews.some(w=>w.hulls.some(b=>cutsPier(q,b))))return tell(p,'Move the boat before building a pier here')
+ q.y=Math.max(.06,q.y)}
+ if(q.y<.1&&arg!==2||crews.some(w=>w.built.some(b=>distance(q,b)<2)))return tell(p,'Find a clear patch of ground')
+ if(a.owner>=0&&a.owner!==c.id&&!c.treaties.includes(a.owner))return tell(p,'Treaty needed to build here')
+ q.source=a.id;if(m.delegate)q.paid=[plan[1]]
+ let failure=order(c,q,!!m.delegate)
+ if(failure)return tell(p,failure)
+ if(a.owner<0&&!m.delegate)a.owner=c.id
+ c.stock[0]-=plan[1];tell(p,plan[0]+(m.delegate?' assigned':' built'));return
+ }
+ if(m.op==='forage'&&near&&p.y<6&&!(p.forage>t)){p.forage=t+10;c.food++;tell(p,'Gathered fruit');return}
+ if(m.op==='fish'){
+ if(beachHeight(a,p.x,p.z)>1.3)return tell(p,'Cast from the shoreline')
+ if(p.catchAt>t)return tell(p,'Wait for another bite')
+ p.catchAt=t+(p.kit.hook?3:6);let n=c.tools.includes(1)?3:1;c.food+=n;tell(p,'Caught '+n+' fish');return}
+ if(m.op==='tool'&&[0,1,2].includes(arg)&&!c.tools.includes(arg)){
+ if(c.stock[0]<2)return tell(p,'Needs two wood')
+ c.stock[0]-=2;c.tools.push(arg);tell(p,'Crafted '+['axe','net','spear'][arg]);return}
+ if(m.op==='research'){
+ let tier=arg>=1&&arg<=5?arg:tech.findIndex((n,i)=>i>0&&!c.known.includes(i))
+ if((c.known.includes(tier)&&!hullTypes.includes(tier))||c.sites.some(b=>b.tech===tier))return
+ let steel=[0,0,0,0,2,4][tier]||0
+ if(c.mill.steel<steel)return tell(p,'Smelt '+steel+' steel in Craft or a blast furnace')
+ let cost=recipes[tier-1];if(prereq[tier-1]?.some(k=>!c.known.includes(k)))return tell(p,'Requires '+prereq[tier-1].map(i=>tech[i]).join(' and '))
+ if(!cost||cost.some((n,i)=>n>c.stock[i]))return tell(p,'Missing materials · see Craft')
+ if(hullTypes.includes(tier)){
+ if(c.hulls.filter(b=>b.type===tier).length>=5)return tell(p,'Five of this design already built')
+ if(!m.delegate&&!launchHull(c,tier,islands[c.id],beachHeight,crews))return tell(p,'Clear a space at the home shore')
+ }
+ if(m.delegate){
+ let home=islands[c.id],q={x:home.x+2,z:home.z-home.radius+10,source:c.id,r:0,tech:tier,paid:cost,steel}
+ q.y=beachHeight(home,q.x,q.z)
+ let error=order(c,q,true)
+ if(error)return tell(p,error)}
+ c.mill.steel-=steel;cost.forEach((n,i)=>c.stock[i]-=n)
+ if(m.delegate)return tell(p,'Crew crafting '+tech[tier])
+ c.tech=Math.max(tier,c.tech);if(!c.known.includes(tier))c.known.push(tier);p.work+=8;tell(p,'Crafted '+tech[tier]);return}
+ if(m.op==='vehicle'){
+ if(p.carry)return tell(p,'Place the machine with U before boarding')
+ if(p.hull){
+ const floor=beachHeight(a,p.x,p.z)
+ if(p.mode===3&&p.y>Math.max(0,floor)+.6)return tell(p,'Land before leaving the plane')
+ if(Math.hypot(p.vx,p.vz,p.vy)>3)return tell(p,'Slow down before stepping out')
+ const foot=landing(p,crews,(x,z)=>beachHeight(a,x,z))
+ if(!foot)return tell(p,'Find a clear place to step out')
+ park(p,floor);p.x=foot.x;p.y=foot.y;p.z=foot.z
+ return}
+ const b=c.hulls.filter(h=>!h.driver&&Math.abs(h.y-p.y)<=2.2&&(arg<0||arg===h.type)).sort((u,v)=>distance(u,p)-distance(v,p))[0]
+ if(!b)return tell(p,'No free vehicle · craft one with R')
+ if(!board(p,b))return tell(p,'Walk closer to the '+tech[b.type]+' · '+Math.ceil(distance(b,p))+' m')
+ return}
+ if(m.op==='eat'&&c.food>0&&p.hunger>0){c.food--;p.hunger=Math.max(0,p.hunger-40);p.hp=Math.min(100,p.hp+(p.kit.pouch?35:10));return}
+ if(m.op==='shoot'&&p.next<=t){
+ 
+ p.next=t+.42;shots.push({power:c.tools.includes(2)?24:7,x:p.x,z:p.z,y:p.y+1,id:p.id,vx:Math.sin(p.face)*64,vz:-Math.cos(p.face)*64,life:1.7});return}
+ if(c.leader!==p.id&&!(p.id===c.gov.deputy&&['hire','job'].includes(m.op)))return tell(p,'Only the elected leader can set policy and jobs')
+ if(m.op==='hire'&&!c.built.some(b=>b.k===1))return tell(p,'Build a shelter first')
+ if(m.op==='hire'&&c.food>=4&&c.jobs.reduce((a,b)=>a+b)<80){c.food-=4;c.jobs[0]++}
+ if(m.op==='bot'&&c.known.includes(3)&&c.stock[1]>=3&&c.stock[2]>=2){c.stock[1]-=3;c.stock[2]-=2;c.robots++}
+ if(m.op==='job'&&arg>=0&&arg<4&&Number.isInteger(m.from)&&c.jobs[m.from]>0){c.jobs[m.from]--;c.jobs[arg]++}
+ if(m.op==='policy'&&[0,1,2].includes(arg))c.policy=arg
+ if(m.op==='treaty'&&crews[arg]&&arg!==c.id){
+ let other=crews[arg]
+ if(c.treaties.includes(arg)){c.treaties=c.treaties.filter(i=>i!==arg);other.treaties=other.treaties.filter(i=>i!==c.id)}
+ else if(c.offers.includes(arg)||!other.leader&&c.trust>=60){c.treaties.push(arg);other.treaties.push(c.id);c.offers=c.offers.filter(i=>i!==arg);other.offers=other.offers.filter(i=>i!==c.id)}
+ else if(!other.offers.includes(c.id))other.offers.push(c.id)
+ }
+ if(m.op==='trade'&&c.treaties.includes(arg)&&c.stock[0]>=3){
+ let other=crews[arg];if(c.gov.embargo[arg]||other.gov.embargo[c.id])return tell(p,'Embargo active');let i=other.stock.findLastIndex((n,i)=>i>0&&n>=2)
+ if(i>0){c.stock[0]-=3;other.stock[0]+=3;c.stock[i]+=2;other.stock[i]-=2}
+ else tell(p,'Partner has no spare ore')}
+}
+function economy(){
+ for(let c of crews){
+ let people=c.jobs.reduce((n,m)=>n+m),use=Math.ceil(people/5)
+ govern(c,t,crews)
+ runPlant(c,{t,islands,monsters,dist:distance,group:members(c.id).filter(q=>!q.space)})
+ if(c.gov.ration)use=Math.ceil(use*.5)
+ if(c.gov.long)use+=2
+ c.food=Math.min(c.mill.foodCap,Math.max(0,c.food+c.jobs[1]*(c.built.some(b=>b.k===3)?c.policy===1?5:3:1)-use))
+ c.trust=clamp(c.trust+(!people?0:!c.food?-9:c.policy===2?-2:2),0,100)
+ if(people&&c.trust<20){c.policy=1;c.trust=35;c.votes={};let challenger=members(c.id).find(m=>m.id!==c.leader);if(challenger)c.leader=challenger.id}
+ let outposts=islands.filter(a=>a.owner===c.id)
+
+ c.score=outposts.length*15+c.tech*120+c.robots*15+people+c.treaties.length*10+(c.gov.federation>=0?40:0)
+ }
+ for(let a of islands)a.ore=Math.min(40,a.ore+2)
+}
+function step(dt){
+ let old=t;t+=dt;advanceYards(yards,crews,rocks,t,dt);for(let c of crews){if(c.routes.length)freight(c,dt,islands);if(c.hands.length||c.jobs[0]+c.jobs[2]+c.robots)labor(c,dt,t,islands,gatherAt,beachHeight,crews)}if(Math.floor(t/6)!==Math.floor(old/6))economy()
+ for(let p of players.values()){
+ if(!p.awake||p.space)continue
+ if(t-p.last>=.6)p.keys=''
+ let c=crews[p.crew],a=nearby(p),land=beachHeight(a,p.x,p.z)>.08,keys=t-p.last<.6?p.keys:''
+ let f=+keys.includes('w')-keys.includes('s'),side=+keys.includes('d')-keys.includes('a'),motion=moveKit(p,land,t,dt),speed=motion.speed,heading=motion.heading
+ if(p.hull&&p.mode!==3&&(f||side)&&p.kit.autopilot){
+ p.kit.autopilot=false;p.course=null;p.kit.cruise=false;tell(p,'Manual steering')}
+ if(p.mode===3&&p.y<1&&speed===0)p.chute=false
+ if(p.mode&&p.kit.cruise&&!f)f=1
+ if(p.hull&&p.mode!==3&&p.kit.autopilot&&p.pin){
+ const nav=helm(p,islands,t)
+ if(nav.message){tell(p,nav.message);speed=motion.wind=0}
+ heading=nav.heading;f=nav.throttle;side=0
+ }else if(p.mode&&p.kit.autopilot&&p.pin){
+ if(distance(p,p.pin)<4){p.kit.autopilot=false;p.kit.anchor=true;p.kit.cruise=false;f=0}
+ else{heading=Math.atan2(p.pin.x-p.x,p.z-p.pin.z);f=1;side=0}}
+ if(p.mode===2&&p.turbo>t)speed*=1.8
+ if(p.mode&&p.kit.ballast)speed*=.78
+ if(p.hull){
+ const turn=(p.mode===3?1.1:p.mode===1?1.5:2.2)*dt
+ const delta=heading-p.bearing
+ const auto=p.kit.autopilot&&p.pin
+ heading=p.bearing+(auto?clamp(Math.atan2(Math.sin(delta),Math.cos(delta)),-turn,turn):p.kit.rudder||p.kit.anchor?0:side*turn)
+ heading%=2*Math.PI;side=0
+ }
+ let sx=Math.sin(heading),cz=Math.cos(heading),gain=dt*(p.mode?p.kit.drift?.15:1.65:9)
+ let sea=flow(p.x,p.z)
+ if(motion.wind){
+ if(p.mode===1&&!p.kit.drift)speed=p.kit.sail?Math.max(2,sailing({...sea,cx:0,cz:0},sx*Math.sign(f),-cz*Math.sign(f))):3
+ let trim=p.kit.sail?(p.mode===1&&f?0:.35):.04
+ p.vx+=(sea.cx+sea.wx*trim)*gain;p.vz+=(sea.cz+sea.wz*trim)*gain}
+ p.vx+=((f*sx+side*cz)*speed/Math.max(1,Math.hypot(f,side))-p.vx)*gain
+ p.vz+=((-f*cz+side*sx)*speed/Math.max(1,Math.hypot(f,side))-p.vz)*gain
+ p.x=clamp(p.x+p.vx*dt,-810,810);p.z=clamp(p.z+p.vz*dt,-810,810)
+ p.bearing=heading
+ let ground=beachHeight(a,p.x,p.z)
+ if(!p.mode)ground=deckHeight(p.x,p.z,crews,ground)
+ integrate(p,dt,t,ground,heading);trackHull(p)
+ p.hunger=Math.min(100,p.hunger+(p.kit.coat&&land?.12:.24)*dt);if(p.hunger>=100)p.hp-=dt*2
+ if(p.hp<=0){spawn(p);if(p.bed?.crew===p.crew)Object.assign(p,p.bed);tell(p,'Rescued by your tribe')}
+ }
+ harborContacts(crews,players,nearby,beachHeight)
+ const buckets=new Map()
+ for(let q of players.values())if(q.awake&&!q.space&&q.y<9&&!(q.hiddenUntil>t)&&!(crews[q.crew].gov.peace>t)){
+ let zone=Math.floor(q.x/72)*128+Math.floor(q.z/72)
+ if(!buckets.has(zone))buckets.set(zone,[])
+ buckets.get(zone).push(q)
+ }
+ for(let m of monsters){
+ let a=islands[m.island]
+ if(m.hp<=0){if(t>=m.at){m.hp=a.tier*15;m.looted=false};continue}
+ let prey=null,r=65
+ let zone=Math.floor(m.x/72)*128+Math.floor(m.z/72)
+ for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++){
+ let group=buckets.get(zone+i*128+j)
+ if(group)for(let p of group){
+ let d=(m.x-p.x)**2+(m.z-p.z)**2
+ if(d<r*r){r=Math.sqrt(d);prey=p}
+ }} 
+ let goal=m.bait?.until>t?m.bait:prey&&distance(m,a)<74?prey:a,dist=distance(m,goal)
+ if(dist>2){m.x+=(goal.x-m.x)/dist*dt*(m.slow>t?1:5);m.z+=(goal.z-m.z)/dist*dt*(m.slow>t?1:5)}
+ if(prey&&r<3&&m.at<=t){let c=crews[prey.crew];let hit=Math.max(2,12-c.jobs[3]*2-(prey.kit.armour?4:0)),shield=Math.min(prey.shielding,hit)
+ prey.hp-=hit-shield;prey.shielding-=shield;if(prey.spikes>t)m.hp-=hit;m.at=t+(m.hp<=0?95:1.4)}
+ }
+ for(let i=shots.length-1;i>=0;i--){
+ let b=shots[i];b.x+=b.vx*dt;b.z+=b.vz*dt;b.life-=dt
+ let m=monsters.find(m=>m.hp>0&&distance(m,b)<2.8)
+ if(m){let p=players.get(b.id);m.hp-=b.power;b.life=0;if(m.hp<=0){m.at=t+95;if(p)crews[p.crew].stock[islands[m.island].tier]+=3}}
+ if(b.life<=0)shots.splice(i,1)
+ }
+}
+const rocks=Array.from({length:40},(_,i)=>{
+ let a=i*2.39996,r=315+i*16
+ return {x:Math.sin(a)*r,y:65+(i*71)%280,z:-Math.cos(a)*r,r:8+i%14,left:30,t:0}
+})
+priorRocks.forEach((a,i)=>{if(rocks[i])Object.assign(rocks[i],{left:a.left,t:a.t})})
+const spaceD2=(a,b)=>(a.x-b.x)**2+(a.y-b.y)**2+(a.z-b.z)**2
+function orbitCommand(p,m){
+ const c=crews[p.crew]
+ if(m.op==='flight'){
+ if(p.space)return
+ lower(p)
+ if(c.tech<5)return tell(p,'Research rockets on the island before launch')
+ releaseHull(p);p.space=true;p.awake=true;p.x=0;p.z=0;p.y=2;p.target=0;p.shield=100;p.last=t
+ return}
+ if(!p.space)return
+ const yard=yards[c.id]
+ if(m.op==='hull'){
+ if(m.cells===null){p.piloting=false;p.plan=null;p.version=(p.version||0)+1;return}
+ let plan=describe(m.cells)
+ if(!plan){p.version=(p.version||0)+1;p.plan=null;p.piloting=false;return tell(p,'Shared hull needs up to 384 connected blocks, a core and an engine')}
+ p.plan=plan;p.version=(p.version||0)+1
+ return}
+ if(m.op==='commission'){
+ if(!p.piloting||!p.plan)return tell(p,'Pilot your blueprint before ordering')
+ return tell(p,commission(c,yard,p.plan,m.role,m.node,rocks)||'Crew shipyard started · paid from island stores')}
+ if(m.op==='replace'){yard.replace=!yard.replace;return}
+ if(m.op==='pose'){
+ if(![m.x,m.y,m.z,m.face].every(Number.isFinite))return
+ let beyond=Math.hypot(m.x,m.y,m.z)>7000
+ if(beyond||p.positioned&&spaceD2(m,p)>(Math.max(.18,t-p.last)*cruiseLimit+24)**2&&Math.hypot(m.x,m.y,m.z)>24){
+ peers.get(p.id)?.send(JSON.stringify({correct:[p.x,p.y,p.z],notice:beyond?'Edge of the system · turn back':'Flight position corrected'}))
+ return}
+ p.positioned=true
+ if(Array.isArray(m.q)&&m.q.length===4&&m.q.every(Number.isFinite)&&Math.abs(Math.hypot(...m.q)-1)<.01)p.rotation=m.q
+ p.velocity=null
+ if(Array.isArray(m.velocity)&&m.velocity.length===3&&m.velocity.every(Number.isFinite)){
+ let speed=Math.hypot(...m.velocity)
+ if(Number.isFinite(speed))p.velocity=m.velocity.map(v=>v*Math.min(1,cruiseLimit/Math.max(.001,speed)))}
+ p.piloting=!!(m.pilot&&p.plan&&p.rotation)
+ p.x=m.x;p.y=m.y;p.z=m.z;p.face=m.face;p.last=t;p.docked=!!m.docked
+ }
+ if(m.op==='mine'&&t>=p.next){
+ const canMine=r=>r.left&&spaceD2(p,r)<(r.r+44)**2
+ let r=Number.isInteger(m.node)?rocks[m.node]:rocks.find(canMine);if(r&&!canMine(r))r=null
+ if(!r)return tell(p,'Approach a marked asteroid to within 44 m')
+ p.next=t+.65;let take=Math.min(3,r.left);r.left-=take;if(!r.left)r.t=t+140
+ c.stock[4]+=take;p.work+=take;tell(p,'Mined '+take+' crystal · sent to '+c.name)
+ }
+ if(m.op==='salvo'&&t>=p.next){
+ if(![m.dx,m.dy,m.dz].every(Number.isFinite)||Math.abs(Math.hypot(m.dx,m.dy,m.dz)-1)>.01)return
+ p.next=t+.22
+ if(p.docked||p.piloting&&!p.plan.guns)return
+ let targets=[...players.values()].filter(q=>q.space).concat(yards.flatMap(y=>y.ships))
+ let q=aimTarget(p,m,targets,c)
+ if(!q)return
+ if(q.id<0){q.hp-=18;if(q.hp<=0)tell(p,'Rival drone disabled');return}
+ q.shield-=12
+ if(q.shield<=0){p.work+=30;peers.get(q.id)?.send('{"down":true}');q.shield=100;q.docked=true;tell(p,'Rival ship disabled')}
+ else peers.get(q.id)?.send('{"hit":true}')
+ }
+}
+const tickHz=60, motionHz=personal?60:30
+let counter=0,privateAt=0
+// Reuse each socket's delivered sector baseline. New arrivals get a full row at the next world update.
+function motionOnly(){
+ const cache=new Map()
+ for(const [id,sock] of peers){
+ const p=players.get(id)
+ if(p.space||!p.previous||sock.bufferedAmount>64000)continue
+ const key=p.zone
+ if(!cache.has(key))cache.set(key,new Map())
+ const versions=cache.get(key)
+ let packet=versions.get(p.previous.names)
+ if(!packet){
+ const rows=[]
+ for(const n of Object.keys(JSON.parse(p.previous.names))){
+ const q=players.get(+n)
+ if(q&&!q.space)rows.push(landRow(q))}
+ packet=packMotion(rows,JSON.stringify({t}))
+ versions.set(p.previous.names,packet)}
+ sock.send(packet)
+ }}
+function landRow(x){
+ return [x.id,x.name,x.crew,x.x,x.y,x.z,x.face,x.mode,x.hp,x.hunger,x.awake,x.pitch,x.roll,x.bearing??x.face]
+}
+function broadcast(){
+ const list=[...players.values()],land=list.filter(x=>!x.space),pilots=list.filter(x=>x.space)
+ if(pilots.length>1)contacts(pilots,t,(p,impulse)=>peers.get(p.id)?.send(JSON.stringify({impulse,version:p.version})))
+ const ranking=crews.map(c=>[c.name,c.score,c.leader,c.tech,c.trust])
+ const packets=new Map(),rosters=crews.map(c=>members(c.id).map(a=>[a.id,a.name,a.work])),bases=crews.flatMap(w=>w.built)
+ const workers=crews.flatMap(c=>c.hands.map(({x,y,z,r,load,bot,boat})=>({x,y,z,r,load,bot,boat}))),sites=crews.flatMap(c=>c.sites),ships=crews.flatMap(c=>c.routes.map(({x,z,r,load})=>({x,z,r,load})))
+ const parked=crews.flatMap(c=>c.hulls.filter(b=>!b.driver).map(b=>({...b,crew:c.id})))
+ const crewView=crews.map(({hands,routes,hulls,...c})=>({...c,owned:islands.filter(a=>a.owner===c.id&&a.tier).map(a=>a.id),routes:routes.map(({target,load,off,deliveries})=>({target,load,off,deliveries}))}))
+ const serialize=JSON.stringify,round=x=>Math.round(x*100)/100
+ for(let r of rocks)if(!r.left&&r.t<t)r.left=30
+ const landRows=land.map(landRow)
+ const vessels=yards.flatMap(y=>y.ships)
+ const fleet=pilots.map(q=>[q.id,q.crew,q.x,q.y,q.z,q.face,q.shield,q.piloting?q.rotation:null,q.piloting?q.version:0])
+ for(let q of vessels)fleet.push([q.id,q.crew,q.x,q.y,q.z,Math.atan2(q.vx,-q.vz),q.hp,null,1,q.role,q.load,1-q.build/q.plan.duration,q.fire||0,Math.atan2(q.vy,Math.hypot(q.vx,q.vz))])
+ const designs=new Map()
+ for(let q of [...pilots,...vessels])if(q.plan&&(q.id<0||q.piloting))designs.set(q.id,[q.version||1,q.plan.cells])
+ const yardViews=yards.map((y,i)=>({iron:crews[i].stock[1],steel:crews[i].mill.steel,cpu:crews[i].parts.CPU,delivered:y.delivered,lost:y.lost,replace:y.replace,count:y.ships.length}))
+ for(let [id,sock] of peers){
+ if(sock.bufferedAmount>128000)continue
+ let p=players.get(id),c=crews[p.crew],key=p.space?'orbit'+p.crew:[p.crew,Math.floor(p.x/55),Math.floor(p.z/55)].join(',')
+ if(!packets.has(key)){
+ let region=pos((Math.floor(p.x/55)+.5)*55,(Math.floor(p.z/55)+.5)*55)
+ let data=p.space?{fleet,t,yard:yardViews[c.id],remaining:rocks.map(r=>r.left),crystal:c.stock[4]}:{t,parked:parked.filter(b=>b.crew===c.id||distance(region,b)<215),workers:workers.filter(q=>distance(region,q)<165),sites:sites.filter(q=>distance(region,q)<180),ships:ships.filter(q=>distance(region,q)<215),built:bases.filter(q=>distance(region,players.get(q.lifted)??q)<200),crew:crewView[c.id],ranking,people:landRows.filter(x=>(x[3]-region.x)**2+(x[5]-region.z)**2<255**2),mobs:monsters.filter(m=>m.hp>0&&distance(region,m)<220).map(m=>[m.island,round(m.x),round(m.z),m.hp]),shots:shots.filter(m=>distance(region,m)<200).map(m=>[m.x,m.y,m.z]),local:islands.filter(a=>distance(region,a)<205).map(a=>[a.id,a.ore,a.owner,a.empty]),members:rosters[c.id]}
+ // Only omit unchanged fields from a baseline this socket actually received.
+ // Reliable ordered messages let idle sectors reuse the previous state after a skipped tick.
+ const state={},variants=new Map(),near=[],far=[]
+ if(!p.space){
+ data.names={}
+ for(let row of data.people){
+ if((row[3]-region.x)**2+(row[5]-region.z)**2<130**2){near.push(row);data.names[row[0]]=row[1]}
+ else far.push(row)}
+ delete data.people
+ for(let field of ['names','parked','built','crew','ranking','members','local','mobs','sites','workers','ships']){
+ state[field]=serialize(data[field]);delete data[field]}}
+ packets.set(key,{state,variants,near,far,motion:serialize(data)})
+ }
+ if(p.space){
+ p.seenDesigns??=new Map()
+ for(let id of p.seenDesigns.keys())if(!designs.has(id))p.seenDesigns.delete(id)
+ for(let [n,[version,cells]] of designs)if(n!==p.id&&p.seenDesigns.get(n)!==version){
+ sock.send(JSON.stringify({design:n,version,cells}));p.seenDesigns.set(n,version)}
+ }
+ const packet=packets.get(key)
+ if(p.space)sock.send(packet.motion)
+ else{
+ const changed=Object.keys(packet.state).filter(field=>p.previous?.[field]!==packet.state[field])
+ let refresh=p.zone!==key||p.farAt===undefined||t-p.farAt>=.49
+ const variant=changed.join()+(refresh?'*':'')
+ if(!packet.variants.has(variant)){
+ let more=changed.map(field=>',"'+field+'":'+packet.state[field]).join('')
+ if(refresh)more+=',"far":'+serialize(packet.far)
+ packet.variants.set(variant,packMotion(packet.near,packet.motion.slice(0,-1)+more+'}'))}
+ sock.send(packet.variants.get(variant));p.previous=packet.state;p.zone=key;if(refresh)p.farAt=t
+ }
+ if(!p.space&&counter>=privateAt)sock.send(JSON.stringify({private:{...privateState(p,beachHeight(nearby(p),p.x,p.z)),flow:flow(p.x,p.z)}}))
+ }
+}
+
+if(process.argv.includes('--test')){
+ const check=(ok,name)=>{if(!ok)throw Error(name);console.log('PASS',name)}
+ if(personal){
+ let p=player(0),c=crews[0]
+ check(!p.mode&&c.hulls.length===3,'physical hulls at midgame pier')
+ act(p,{op:'vehicle'})
+ check(p.mode===2&&p.awake&&c.known.includes(5)&&c.robots>0,'midgame ship and launch gear')
+ const copper=c.stock[2]
+ economy()
+ check(c.mill.boards===1&&c.mill.coal===14&&c.stock[2]===copper-2&&c.mill.generation>=17&&c.mill.used===17&&c.parts.CPU===2,'iron and coal feed powered circuit factory')
+ check(c.routes.length===3,'three cargo ships dispatched')
+ act(p,{op:'vehicle'});check(!p.mode&&c.hulls.every(b=>!b.driver),'leave boat in water')
+ check(p.y>1&&Math.abs(p.x)<1.25,'step onto the pier')
+ act(p,{op:'vehicle'})
+ act(p,{op:'destination',n:8});check(p.pin.tier===1,'chart selects an iron island')
+ act(p,{op:'action',action:'autopilot'})
+ check(p.kit.autopilot,'automatic steering engaged')
+ step(1/60)
+ const mooring=p.course.legs.at(-1)
+ for(let i=0;i<1800&&p.kit.autopilot;i++)step(1/60)
+ check(distance(p,mooring)<2.2,'reached offshore waypoint within arrival tolerance')
+ const arrival=distance(p,islands[8])-islands[8].radius
+ check(p.kit.anchor&&!p.kit.autopilot&&arrival>0&&arrival<6,'ore waypoint anchors off the correct island')
+ act(p,{op:'vehicle'})
+ act(p,{op:'vehicle',n:4});check(!p.mode,'no remote plane')
+ const plane=c.hulls.find(b=>b.type===4)
+ Object.assign(p,{x:plane.x,y:plane.y,z:plane.z})
+ act(p,{op:'vehicle'});check(p.mode===3,'enter parked aircraft')
+ p.y+=10;act(p,{op:'vehicle'});check(p.mode===3,'no midair exit')
+ p.y=plane.y;act(p,{op:'vehicle'});check(!p.mode,'land and exit')
+ p.x=-12;p.z=-144;p.y=1.5;p.face=-Math.PI/2
+ let forge=c.built.find(b=>b.k===12)
+ act(p,{op:'lift'});check(p.carry===forge&&forge.off,'lift whole furnace')
+ act(p,{op:'lift'});check(!p.carry&&forge.x< -14&&!forge.off,'place and resume furnace')
+ for(let i=0;i<4800;i++)step(.05)
+ check(c.routes.every(w=>w.deliveries>0),'all three trade routes returned cargo')
+ check(c.hands.length===8&&c.stock[0]>84,'crew harvested and delivered timber')
+ orbitCommand(p,{op:'flight'});check(p.space,'personal launch');process.exit(0)}
+ let p=player(0),b=player(0),c=crews[0];act(p,{op:'wake'});act(b,{op:'wake'})
+ let first=player(5);act(first,{op:'wake'});let free=crews[5]
+ act(first,{op:'gather',island:5,node:1})
+ check(islands[5].empty[1]>0&&!islands[5].empty[0]&&free.stock[0]===3,'exact click')
+ first.harvest=0;act(first,{op:'gather',island:8,node:3});check(!islands[8].empty[3],'reject far click')
+ act(first,{op:'fish'});check(free.food>0&&!free.built.length,'unrestricted beach')
+ free.food=12;act(first,{op:'helper'});act(first,{op:'place',n:0,delegate:true})
+ check(free.sites.length===1&&free.stock[0]===0&&!free.built.length,'paid crew blueprint')
+ for(let i=0;i<230;i++)step(.05)
+ check(free.built.length===1&&free.completed===1&&!free.sites.length,'helper built campfire')
+ free.stock=[16,10,10,10,10];act(first,{op:'research',n:2});check(!free.known.length,'sail before engine')
+ act(first,{op:'research',n:1,delegate:true});act(first,{op:'research',n:1})
+ check(free.stock[0]===8&&!free.known.length,'crew reserves raft cost once')
+ for(let i=0;i<410;i++)step(.05)
+ check(free.known[0]===1&&free.tech===1,'worker made sailing raft')
+ const raft=free.hulls[0]
+ Object.assign(first,{x:raft.x,y:raft.y,z:raft.z})
+ act(first,{op:'vehicle',n:1});check(first.mode===1&&first.kit.sail,'sail raised on boarding')
+ act(first,{op:'research',n:2});check(free.known[1]===2,'motorboat craft')
+ free.mill.coal=2;free.parts.quartz=2;act(first,{op:'refine',n:6})
+ for(let n=0;n<6;n++)act(first,{op:'refine',n})
+ check(free.parts.CPU===2&&free.parts.wafer===2&&free.mill.steel===1,'instant hand refining from quartz and iron')
+ leave(first)
+ act(p,{op:'vote',n:b.id});act(b,{op:'vote',n:b.id});check(c.leader===b.id,'election')
+ act(p,{op:'policy',n:2});check(c.policy===0,'role checks')
+ act(b,{op:'treaty',n:1});check(crews[1].treaties.includes(0),'treaty')
+ for(let i=0;i<5;i++){
+ let start=islands[[0,8,24,48,80][i]]
+ p.x=start.x;p.z=start.z;p.y=1.6
+ for(let j=0;j<12;j++){Object.assign(p,gatherAt(start,j));act(p,{op:'gather'});for(let q=0;q<11;q++)step(.05)}
+ if(i===3){
+ c.built.push({k:12,x:0,z:0,source:0})
+ Object.assign(p,gatherAt(start,18));p.y=beachHeight(start,p.x,p.z)
+ act(p,{op:'gather',island:start.id,node:18});check(c.mill.coal===3,'coal vein')
+ p.harvest=0;Object.assign(p,gatherAt(start,22));p.y=beachHeight(start,p.x,p.z)
+ act(p,{op:'gather',island:start.id,node:22});check(c.parts.quartz===3,'mine white quartz')
+ c.mill.coal+=3;for(let j=0;j<6;j++)economy();check(c.mill.steel>=6,'coal and iron to steel')}
+ act(p,{op:'research'});check(c.tech===i+1,tech[i+1])
+ }
+ let enemy=player(2);crews[2].tech=5;orbitCommand(enemy,{op:'flight'})
+ orbitCommand(p,{op:'flight'});enemy.z=-8;p.next=t;orbitCommand(p,{op:'salvo',dx:0,dy:0,dz:-1})
+ check(enemy.shield===88,'ship damage')
+ c.treaties.push(2);p.next=t;orbitCommand(p,{op:'salvo',dx:0,dy:0,dz:-1});check(enemy.shield===88,'allied protection');leave(enemy);p.next=t
+ for(let i=0;i<500;i++)player(i%8)
+ orbitCommand(p,{op:'flight'});Object.assign(p,pos(rocks[0].x,rocks[0].z),{y:rocks[0].y});let v=c.stock[4];orbitCommand(p,{op:'mine'});check(c.stock[4]>v,'space mining')
+ for(let p of players.values()){p.awake=true;peers.set(p.id,{bufferedAmount:0,send:()=>{}})}
+ let begin=Date.now();for(let i=0;i<200;i++){step(.05);if(i%2===0)broadcast()}
+ console.log(players.size,'simulated players, 200 ticks',Date.now()-begin,'ms')
+ process.exit(0)
+}
+const page=readFileSync(new URL('./play/index.html',import.meta.url))
+let host=process.env.RIDGE_BIND||'127.0.0.1',port=Number(process.env.RIDGE_PORT||(personal?8946:8945))
+if(personal)host='127.0.0.1'
+if(host==='lan')host=Object.values(networkInterfaces()).flat().find(a=>a.family==='IPv4'&&a.address.startsWith('192.168.'))?.address||'127.0.0.1'
+const server=http.createServer((req,res)=>{
+ if(req.method!=='GET'||req.url!=='/'){res.writeHead(404);res.end();return}
+ res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});res.end(page)
+})
+attachWebSocket(server,{maxPayload:12288,onConnection(sock,req){
+ if((req.headers.origin!==(process.env.RIDGE_ORIGIN||'http://'+host+':'+port)&&!(host==='127.0.0.1'&&!process.env.RIDGE_ORIGIN&&req.headers.origin==='http://localhost:'+port))||players.size>=512){sock.close(1008);return}
+ let p=player(0);peers.set(p.id,sock)
+ sock.send(JSON.stringify({id:p.id,islands,resources,tech,recipes,rocks,personal,motionHz,reach,prereq,stages,actions:list}))
+ let n=0
+ sock.on('message',data=>{
+ if(++n>60)return
+ try{let m=JSON.parse(data);if(m.op==='flight'||p.space){if(!p.space)remember(p);orbitCommand(p,m)}else if(m.op==='orbit'&&crews[p.crew].tech>=5){sock.send('{"launch":true}')}else act(p,m)}catch{}
+ })
+ sock.on('close',()=>{leave(p);if(!players.size)checkpoint()})
+ let timer=setInterval(()=>{n=0;if(!sock.open)clearInterval(timer)},1000)
+}})
+// Monotonic deadlines avoid rounding 16.67 ms to 16 ms. Coalesce overdue packets.
+const period=1000/tickHz
+let deadline=performance.now()+period
+function pulse(){
+ const now=performance.now()
+ if(!players.size)deadline=now+period
+ else if(now>=deadline){
+ let full=false,move=false,saveDue=false
+ for(let i=0;i<6&&now>=deadline;i++){
+ step(1/tickHz);deadline+=period;counter++
+ full ||= counter%6===0
+ move ||= counter%(tickHz/motionHz)===0
+ saveDue ||= counter%600===0
+ }
+ if(now>=deadline)deadline=now+period
+ if(full){broadcast();if(counter>=privateAt)privateAt=counter+30}
+ else if(move)motionOnly()
+ if(saveDue)checkpoint()
+ }
+ setTimeout(pulse,Math.max(1,Math.ceil(deadline-performance.now())))
+}
+pulse()
+process.on('SIGTERM',()=>{checkpoint();process.exit(0)})
+server.listen(port,host,()=>{port=server.address().port;process.send?.({port});console.log('Ridgeworks on http://'+host+':'+port+'/')})
+

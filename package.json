@@ -1,0 +1,26 @@
+{
+  "name": "ridgeworks",
+  "version": "1.0.0",
+  "description": "Ridgeworks island campaign and orbital workshop",
+  "private": true,
+  "scripts": {
+    "start": "RIDGE_SCENARIO=midgame node host.mjs",
+    "shared": "RIDGE_SCENARIO=islands node host.mjs",
+    "test:foundry": "node scenarios/foundry.cjs",
+    "test": "node test.cjs",
+    "test:network": "node scenarios/multiplayer.mjs",
+    "build": "node build.cjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "@fontsource/barlow": "^5.3.1",
+    "@fontsource/barlow-condensed": "^5.3.1",
+    "cannon-es": "^0.20.0",
+    "esbuild": "^0.28.2",
+    "playwright-core": "^1.66.1",
+    "three": "^0.187.0"
+  }
+}

@@ -1,0 +1,11 @@
+const fs=require('node:fs')
+const source=fs.readFileSync('rules/snapshot.mjs','utf8')+'\n'+['foundry','orbit','coast','scenarios'].map(name=>fs.readFileSync('src/'+name+'.js','utf8')).join('\n')
+const js=require('esbuild').buildSync({
+ stdin:{contents:source,sourcefile:'ridgeworks.js',resolveDir:__dirname},
+ bundle:true,minify:true,write:false,loader:{'.woff2':'dataurl'}
+}).outputFiles[0].text
+const page=fs.readFileSync('ui.html','utf8').replace('Foundry Valley','Archipelago')
+ .replace('/*GAME*/',()=>js.replaceAll('</script','<\\/script'))
+fs.mkdirSync('play',{recursive:true})
+fs.writeFileSync('play/index.next',page)
+fs.renameSync('play/index.next','play/index.html')

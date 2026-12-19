@@ -1,0 +1,777 @@
+function islandRun(){
+ const s=new T.Scene(),cam=new T.PerspectiveCamera(68,1,.06,3800),sun=lights(s)
+ const v=(...a)=>new V(...a),X=Math.sin,Z=Math.cos,clamp=T.MathUtils.clamp
+ s.background=new T.Color(0x8fd4ee);s.fog=new T.FogExp2(0xfcdab4,.0066)
+ sun.color.set(0xffdaa8);sun.intensity=2.36;sun.castShadow=true;sun.shadow.mapSize.set(1536,1536);sun.shadow.normalBias=.018;sun.shadow.bias=-.0004
+ Object.assign(sun.shadow.camera,{top:24,bottom:-24,left:-24,right:24,near:.1,far:100});sun.shadow.camera.updateProjectionMatrix();s.add(sun.target)
+ function beachHeight(a,x,z){
+ let dx=x-a.x,dz=z-a.z,r=Math.hypot(dx,dz),q=Math.atan2(dz,dx),u=r/a.radius
+ let b=a.radius-r+Math.sin(q*3+a.id)*1.45+Math.cos(q*7)*.74+Math.sin(x*.87+z*.24)*.25
+ return Math.min(1.7,b*.19)+Math.max(0,1-u*1.52)**1.6*(4.2+2*Math.sin(dx*.3)+2*Math.cos(dz*.35))
+}
+function gatherAt(a,i){
+ if(i>=18){
+ let n=i-18,q=n*2.4,r=a.radius*(.21+.48*(.5+.5*Math.sin(n*53+a.id*7)))
+ return {x:a.x+Math.sin(q)*r,z:a.z+Math.cos(q)*r}}
+ let q=i*2.39996,r=a.radius*(.7+.15*Math.sin(i*2))
+ if(i===0)return {x:a.x+1.6,z:a.z-a.radius+4}
+ if(i===1)return {x:a.x+4.9,z:a.z-a.radius+4.3}
+ return {x:a.x+Math.sin(q)*r,z:a.z+Math.cos(q)*r}
+}
+const clouds=group(s),heavens=group(s)
+ const skyDome=new T.Mesh(new T.SphereGeometry(1550,36,24),new T.ShaderMaterial({side:T.BackSide,depthWrite:false,vertexShader:'varying vec3 dir;void main(){dir=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',fragmentShader:`
+ varying vec3 dir;
+ void main(){
+ vec3 w=normalize(dir);float h=max(w.y,0.);float d=max(0.,dot(w,normalize(vec3(.14,.196,-1.))));
+ vec3 sky=mix(vec3(1.,.83,.65),vec3(.31,.72,.88),smoothstep(0.,.31,h));
+ sky=mix(sky,vec3(.05,.285,.60),smoothstep(.2,.92,h));
+ sky+=pow(d,26.)*vec3(.42,.25,.08)+pow(d,550.)*vec3(.4,.45,.35)+smoothstep(.998,.9982,d);
+ gl_FragColor=vec4(sky,1.);}`}))
+ s.add(skyDome);skyDome.renderOrder=-20
+ const water=new T.ShaderMaterial({uniforms:{clock:{value:0},isle:{value:new T.Vector4()}},vertexShader:`
+ varying vec3 p;uniform float clock;
+ void main(){vec3 a=position;vec3 w=(modelMatrix*vec4(a,1.)).xyz;
+ w.y=.13*sin(w.x*.36+clock*1.4)+.09*cos(w.z*.64+clock)+.038*sin(dot(w.xz,vec2(.94,.45))+clock*2.);
+ p=w;gl_Position=projectionMatrix*viewMatrix*vec4(w,1.);}`,fragmentShader:`
+ varying vec3 p;uniform vec4 isle;uniform float clock;
+ float noise(vec2 q){return fract(sin(dot(q,vec2(127.1,311.7)))*43758.5453);}
+ void main(){
+ vec2 a=p.xz-isle.xy;float r=length(a);float q=atan(a.y,a.x);
+ float d=r-isle.z-1.45*sin(q*3.+isle.w)-.74*cos(q*7.)-.25*sin(p.x*.87+p.z*.24)+p.y*5.;
+ float l=distance(cameraPosition,p);vec2 u=p.xz;
+ float waves=sin(u.y*4.2+sin(u.x*1.8+clock)+clock*1.7)+cos(u.x*3.2+u.y*2.1+clock)+sin(u.y*12.+u.x*1.3+clock*3.);
+ vec3 sea=mix(vec3(.44,.91,.84),vec3(.03,.67,.72),smoothstep(0.,11.,d+waves*.6));
+ sea=mix(sea,vec3(.02,.28,.53),smoothstep(10.,88.,d+waves*2.));
+ float foam=smoothstep(.55,-.25,d+waves*.2)+smoothstep(.91,1.,sin(d*2.6-clock*1.3+waves*.38))*smoothstep(6.,.6,d)*.72;
+ vec3 look=normalize(p-cameraPosition);float shine=pow(max(dot(look,normalize(vec3(.14,-.15,-1.))),0.),22.);
+ sea+=vec3(.07,.085,.08)*waves*.32+vec3(.96,.81,.54)*shine*(.24+smoothstep(1.31,2.2,waves));
+ sea+=vec3(.29)*smoothstep(2.47,2.87,waves);
+ sea=mix(sea,vec3(.9,1.,.97),clamp(foam,0.,1.));
+ gl_FragColor=vec4(mix(sea,vec3(1.,.84,.69),smoothstep(62.,365.,l)),1.);}`})
+ // One dynamic mesh for the visible wind. The ribbon tangent follows the host's local wind field.
+ const threads=48,segments=14,windMesh=new T.BufferGeometry()
+ const points=new T.BufferAttribute(new Float32Array(threads*(segments+1)*6),3).setUsage(T.DynamicDrawUsage)
+ const faces=[]
+ for(let j=0;j<threads;j++)for(let i=0;i<segments;i++){
+ let n=2*(j*(segments+1)+i);faces.push(n,n+1,n+2,n+2,n+1,n+3)}
+ windMesh.setAttribute('position',points);windMesh.setIndex(faces)
+ const windTrails=new T.Mesh(windMesh,new T.MeshBasicMaterial({side:T.DoubleSide,color:0xe0fff4,transparent:true,opacity:.69,depthWrite:false}))
+ windTrails.frustumCulled=false;s.add(windTrails)
+ function drawWind(t,x,z){
+ for(let j=0;j<threads;j++){
+ const lane=Math.round(x/84)+Math.floor(j/16)-1
+ const cx=lane*84+X(j*7.134)*20,cz=Math.round(z/38)*38+(j%8-3.5)*38+Z(j*3.22)*12
+ const speed=-12*Z(cx*pi/84),phase=(t*.27+j*.618)%1
+ const shore=world.islands.some(a=>(a.x-cx)**2+(a.z-cz)**2<(a.radius+14)**2)
+ for(let i=0;i<=segments;i++){
+ let f=i/segments,u=(phase-.5)*3.2+(f-.5)*1.4
+ let width=shore?0:.115*X(pi*f)*X(pi*phase)
+ let y=1.84+X(j*56)*.71+.26*X(f*5+j+t*.6)
+ let n=(j*(segments+1)+i)*2
+ points.setXYZ(n,cx+3*u,y-width,cz+speed*u)
+ points.setXYZ(n+1,cx+3*u,y+width,cz+speed*u)
+ }}
+ points.needsUpdate=true}
+ const sea=new T.Mesh(new T.PlaneGeometry(550,550,174,174).rotateX(-pi/2),water);s.add(sea)
+ seed=731
+ for(let i=0;i<25;i++){
+ let a=i*2.4,y=15+rand()*26
+ for(let j=-3;j<=3;j++)mesh(clouds,rock,white,X(a)*168+j*5,y+rand()*2,Z(a)*168,5+rand()*8,1.5+rand()*3,4)}
+ batch(clouds);clouds.children[0].castShadow=false;clouds.children[0].material=new T.MeshBasicMaterial({color:0xfff0df,fog:false,transparent:true,opacity:.46,depthWrite:false})
+ for(let [x,y,z,r,c] of [[142,54,-161,19,0xf5a276],[-71,39,-220,16,0x86a1e7],[155,38,50,22,0x9f78cb],[-125,82,155,27,0xc4d983]]){
+ let o=group(heavens,x,y,z)
+ let mat=new T.ShaderMaterial({transparent:true,uniforms:{tint:{value:new T.Color(c)}},vertexShader:'varying vec3 n;void main(){n=normalMatrix*normal;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',fragmentShader:'varying vec3 n;uniform vec3 tint;void main(){vec3 v=normalize(n);float lit=smoothstep(-.35,.38,dot(v,normalize(vec3(-1.,.44,.27))));vec3 col=mix(vec3(.29,.32,.5),sqrt(tint),lit);col+=vec3(.07,.055,.04)*sin(v.y*34.+v.x*3.)*lit;col+=vec3(.42,.49,.5)*pow(1.-max(0.,v.z),3.);gl_FragColor=vec4(col,.84);}'})
+ let m=mesh(o,new T.SphereGeometry(1,52,36),mat,0,0,0,r,r,r);m.castShadow=false
+ if(c===0xf5a276)for(let j=0;j<4;j++){let ring=new T.Mesh(new T.RingGeometry(r*1.25+j*2,r*1.31+j*2,100),new T.MeshBasicMaterial({color:0xffe7bc,transparent:true,opacity:.85,side:T.DoubleSide,fog:false}));o.add(ring);ring.rotation.set(1.26,.13,-.38)}}
+ const colors=[0x8c5735,0x718a9f,0xec8144,0x70758e,0x7c4fe4]
+ const terrain=new Map(),drops=new Map()
+ function palm(o,x,y,z,h){
+ let p=group(o,x,y-.28,z);p.rotation.y=rand()*6.28
+ for(let i=0;i<9;i++){
+ let w=i/9
+ let seg=cyl(p,i%2?0x91613a:0x83512f,w*w*h*.22,h*(w+.055),0,h*(.043-.021*w),h*.14,.83,8)
+ seg.rotation.z=-w*.44}
+ let crown=group(p,h*.22,h,0)
+ for(let j=0;j<12;j++){
+ let frond=group(crown);frond.rotation.y=j*2.4;frond.rotation.z=.22+rand()*.7
+ let tint=pick([0x196442,0x368d43,0x79b840,0x4a9f39,0x9ac23b])
+ for(let i=0;i<11;i++){
+ let u=i/11,f=u*.56*h,w=(.055+.155*X(pi*u))*h
+ let leaf=box(frond,tint,f,-u*u*.32*h,0,.061*h,.011*h,w);leaf.rotation.z=-Math.atan(1.22*u);leaf.rotation.x=rand()*.31-.14
+ }}
+ for(let i=0;i<5;i++)stone(crown,rand()*.6-.3,-.21,rand()*.55-.25,h*.041,0x774020)
+ }
+ let treeModel
+ function island(a){
+ seed=a.id*659+731
+ let o=group(s,a.x,0,a.z),r=a.radius,detail=a.tier===0?76:48
+ let surf=new T.PlaneGeometry(r*2.6,r*2.6,detail,detail).rotateX(-pi/2).toNonIndexed(),att=surf.attributes.position,cols=[]
+ for(let i=0;i<att.count;i+=3){
+ let h=0;for(let j=0;j<3;j++){let k=i+j,y=beachHeight(a,att.getX(k)+a.x,att.getZ(k)+a.z);att.setY(k,y);h+=y/3}
+ let c=new T.Color(0xd9a76a).lerp(new T.Color(0xffdf9e),clamp(h*1.6,0,1)).lerp(new T.Color(0x87b448),clamp((h-1.41+rand()*.18)*3.3,0,1)).multiplyScalar(.907+.104*rand())
+ for(let k=0;k<3;k++)cols.push(c.r,c.g,c.b)}
+ surf.setAttribute('color',new T.Float32BufferAttribute(cols,3));surf.computeVertexNormals()
+ let land=new T.Mesh(surf,mergedMaterial);land.receiveShadow=true;o.add(land)
+ let props=group(o)
+ for(let i=0;i<(a.tier?250:840);i++){
+ let angle=rand()*pi*2,rad=(.28+rand()*.79)*r,x=X(angle)*rad,z=Z(angle)*rad,y=beachHeight(a,x+a.x,z+a.z)
+ if(y<.04)continue
+ if(y<1.5){
+ if(i%3===0)stone(props,x,y,z,.026+rand()*.085,pick([0xffebcd,0xaf8761,0xd29068]))
+ continue}
+ let leaf=mesh(props,rock,pick([0x398440,0x70ad3e,0xcdce4e]),x,y+.18,z,.13,.19+rand()*.34,.097)
+ leaf.rotation.z=rand()*1.8-.9
+ if(i%14===0)stone(props,x,y+.38,z,.12,pick([0xff6a33,0xffc120,0xfff8dc]))}
+ batch(props)
+ let loot=[]
+ for(let i=0;i<18;i++){
+ let q=gatherAt(a,i),m=group(o,q.x-a.x,beachHeight(a,q.x,q.z)+.08,q.z-a.z)
+ if(!a.tier){
+ for(let j=-1;j<=1;j++){let branch=cyl(m,j?0x825438:0xa17240,0,.09,j*.16,.091,1.48+rand()*.49,.68,7)
+ branch.rotation.z=pi/2;branch.rotation.y=rand()*.49}
+ }else for(let j=-1;j<=1;j++)stone(m,j*.4,.21,0,.58,colors[a.tier])
+ batch(m);m.userData={island:a.id,node:i};loot.push(m)}
+ for(let i=0;i<(a.tier?18:35);i++){
+ let q=gatherAt(a,i+18),m=group(o,q.x-a.x,beachHeight(a,q.x,q.z),q.z-a.z)
+ if(i%4===0){
+ let quartz=i%8===4
+ stone(m,0,0,0,1.2,quartz?0xbacada:0x454453)
+ for(let j=0;j<6;j++)stone(m,X(j*2.4)*.65,.55,Z(j*2.4)*.65,.48,quartz?0xf7fafa:0x1e2630)
+ batch(m)
+ }else{
+ if(!treeModel){treeModel=new T.Group();palm(treeModel,0,0,0,6);batch(treeModel)}
+ m.add(treeModel.children[0].clone());m.scale.setScalar(.68+rand()*.66);m.rotation.y=rand()*6.28}
+ m.userData={island:a.id,node:i+18,resource:i%4?'wood':i%8?'quartz':'coal'};loot.push(m)}
+ drops.set(a.id,loot)
+ return o
+ }
+
+ const templates=[]
+ function actor(k){
+ let o=new T.Group()
+ if(k===0||k===5){
+ if(k===5){
+ box(o,yellow,0,.83,0,.56,.64,.49);box(o,black,0,1.36,0,.55,.4,.52);box(o,cyan,0,1.4,-.26,.35,.082,.06)
+ for(let j of [-1,1])box(o,dark,j*.18,.34,0,.26,.67,.33)
+ }else{
+ const skin=0xa66848
+ mesh(o,rock,skin,0,1.51,0,.196,.259,.197)
+ mesh(o,rock,0x402421,0,1.65,.032,.218,.204,.225)
+ cyl(o,0x286753,0,1.19,0,.22,.51,1.16,8)
+ for(let i=0;i<12;i++){
+ let a=i*pi/6,leaf=group(o);leaf.rotation.y=a
+ mesh(leaf,rock,i%2?0x669f38:0x88be40,0,.84,.266,.107,.298,.051).rotation.x=-.32
+ mesh(leaf,rock,i%2?0xa6cf45:0x66aa48,0,1.28,.208,.095,.168,.046).rotation.x=-.55}
+ cyl(o,0xd9a255,0,1.035,0,.259,.082,.96,12)
+ for(let j of [-1,1]){
+ mesh(o,rock,0x2c2130,j*.071,1.515,-.179,.027,.035,.023)
+ mesh(o,rock,skin,j*.29,.795,0,.113,.12,.124)
+ cyl(o,0x729f32,j*.27,.946,0,.09,.085)}
+ mesh(o,rock,0xa5d34a,.114,1.82,.01,.077,.177,.047).rotation.z=-.62
+ cyl(o,0x405c50,0,.86,0,.29,.4,.8,8)
+ for(let j of [-1,1]){
+ cyl(o,skin,j*.255,1.1,0,.073,.59,1.17,7).rotation.z=j*.09
+ cyl(o,skin,j*.124,.42,0,.083,.71,1.19,7)
+ mesh(o,rock,0x734428,j*.128,.082,-.068,.096,.079,.163)}
+ }
+ }else if(k===1){
+ for(let j=-2;j<=2;j++)cyl(o,0xc07b39,j*.53,.13,0,.29,4.1).rotation.x=pi/2
+ for(let j of [-1,1])box(o,0x80472b,0,.41,j*1.34,2.75,.13,.27)
+ cyl(o,dark,0,1.7,-.83,.067,3.3)
+ box(o,white,.57,2.27,-.83,1.19,1.89,.07);box(o,orange,.57,2.22,-.79,1.2,.36,.08)
+ }else if(k===2){
+ const hull=new T.Shape()
+ hull.moveTo(-1.19,-2.05);hull.lineTo(-1.19,1.07)
+ hull.quadraticCurveTo(-1.11,2.03,0,2.64)
+ hull.quadraticCurveTo(1.11,2.03,1.19,1.07);hull.lineTo(1.19,-2.05);hull.closePath()
+ const section=new T.ExtrudeGeometry(hull,{depth:1,bevelEnabled:false,curveSegments:5}).rotateX(-pi/2)
+ for(let [y,h,w,col] of [[-.55,.42,.86,dark],[-.13,.39,.96,orange],[.26,.17,1,white],[.43,.07,1.025,dark],[.5,.13,1,orange],[.63,.03,.925,0xc88748]])
+ mesh(o,section,col,0,y,0,w,h,w)
+ box(o,dark,0,.53,2.17,.68,1.22,.58);box(o,orange,0,1.11,2.17,.7,.12,.6)
+ for(let i=0;i<3;i++)box(o,rim,0,.73+i*.085,2.47,.49,.035,.03)
+ box(o,white,0,.88,-.78,1.66,.55,.43)
+ for(const x of [-.79,.79])box(o,iron,x,1.33,-.91,.046,.43,.06).rotation.x=.29
+ box(o,iron,0,1.53,-.85,1.64,.04,.055)
+ mesh(o,new T.TorusGeometry(.178,.026,6,16),black,0,1.08,-.28,1,1,1).rotation.x=-.3
+ for(let i=0;i<3;i++){
+ const spoke=group(o,0,1.08,-.28);spoke.rotation.z=i*2*pi/3
+ box(spoke,iron,0,.08,0,.034,.16,.04)}
+ for(let i=-3;i<=3;i++)box(o,0x92542b,i*.29,.665,.3,.012,.012,3.14)
+ for(let j of [-1,1]){
+ box(o,white,j*1.105,.76,.45,.15,.27,3.2)
+ for(let z of [-.63,1.25]){
+ cyl(o,dark,j*1.26,.44,z,.11,.72)
+ cyl(o,white,j*1.26,.4,z,.12,.49)}
+ mesh(o,new T.TorusGeometry(.284,.084,7,20),orange,j*1.265,.59,.35,1,1,1).rotation.y=pi/2
+ for(let k of [-1,1])box(o,white,j*1.265,.59,.35+.284*k,.18,.106,.165)
+ for(let z of [-1.54,-.94])cyl(o,white,j*.96,.93,z,.039,.57)
+ box(o,white,j*.96,1.22,-1.24,.066,.066,.68)
+ mesh(o,rock,j<0?0xff5244:0x40fbb4,j*.96,1.29,-1.54,.085,.085,.085)}
+ box(o,dark,0,1.25,-.54,.86,.22,.15)
+ for(let i=0;i<3;i++)cyl(o,i===1?cyan:white,(i-1)*.245,1.27,-.45,.075,.036).rotation.x=pi/2
+ box(o,white,0,.87,1.45,1.96,.25,.58);box(o,0x16758a,0,1.02,1.74,1.96,.54,.15)
+ }else if(k===3){
+ cyl(o,orange,0,1,0,.71,6.4,.28).rotation.x=pi/2;box(o,white,0,1,0,9.1,.25,1.74);box(o,dark,0,1.51,-.77,1,.7,1.67)
+ box(o,orange,0,1.46,2.75,.2,1.86,1);box(o,white,0,1,2.61,3.6,.21,.82)
+ }else{
+ mesh(o,rock,0x733963,0,1.1,0,1.36,1.44,1.1)
+ for(let j of [-1,1]){cyl(o,0xffc792,j*.74,2.48,0,.31,1.09,0).rotation.z=-.34*j;box(o,red,j*.37,1.57,.94,.44,.21,.23);box(o,black,j*.56,.43,0,.57,.66,1.38)}
+ }
+ batch(o)
+ if(k===2){
+ const glass=box(o,new T.MeshBasicMaterial({color:0x72deec,transparent:true,opacity:.23,depthWrite:false}),0,1.33,-.91,1.54,.4,.038)
+ glass.rotation.x=.29;glass.castShadow=false}
+ return o
+ }
+ for(let i=0;i<=5;i++)templates.push(actor(i))
+ for(let k=0;k<5;k++){
+ let o=group(new T.Group())
+ if(k===0){for(let j=0;j<8;j++)stone(o,X(j*.785)*.55,.13,Z(j*.785)*.55,.18,iron);cyl(o,orange,0,.36,0,.4,.91,0,7);cyl(o,yellow,0,.31,0,.46,.54,0,6)}
+ if(k===1){for(let j of [-1,1])box(o,0xa27439,j*.81,.9,0,.15,2.52,2.88).rotation.z=j*.75}
+ if(k===2){for(let j=0;j<8;j++){box(o,0xbd864b,0,.58,-j,2.5,.16,.94);for(let z of [-1,1])cyl(o,0x765232,z*1.1,-.63,-j,.13,2.61)}}
+ if(k===3){box(o,0x6f482b,0,.14,0,2,.25,2);for(let j=-2;j<=2;j++)for(let h=-2;h<=2;h++)cyl(o,0x86ae37,j*.36,.47,h*.36,.082,.62,.44)}
+ if(k===4){box(o,0x926033,0,.84,0,2,.16,1);for(let i of [-1,1])box(o,0x57311e,i*.78,.4,0,.22,.8,.8)}
+ batch(o);templates.push(o)}
+ 
+ let launchRig=new T.Group()
+ cyl(launchRig,white,0,4.5,0,1.18,7.9);cyl(launchRig,orange,0,9.55,0,1.18,2.2,0)
+ for(let j of [-1,1]){cyl(launchRig,dark,j*1.14,2.46,0,.54,4.9);cyl(launchRig,orange,j*1.14,5.31,0,.54,1,0)}
+ cyl(launchRig,iron,0,.22,0,2.5,.44);batch(launchRig);templates.push(launchRig)
+ let plant=new T.Group()
+ for(let j of [1,2,0,0]){let m=copy(j);m.position.x=plant.children.length*2-3;plant.add(m)}
+ templates.push(plant)
+ templates[13]=plant.clone()
+ for(let i=8;i<=22;i++){
+ let g=new T.Group(),c=[0x59848d,0x56a553,0xc99843,0x675952,orange,white,0x37afb6,0x328bca,0xc0c9cf,yellow,0xd97835,white,red,0x81b576,cyan][i-8]
+ if(i===8){cyl(g,iron,0,.41,0,1,.85);cyl(g,0x40bad4,0,.86,0,.78,.06)
+ for(let j of [-1,1])box(g,dark,j*.89,1.4,0,.15,2.2,.2)
+ cyl(g,0x946446,0,2.68,0,1.52,.81,0)}
+ else if(i===9){cyl(g,0x754335,0,1.1,0,.23,2.2);mesh(g,rock,c,0,2.57,0,1.69,1.59,1.63)
+ for(let j=0;j<12;j++)stone(g,X(j*2)*1.4,2.12+X(j)*.66,Z(j*2)*1.39,.19,red)}
+ else if([12,13,17,20].includes(i)){templates.push(copy(({12:2,13:3,17:1,20:4})[i]));continue}
+ else{
+ box(g,dark,0,.2,0,1.96,.4,1.95);box(g,c,0,.81,0,1.86,1.19,1.84);box(g,iron,0,1.48,0,2,.18,2)
+ if(i===10||i===11){cyl(g,c,0,2,0,.85,1);cyl(g,dark,0,2.71,0,.97,.56,.23)}
+ else if(i===19){box(g,red,0,.85,.94,.72,.22,.07);box(g,red,0,.85,.94,.22,.72,.07)}
+ else if(i===15||i===18)cyl(g,rim,0,1.82,0,.65,.4).rotation.z=pi/2
+ else for(let j of [-1,0,1]){box(g,black,j*.54,1.62,0,.31,.23,1.48);box(g,cyan,j*.54,1.76,0,.22,.1,1.31)}
+ }
+ batch(g);templates.push(g)}
+
+ for(let k of [23,24,25,26]){
+ let g=new T.Group()
+ if(k===23){
+ for(let side of [-1,1]){cyl(g,orange,side*1.1,.14,0,.31,3.35).rotation.x=pi/2;box(g,white,side*1.1,.48,0,.54,.19,2.64)}
+ box(g,iron,0,.36,0,2.35,.16,.51)
+ cyl(g,cyan,0,.68,0,.39,.52)
+ for(let i=0;i<3;i++){let blade=group(g,0,-.81,0);blade.rotation.z=i*2.094;box(blade,orange,0,.48,0,.26,.96,.13)}
+ }else if(k===24){
+ cyl(g,dark,0,0,0,.93,.64);cyl(g,yellow,0,.38,0,.97,.36)
+ cyl(g,white,0,1.04,0,.52,1.05,.53);cyl(g,cyan,0,1.67,0,.21,.32)
+ }else if(k===25){
+ for(let x of [-1,1])for(let z of [-1,1])cyl(g,orange,x,.86,z,.08,1.72)
+ for(let i of [-1,1]){box(g,yellow,0,1.55,i,2.1,.14,.1);box(g,yellow,i,1.55,0,.1,.14,2.1)}
+ }else{for(let j of [-1,0,1])cyl(g,0x975632,0,0,j*.21,.12,.91).rotation.z=pi/2}
+ batch(g);templates.push(g)}
+ for(let i=0;i<6;i++){
+ let g=new T.Group(),accent=[orange,cyan,0x56dcb4,0x8fb9ff,0xc195f3,yellow][i]
+ box(g,dark,0,.18,0,1.94,.36,1.83);box(g,white,0,.79,0,1.78,.92,1.61)
+ box(g,iron,0,.82,.83,1.53,.54,.12);box(g,accent,0,.85,.91,1.22,.11,.08)
+ cyl(g,accent,0,1.31,0,.77,.14)
+ if(i===0)cyl(g,iron,0,1.93,0,.54,1.17,.74)
+ if(i===1)for(let j of [-1,0,1])cyl(g,cyan,j*.39,1.87,0,.15,1.01)
+ if(i===2)cyl(g,0x677999,0,1.99,0,.42,1.16)
+ if(i===3)for(let j=0;j<4;j++)cyl(g,j%2?0x768ade:0x7acbe3,0,1.46+.14*j,0,.59,.08)
+ if(i>=4){box(g,black,0,1.69,0,1.16,.51,1.16)
+ for(let j=-2;j<=2;j++)box(g,yellow,j*.2,1.56,0,.086,.09,1.49)}
+ batch(g);templates.push(g)}
+ const models=new Map(),visible=new Set()
+ function draw(id,k,x,y,z,angle,show=true){
+ visible.add(id)
+ let g=models.get(id)
+ if(!g||g.k!==k){if(g)s.remove(g);g=templates[k].clone();g.k=k;s.add(g);models.set(id,g)}
+ g.visible=show;g.position.set(x,y,z);g.rotation.y=angle;return g
+ }
+ const mineRay=new T.Raycaster(),aimPoint=new T.Vector2(),oreBox=new T.Box3(),outline=new T.Box3Helper(oreBox,0xffe472)
+ outline.visible=false;s.add(outline)
+ let hovered=null
+ function mineTarget(clientX,clientY){
+ if(!me||!awake||dialog)return null
+ if(document.pointerLockElement||!Number.isFinite(clientX))aimPoint.set(0,0)
+ else aimPoint.set(clientX/innerWidth*2-1,1-clientY/innerHeight*2)
+ mineRay.setFromCamera(aimPoint,cam);mineRay.far=first?24:zoom*1.2+24
+ let objects=[]
+ for(let [a,nodes] of drops){
+ let island=world.islands[a]
+ if(!terrain.get(a).visible||Math.hypot(island.x-cameraPos.x,island.z-cameraPos.z)>island.radius+24)continue
+ for(let node of nodes)if(node.visible)objects.push(node)}
+ let hit=mineRay.intersectObjects(objects,true)[0]
+ if(!hit)return null
+ if(hit.distance>0){
+ let blockers=[...terrain.values()].filter(g=>g.visible).map(g=>g.children[0])
+ for(let [id,g] of models)if(id.startsWith('base')&&g.visible)blockers.push(g)
+ mineRay.far=hit.distance-.05
+ if(mineRay.intersectObjects(blockers,true).length)return null}
+ let m=hit.object.parent
+ return {m,...m.userData,range:cameraPos.distanceTo(m.getWorldPosition(v()))}
+ }
+ function clickMine(x,y,assign=false){
+ let h=mineTarget(x,y)
+ if(!h)return false
+ if(h.range>(extra.kit.lens?20:12)+.15){toast('Move closer to gather');return true}
+ send('gather',{island:h.island,node:h.node,...(assign?{assign:true}:{})});return true
+ }
+ let hints=false,snapshotAt=0,historyBuffer,lastBearing,locator=0,nextAction=0,awake=false,waitingLook=false,freeLook=false,prevPoint=null,ws,id,world,snap,me,first=true,dragging=null,yaw=.88,pitch=-.14,zoom=16,near,dialog='',nextInput=0,lastUI=0,cameraPos=new V(),last=0
+ const actions=['Gather','Craft','Board','Throw','Eat','Orbit'],ops=['gather','research','vehicle','shoot','eat','orbit'],hot=['e','r','f',' ','n','o']
+ function send(op,v={}){if(ws?.readyState===1)ws.send(JSON.stringify({op,...v}))}
+ const head=document.querySelector('header'),nav=document.querySelector('nav')
+ head.innerHTML='<h1>'+head.querySelector('h1').innerHTML+'</h1><button id="council">Tribe</button><button id="sc">Scenarios</button><button id="view">V · View</button><button id="wide">⛶</button>'
+ const st=document.createElement('style')
+ st.textContent=`body{overscroll-behavior:none}header button{width:auto;padding:0 14px;font:19px C}#wide{font-size:27px}#stock,#route,#cross{position:fixed;pointer-events:none}#stock{top:84px;right:24px;padding:10px 14px;background:#132226e8;border-radius:9px;font:16px/1.55 B;text-align:right}#route{transform:translate(-50%,-50%);font:19px C;text-shadow:0 2px 3px #123,0 0 5px #123}#cross{left:50%;top:50%;transform:translate(-50%,-50%);font-size:22px;text-shadow:0 1px 3px #123}nav button{height:60px;font:18px C;padding-bottom:8px;width:clamp(62px,8vw,115px)}nav button i{position:static;font-size:13px;color:#ffbf52}#info{bottom:83px;padding:6px 12px}#menu{z-index:7;width:min(550px,92vw)}#menu h2{margin-top:14px}#menu button{display:inline-flex;width:auto;margin:3px;font-size:17px}#menu input{font:16px B;width:130px;padding:7px;border-radius:5px}#menu p{margin:6px 0}#toast{z-index:9}canvas:focus{outline:none}#roster{max-height:25vh;overflow:auto} @media(max-width:760px){#stock{font-size:12px;top:55px;right:10px}header button{font-size:15px;padding:0 7px}#info{bottom:80px}#keys{display:none}}`
+ document.head.append(st)
+ document.body.insertAdjacentHTML('beforeend','<div id="stock"></div><div id="route"></div><div id="cross">+</div>')
+ nav.innerHTML=''
+ document.querySelector('aside').hidden=true; $('route').hidden=true
+ for(let [i,a] of actions.entries()){
+ let b=document.createElement('button')
+ b.innerHTML='<i>'+(i===3?'SPACE':hot[i].toUpperCase())+'</i><span>'+a+'</span>';b.onclick=()=>{if(i===1)openPanel('craft');else send(ops[i]);focusGame()};nav.append(b)}
+ $('keys').innerHTML='<kbd>WASD</kbd> Move <kbd>Drag / two fingers</kbd> Look <kbd>Tap</kbd> Gather <kbd>Tab</kbd> Tribe <kbd>H</kbd> Home <kbd>Esc</kbd> Menu'
+ $('phase').textContent='ARCHIPELAGO';$('goal').textContent='Joining islands…';$('desc').textContent='';$('info').textContent='Connecting to the world'
+ canvas.tabIndex=0
+ function focusGame(){if(!dialog)canvas.focus({preventScroll:true})}
+ document.body.insertAdjacentHTML('beforeend','<section id="wake"><span>DAY ONE　 /　 THE ARCHIPELAGO</span><h2>Cast ashore</h2><button id="rise">Wake up　 ↵</button></section>')
+ document.body.classList.add('sleeping')
+ st.textContent+=`
+ body:after{content:"";position:fixed;inset:0;pointer-events:none;box-shadow:inset 0 0 105px #4828042e}
+ body.sleeping header,body.sleeping aside,body.sleeping footer,body.sleeping #stock,body.sleeping #cross,body.sleeping #route{display:none}
+ #wake{position:fixed;bottom:10vh;left:7vw;text-shadow:0 3px 12px #3e21199c;z-index:3}
+ #wake span{font:18px C;letter-spacing:3px}#wake h2{font:clamp(54px,6vw,99px) C;letter-spacing:-.024em;line-height:1;margin:7px 0 24px}
+ #wake button{padding:12px 26px;color:#302921;background:#ffcc6b;font:23px C}
+ body.sleeping:after{background:linear-gradient(0deg,#2c1a18aa,transparent 47%)}
+ header h1{font-size:23px}header h1 svg{width:35px}
+ aside{top:75px;background:linear-gradient(90deg,#122725b8,#12272565);box-shadow:none;border:0;border-left:3px solid #f6bd59;padding:12px 15px;border-radius:2px}
+ #stock{top:75px;font:17px C;background:#122620b0}nav{background:#102421ab}nav button{height:50px;font:16px C;background:transparent}
+ #route{background:#162725a1;font:16px C;padding:4px 10px;border-radius:5px}
+ #info{bottom:116px;font:18px C;background:#102421e8;color:#ffe29a}
+ `
+ function grab(){
+ if(document.pointerLockElement||!awake||dialog)return
+ freeLook=true;prevPoint=null
+ try{let lock=canvas.requestPointerLock?.();lock?.catch(()=>{freeLook=true})}catch{freeLook=true}
+ }
+ function wake(lock=true){
+ if(awake)return
+ awake=true;document.body.classList.remove('sleeping');$('wake').hidden=true;focusGame();send('wake');if(lock)grab()
+ }
+ $('rise').onclick=()=>wake()
+ let buildButton=document.createElement('button');buildButton.textContent='B · Build';buildButton.onclick=()=>openPanel('build');head.insertBefore(buildButton,$('council'))
+ document.onpointerlockchange=()=>{prevPoint=null;freeLook=false;dragging=null;if(document.pointerLockElement)focusGame()}
+ document.onpointerlockerror=()=>{freeLook=true}
+ document.addEventListener('mousemove',e=>{if(document.pointerLockElement===canvas&&!dialog&&awake)look(e.movementX,e.movementY)})
+ $('keys').innerHTML='<kbd>WASD</kbd> Move <kbd>Mouse / trackpad</kbd> Look <kbd>Esc</kbd> Cursor <kbd>E</kbd> Gather <kbd>B</kbd> Build <kbd>M</kbd> Scenarios'
+ 
+ function release(){keys.clear();dragging=null;send('move',{keys:'',yaw})}
+ let extra={kit:{},speed:0,energy:100,water:0,rations:0,shield:0},tab='Fieldcraft'
+ const workButton=document.createElement('button')
+ workButton.textContent='Tools';workButton.title='Expedition tools · X';workButton.onclick=()=>openPanel('tools');head.insertBefore(workButton,$('council'))
+ document.body.insertAdjacentHTML('beforeend','<div id="readout"></div><canvas hidden width="240" height="240" id="mapPane"></canvas>')
+ st.textContent+='#mapPane{position:fixed;bottom:30px;left:24px;max-width:25vw;border-radius:50%;border:2px solid #e9f8ff7a;pointer-events:auto;z-index:4}#mapPane[hidden]{display:none}#readout:empty{display:none}#readout{position:fixed;right:24px;top:126px;background:#102421d9;padding:9px 13px;border-radius:8px;color:white;text-shadow:0 1px 3px #123;font:17px/1.45 C;white-space:pre-line;text-align:right;pointer-events:none}.tasks{display:grid;grid-template-columns:1fr 1fr;gap:7px}.tasks button{display:block!important;text-align:left;font-size:19px!important;margin:0!important;padding:10px!important}.tasks small{display:block;font:14px/1.28 B;color:#d1ddd9;margin-top:3px}.tasks em{font:13px B;color:#ffc264}#summary{font:14px/1.35 B;color:#ffdb9a}#menu button.on{border-color:#ffbb47;color:#ffbb47}#menu{width:min(700px,94vw)}@media(max-width:850px){header h1{font-size:0;gap:0}header button{font-size:14px;padding:0 6px}.tasks{grid-template-columns:1fr}}'
+ function reportTools(){
+ if(!snap)return
+ let c=snap.crew,m=c.mill,g=c.gov,e=extra
+ if($('chain')){
+ let lines=['White rocks give quartz. Dark rocks give coal. Each batch uses shared power.']
+ world.stages.forEach(([name,input,n,out,qty,power,lesson,extra],i)=>{
+ let units=c.built.filter(b=>b.k===27+i)
+ let state=units.some(b=>!b.off&&b.busy)?'running':!units.length?'unbuilt':units.every(b=>b.off)?'paused':'waiting for '+(units.find(b=>!b.off)?.wait||'next cycle')
+ lines.push((i+1)+'  '+name+'  ·  '+c.parts[input]+' '+input+' → '+c.parts[out]+' '+out+'  ·  '+state)})
+ $('chain').textContent=lines.join('\n')}
+ if($('summary')){
+ let leader=snap.members.find(a=>a[0]===g.deputy)
+ let items=world.resources.map((r,i)=>r+' '+c.stock[i]).join(' · ')
+ let vote=g.ballot?' · Vote '+['balanced','farm','industry'][g.ballot.votes[id]??9]:''
+ let govt='Trust '+c.trust+' · Deputy '+(leader?.[1]||'none')+' · Partner '+(snap.ranking[e.partner]?.[0]||'choose')+' · Reputation '+(g.rep[e.partner]||0)+vote
+ $('summary').textContent=items+' · meals '+c.food+' · water '+e.water+' · rations '+e.rations+' · shield '+e.shield+' · energy '+e.energy+'\nPower '+m.power+'/'+m.capacity+' · generation '+m.generation+' · draw '+m.used+' · coal '+m.coal+' · charcoal '+m.fuel+' · steel '+m.steel+' · circuits '+m.boards+' · planks '+m.planks+' · scrap '+m.scrap+' · compost '+m.compost+'\n'+govt
+ for(let button of $('menu').querySelectorAll('[data-task]')){
+ let k=button.dataset.task
+ button.classList.toggle('on',!!e.kit[k]||g[k]===true||k==='workday'&&g.long||k==='market'&&g.market===e.partner||k==='embargo'&&g.embargo[e.partner])}}
+ let k=e.kit,pos={x:me[3],z:me[5]},angle=r=>Math.round((r*180/Math.PI%360+360)%360)+'°'
+ let lines=[]
+ if(me[7]===1||me[7]===2){
+ lines.push((k.anchor?'Anchored':k.autopilot?'Autopilot':'Helm')+' · '+e.speed+' m/s · '+angle(me[13]))
+ lines.push('T chart · P autopilot · J '+(k.anchor?'weigh':'drop')+' anchor')
+ }
+ if(c.built.some(b=>b.lifted===id))lines.push('Carrying a machine · U to place')
+ if(c.sites.length)lines.push('Crew · '+c.sites.length+' projects · '+Math.round(c.sites[0].progress*100)+'%')
+ if(c.harvests.length)lines.push('Crew · '+c.harvests.length+' gathering orders')
+ if(k.compass)lines.push('Looking '+angle(yaw))
+ if(k.meter)lines.push(e.speed+' m/s · '+Math.round(me[4])+' m altitude · '+Math.round(pos.x)+', '+Math.round(pos.z))
+ if((k.weather||me[7]===1||me[7]===2)&&e.flow){
+ let {wx,wz,cx,cz,wave}=e.flow
+ lines.push('Wind '+angle(Math.atan2(wx,-wz))+' '+Math.hypot(wx,wz).toFixed(1)+' m/s · '+(k.sail?'Sail up':'Sail down'))
+ lines.push('Current '+angle(Math.atan2(cx,-cz))+' '+Math.hypot(cx,cz).toFixed(1)+' m/s · Wave power '+wave)}
+ if(k.sonar)lines.push('Depth '+e.depth+' m')
+ function point(label,x,z){lines.push(label+' · '+Math.round(Math.hypot(x-pos.x,z-pos.z))+' m · '+angle(Math.atan2(x-pos.x,pos.z-z)))}
+ if(e.pin)point(world.resources[e.pin.tier]||'Waypoint',e.pin.x,e.pin.z)
+ if(c.flare?.until>snap.t)point('Flare',c.flare.x,c.flare.z)
+ if(k.threats&&snap.mobs.length){
+ let d=q=>Math.hypot(q[1]-pos.x,q[2]-pos.z),q=snap.mobs.reduce((a,b)=>d(a)<d(b)?a:b)
+ point('Threat',q[1],q[2])}
+ if(e.energy<97)lines.push('Stamina '+e.energy)
+ $('readout').textContent=lines.join('\n')
+ let chart=$('mapPane');chart.hidden=!k.chart
+ if(k.chart){
+ let pen=chart.getContext('2d');pen.fillStyle='#10313b';pen.fillRect(0,0,240,240)
+ function circle(q,size,col){pen.fillStyle=col;pen.beginPath();pen.arc(120+q.x*.15,120+q.z*.15,size,0,Math.PI*2);pen.fill()}
+ for(let i=-8;i<=8;i++){
+ let x=120+i*84*.15,d=i%2?1:-1
+ pen.strokeStyle=d===1?'#89d7ef65':'#ffdc8c88'
+ for(let y=16;y<238;y+=32){
+ pen.beginPath();pen.moveTo(x,y-d*11);pen.lineTo(x,y+d*8);pen.lineTo(x-2,y+d*4);pen.stroke()}}
+ if(e.course?.length&&k.autopilot){
+ pen.strokeStyle='#ffcf57';pen.lineWidth=1.5;pen.beginPath()
+ pen.moveTo(120+pos.x*.15,120+pos.z*.15)
+ for(let q of e.course)pen.lineTo(120+q.x*.15,120+q.z*.15)
+ pen.stroke()}
+ for(let r of snap.ships)circle(r,2,'#f8af57')
+ for(let a of world.islands)circle(a,a.radius*.15,['#b7cb70','#94aebb','#ec9751','#9985c4','#7cece7'][a.tier])
+ if(e.pin)circle(e.pin,5,'#fbbc35')
+ for(let p of snap.people)circle({x:p[3],z:p[5]},2,'#6de7ac')
+ for(let b of snap.parked)if(b.crew===me[2])circle(b,2,'#fbd19c')
+ circle(pos,3,'#fff')
+ }
+ }
+ const chartCanvas=$('mapPane')
+ chartCanvas.style.cursor='crosshair'
+ chartCanvas.title='Click an island to mark it. P starts navigation.'
+ chartCanvas.onclick=event=>{
+ if(!world||!me||dialog)return
+ const box=chartCanvas.getBoundingClientRect()
+ const x=((event.clientX-box.left)*240/box.width-120)/.15
+ const z=((event.clientY-box.top)*240/box.height-120)/.15
+ const distance=a=>Math.hypot(a.x-x,a.z-z)
+ const a=world.islands.reduce((a,b)=>distance(a)<distance(b)?a:b)
+ if(distance(a)<=a.radius+24)send('destination',{n:a.id})
+ else toast('Click a colored island to mark it')
+ focusGame()
+ }
+ let delegate=false
+ function laborControls(btn,line,panel){
+ let c=snap.crew
+ if(!c.jobs.reduce((n,k)=>n+k,0)&&!c.robots){
+ btn('Wake a helper · bring food',()=>{send('helper');openPanel('')})
+ line('Q catches fish at the shore. Workers need meals to work.');return}
+ btn(delegate?'Crew assigned · switch to hand building':'Assign construction to crew',()=>{delegate=!delegate;openPanel(panel)})
+ line((delegate?'Workers build here using shared supplies.':'Switch to crew to assign construction.')+' • '+c.sites.length+' queued · '+c.completed+' finished')
+ line('Shift-click a resource for a worker to collect. '+c.harvests.length+' pending.')
+ }
+ function toolMenu(btn,line,el){
+ line('Expedition','h2');laborControls(btn,line,'tools')
+ let info=document.createElement('div');info.id='summary';info.style.whiteSpace='pre-line';el.append(info)
+ for(let name of new Set(world.actions.map(a=>a.page))){
+ let b=document.createElement('button');b.textContent=name;b.classList.toggle('on',tab===name)
+ b.onclick=()=>{tab=name;openPanel('tools');el.scrollTop=0};el.append(b)}
+ if(tab==='Chip factory'){
+ line('Super hands · instant batches','h2')
+ line('In our world each step works on the first try. In real life pure silicon and tiny circuits take special tools and many steps.')
+ for(let [i,[name,input,n,out,qty,,lesson,extra]] of world.stages.entries()){
+ btn(n+' '+input+(extra?' + '+extra:'')+' → '+qty+' '+out,()=>send('refine',{n:i}))}
+ let chain=document.createElement('div');chain.id='chain';chain.style.cssText='white-space:pre-line;font:16px/1.5 B;margin:10px 0';el.append(chain)}
+ let grid=document.createElement('div');grid.className='tasks';el.append(grid)
+ for(let action of world.actions.filter(a=>a.page===tab)){
+ let b=document.createElement('button');b.dataset.task=action.id;b.textContent=action.title
+ let tip=document.createElement('small');tip.textContent=action.tip;b.append(tip)
+ let cost=document.createElement('em');cost.textContent=action.cost.map((v,i)=>v?v+' '+(world.resources[i]||'food'):'').filter(Boolean).join(' · ')
+ b.append(cost);b.onclick=()=>{send('action',{action:action.id,delegate});if(['Structures','Marine power','Chip factory'].includes(action.page)||['dash','volley','lash','decimate','autopilot','rest','parachute','smoke','lure','wards','embassy','reflect','rally'].includes(action.id))openPanel('')}
+ grid.append(b)}
+ reportTools()
+ }
+
+ function openPanel(which){
+ release();if(which)document.exitPointerLock?.();freeLook=false;dialog=which;let el=$('menu');el.hidden=!which
+ if(!which){focusGame();return}
+ el.innerHTML='<b>RIDGEWORKS  /  '+which.toUpperCase()+'</b>'
+ function btn(name,fn){let b=document.createElement('button');b.textContent=name;b.onclick=fn;el.append(b)}
+ function line(text,type='p'){let p=document.createElement(type);p.textContent=text;el.append(p)}
+ btn('Return · Esc',()=>openPanel(''))
+ if(['tools','build'].includes(which)&&!snap)return line('Waiting for the server…')
+ if(which==='tools'){toolMenu(btn,line,el);return}
+ if(which==='craft'){
+ line('Craft','h2')
+ if(!world||!snap)return line('Waiting for your tribe…')
+ let c=snap.crew;laborControls(btn,line,'craft')
+ line(world.resources.map((n,i)=>n+' '+c.stock[i]).join(' · '))
+ btn('Forge steel · 1 iron + 1 coal',()=>send('refine',{n:6}))
+ btn('Make chips by hand',()=>{tab='Chip factory';openPanel('tools')})
+ for(let [i,n] of ['Axe','Fishing net','Spear'].entries())if(!c.tools.includes(i))btn(n+' · 2 wood',()=>{send('tool',{n:i});openPanel('')})
+ for(let [i,n] of world.tech.entries()){
+ if(!i)continue
+ if(c.known.includes(i)){
+ if(![1,2,4].includes(i))continue
+ const free=snap.parked.filter(b=>b.crew===c.id&&b.type===i)
+ if(free.length)btn('Find '+n+' · '+free.length+' parked',()=>{locator=i;openPanel('')})
+ }
+ const missing=world.prereq[i-1].filter(t=>!c.known.includes(t));if(missing.length){line(n+' needs '+missing.map(t=>world.tech[t]).join(' and '));continue}
+ line(world.recipes[i-1].map((v,j)=>v+' '+world.resources[j]).join(' · ')+(i>=4?' · '+(i===4?2:4)+' steel':''))
+ if(c.sites.some(b=>b.tech===i))line('Crew crafting '+n)
+ else btn((delegate?'Assign ':'Build ')+n,()=>{send('research',{n:i,delegate});openPanel('')})}
+ btn('Construction',()=>openPanel('build'));return}
+ if(which==='build'){
+ line('Construction','h2');laborControls(btn,line,'build')
+ line('Choose a structure to build in front of you. Gather wood from driftwood piles.')
+ for(let [i,title] of ['Campfire · 3 wood','Shelter · 6 wood','Pier · 4 wood','Garden · 5 wood','Bench · 8 wood'].entries())btn(title,()=>{send('place',{n:i,delegate});openPanel('')})
+ btn('Rock to CPU',()=>{tab='Chip factory';openPanel('tools')})
+ btn('Lift or place a machine · U',()=>{send('lift');openPanel('')})
+ btn('Machines and marine generators',()=>{tab='Marine power';openPanel('tools')})
+ let c=snap.crew
+ if(c.known.includes(1)){
+ line('Sailing routes','h2')
+ line('Build on an ore island to claim it. Each cargo boat costs six wood and delivers up to eight ore per trip.')
+ btn(extra.kit.sail?'Lower sail':'Raise sail',()=>{send('action',{action:'sail'});openPanel('')})
+ for(let a of world.islands.filter(a=>c.owned.includes(a.id)&&!c.routes.some(r=>r.target===a.id))){
+ btn('Send sailboat · '+world.resources[a.tier]+' #'+a.id,()=>{send('charter',{n:a.id});openPanel('')})}
+ for(let [i,r] of c.routes.entries()){
+ btn((r.off?'Resume':'Pause')+' #'+r.target+' · '+r.load+' aboard · '+r.deliveries+' delivered trips',()=>{send('route',{n:i});openPanel('')})}}
+ btn('Fish · Q',()=>{send('fish');openPanel('')});btn('Forage for food',()=>{send('forage');openPanel('')});return}
+ if(which==='scenarios'){
+ btn(hints?'Hide hints':'Show hints',()=>{hints=!hints;openPanel('')});line('Choose a scenario','h2')
+ for(let a of scenarios){btn(a.name,()=>goScenario(a.id));line(a.desc)}
+ return}
+ if(!snap)return
+ let c=snap.crew,l=c.leader===id
+ line(c.name+' · '+snap.members.length+' members','h2')
+ let input=document.createElement('input');input.value=me[1];input.maxLength=18;el.append(input)
+ btn('Set name',()=>{send('name',{name:input.value});openPanel('')})
+ line('Vote for a leader. A majority changes leadership immediately. Low trust can trigger a revolt.')
+ let roster=document.createElement('div');roster.id='roster';el.append(roster)
+ for(let [n,name,work] of snap.members){
+ let b=document.createElement('button');b.textContent=(n===c.leader?'★ ':'')+name+' · '+work+' work · '+Object.values(c.votes).filter(x=>x===n).length+' votes';b.onclick=()=>{send('vote',{n});openPanel('')};roster.append(b)}
+ line('Labor · '+c.trust+'% trust','h2')
+ let roles=['Miners','Farmers','Builders','Guards']
+ line(roles.map((n,i)=>n+' '+c.jobs[i]).join(' · ')+' · Robots '+c.robots)
+ line('Miners, builders and robots gather timber and construct queued projects. Farmers supply meals. Guards reduce damage.')
+ if(l||c.gov.deputy===id){
+ function action(label,op,n,from){btn(label,()=>{send(op,{n,from});setTimeout(()=>{if(dialog==='tribe')openPanel('tribe')},220)})}
+ action('Hire · 4 meals','hire');if(l)action('Robot · 3 iron + 2 copper','bot')
+ for(let i=0;i<4;i++)if(c.jobs[i])action(roles[i]+' → '+roles[(i+1)%4],'job',(i+1)%4,i)
+ if(l)line('Tribal policy')
+ if(l)for(let [i,name] of ['Balanced','Farm subsidy','Extraction'].entries())action((c.policy===i?'✓ ':'')+name,'policy',i)
+ }
+ line('Island council','h2')
+ for(let [i,[name,score,leader,tech,trust]] of snap.ranking.entries()){
+ line(name+' · '+world.tech[tech]+' · '+score+' influence · '+trust+'% trust')
+ if(i!==c.id){btn('Join',()=>{send('join',{n:i});openPanel('')})
+ if(l){let allied=c.treaties.includes(i)
+ btn(allied?'End treaty':c.offers.includes(i)?'Accept treaty':'Offer treaty',()=>{send('treaty',{n:i});openPanel('')})
+ if(allied)btn('Trade 3 wood for 2 ore',()=>{send('trade',{n:i});openPanel('')})}}
+ }
+ }
+ $('council').onclick=()=>openPanel('tribe');$('sc').onclick=()=>openPanel('scenarios')
+ $('wide').onclick=fullScreen
+ function switchCam(){first=!first;$('cross').hidden=!first;focusGame()}
+ $('view').onclick=switchCam
+ function look(x,y){yaw+=x*.0055;pitch=clamp(pitch-y*.0055,-1.47,1.47)}
+ canvas.onpointerdown=e=>{if(dialog)return;if(!awake){wake();return}
+ focusGame();if(!document.pointerLockElement){canvas.setPointerCapture(e.pointerId)}
+ dragging={x:e.clientX,y:e.clientY,b:e.button,assign:e.shiftKey}}
+ canvas.onpointermove=e=>{
+ if(document.pointerLockElement||dialog||!awake)return
+ if(!dragging){if(freeLook&&prevPoint)look(e.clientX-prevPoint.x,e.clientY-prevPoint.y);prevPoint={x:e.clientX,y:e.clientY};return}
+ let dx=e.clientX-dragging.x,dy=e.clientY-dragging.y
+ if(!dragging.moved&&Math.hypot(dx,dy)<3)return
+ dragging.moved=true;look(dx,dy);dragging.x=e.clientX;dragging.y=e.clientY}
+ canvas.onpointerup=()=>{if(dragging&&!dragging.moved){if(dragging.b===2)send('shoot')
+ else if(!clickMine(dragging.x,dragging.y,dragging.assign)&&!document.pointerLockElement)grab()}dragging=null}
+ canvas.onpointerleave=null;canvas.onpointercancel=release;canvas.ondblclick=null
+ canvas.addEventListener('wheel',e=>{if(dialog)return;e.preventDefault();let factor=e.deltaMode===1?12:1
+ if(e.ctrlKey||!first&&!e.deltaX)zoom=clamp(zoom*Math.exp(e.deltaY*.005*factor),5,64)
+ else look(e.deltaX*factor,e.deltaY*factor)},{passive:false});canvas.onwheel=null
+ onblur=()=>{release();freeLook=false;prevPoint=null};onfocus=focusGame
+ onkeydown=e=>{
+ let k=e.key.toLowerCase()
+ if(e.target instanceof HTMLInputElement&&k!=='escape')return
+ if(!awake&&!dialog&&!e.ctrlKey&&!e.altKey){wake();if(k==='enter'||k===' '){e.preventDefault();return}}
+ if(k==='escape'&&freeLook){freeLook=false;return}
+ if(k==='tab'||k===' ')e.preventDefault()
+ if(e.repeat)return
+ if(k==='escape'||k==='tab'){openPanel(dialog?'':k==='tab'?'tribe':'scenarios');return}
+ if(dialog)return
+ if(k==='v')switchCam()
+ if(k==='x'){openPanel('tools');return}
+ if(k==='b'){openPanel('build');return}
+ if(k==='r'){openPanel('craft');return}
+ if(k==='t'){
+ if(!extra.kit.chart){freeLook=false;document.exitPointerLock?.();toast('Click an island on the chart · P to navigate')}
+ send('action',{action:'chart'});return}
+ if(k==='p'){send('action',{action:'autopilot'});return}
+ if(k==='j'){send('action',{action:'anchor'});return}
+ if(k==='q')send('fish')
+ if(k==='l')grab();if(k==='i'){hints=!hints;toast(hints?'Hints on':'Hints off')}
+ if(k==='h')send('home')
+ if(k==='u'){send('lift');return}
+ if(k==='m')openPanel('scenarios')
+ if(k==='g')fullScreen()
+ if(hot.includes(k)&&k!=='e')send(ops[hot.indexOf(k)])
+ keys.add(k)}
+ onkeyup=e=>keys.delete(e.key.toLowerCase())
+ function conn(){
+ ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/mp')
+ ws.binaryType='arraybuffer'
+ ws.onmessage=e=>{
+ let d=typeof e.data==='string'?JSON.parse(e.data):unpackMotion(e.data,snap)
+ if(d.islands){world=d;id=d.id;historyBuffer=motionBuffer(d.motionHz||10);if(d.personal){wake(false);yaw=1.8;pitch=-.42;$('phase').textContent='PRIVATE · MIDGAME';} if(awake)send('wake');let group=sessionStorage.getItem('crew');if(group&&!world.personal)send('join',{n:+group});return}
+ if(d.private){extra=d.private;return}
+ if(d.notice)return toast(d.notice)
+ if(d.launch){goScenario('launch');return}
+ const before=me?.[7];snap=d;snapshotAt=performance.now();me=d.people.find(p=>p[0]===id);if(!me)return
+ if(me[7]&&!before){yaw=me[13];lastBearing=yaw;pitch=-.14;locator=0}
+ historyBuffer.push(d,snapshotAt);if(sessionStorage.getItem('crew')!==String(me[2]))sessionStorage.setItem('crew',me[2]);if(d.local!==world.lastLocal)for(let [i,n,c,empty] of d.local){world.islands[i].empty=empty;world.islands[i].ore=n;world.islands[i].owner=c}
+ world.lastLocal=d.local
+ }
+ ws.onclose=()=>{release();$('goal').textContent='Reconnecting…';snap=null;setTimeout(conn,2000)}
+ }
+ function bounds(){resize();cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()}
+ onresize=bounds;bounds();focusGame();conn()
+ function drawFrame(now){
+ requestAnimationFrame(drawFrame)
+ if(!snap||!me||document.hidden)return
+ let dt=Math.min(.1,(now-last)/1000);last=now
+ if(!dialog){
+ let dx=+keys.has('arrowright')-keys.has('arrowleft'),dy=+keys.has('arrowdown')-keys.has('arrowup')
+ if(dx||dy)look(dx*dt*390,dy*dt*275)}
+ if(now>nextInput){
+ nextInput=Math.max(nextInput+1000/30,now)
+ send('move',{yaw,keys:[...keys].filter(k=>['a','w','s','d','c'].includes(k)).join('')+(keys.has('shift')?'u':'')})
+ }
+ if(now>nextAction){nextAction=now+90
+ if(keys.has('e')&&!clickMine())send('gather');if(keys.has(' '))send('shoot')}
+ const sample=historyBuffer.sample(now),people=snap.people.map(sample)
+ const rider=sample(me)
+ let [,,crew,x,y,z,,mode,hp,hunger]=rider,c=snap.crew
+ if(mode){
+ const angle=rider[13]-lastBearing
+ yaw+=Math.atan2(X(angle),Z(angle));lastBearing=rider[13]
+ }
+ cameraPos.set(x,y,z)
+ let f=v(X(yaw)*Z(pitch),X(pitch),-Z(yaw)*Z(pitch))
+ let anchor=cameraPos.clone().add(v(0,!awake?.69:mode?2.12:1.59,0))
+ if(first&&mode===2)anchor.add(v(-.62*X(rider[13]),-.21,.62*Z(rider[13])))
+ if(first){cam.position.copy(anchor);cam.lookAt(anchor.clone().add(f))}
+ else{cam.position.copy(anchor).add(v(-X(yaw)*zoom*.65,zoom*.82,Z(yaw)*zoom*.65));cam.lookAt(anchor)}
+ cam.fov=extra.kit.scope?29:68;cam.updateMatrixWorld();cam.updateProjectionMatrix()
+ heavens.position.copy(cam.position);clouds.position.copy(cam.position);clouds.rotation.y=snap.t*.001
+ sun.position.copy(cameraPos).add(v(9,14,-24));sun.target.position.copy(cameraPos)
+ const tide=snap.t+Math.min(.1,(now-snapshotAt)/1000)-2/world.motionHz
+ sea.position.set(Math.round(x),0,Math.round(z));drawWind(tide,x,z)
+ skyDome.position.copy(cam.position);water.uniforms.clock.value=tide
+ let dist=a=>Math.hypot(a.x-x,a.z-z)
+ near=world.islands.reduce((a,b)=>dist(a)-a.radius<dist(b)-b.radius?a:b)
+ water.uniforms.isle.value.set(near.x,near.z,near.radius,near.id)
+ for(let a of world.islands){
+ if(dist(a)<215&&!terrain.has(a.id))terrain.set(a.id,island(a))
+ if(terrain.has(a.id)&&dist(a)>285){
+ let old=terrain.get(a.id);s.remove(old)
+ old.traverse(m=>{if(m.geometry&&m.geometry!==treeModel.children[0].geometry)m.geometry.dispose()})
+ terrain.delete(a.id);drops.delete(a.id)}
+ if(terrain.has(a.id)){terrain.get(a.id).visible=dist(a)<215;drops.get(a.id).forEach((g,i)=>g.visible=(i>=18||a.ore>0)&&!(a.empty[i]>snap.t))}}
+ visible.clear()
+ let closest=null,marked=null
+ for(const b of snap.parked){
+ if(dist(b)<215){
+ const y=b.type===4?b.y:Math.max(b.y-.12,b.y+.1*X(b.x*.36+tide*1.4)+.07*Z(b.z*.64+tide))
+ draw('hull'+b.crew+'-'+b.id,Math.min(3,b.type),b.x,y,b.z,-b.r)}
+ if(b.crew!==crew)continue
+ if(Math.abs(b.y-y)<=2.2&&(!closest||dist(b)<dist(closest)))closest=b
+ if(b.type===locator&&(!marked||dist(b)<dist(marked)))marked=b
+ }
+ for(let [n,name,team,px,py,pz,theta,k,hp,hn,asleep,hullPitch,hullRoll,heading] of people){
+ let g=draw('p'+n,k,px,py,pz,-theta,n!==id||!first||k>0);if(!k){g.rotation.z=asleep?0:1.54;g.position.y+=asleep?0:.22}
+ if(k===1&&n===id&&first)g.visible=false
+ if(k){g.rotation.order='YXZ';g.rotation.set(hullPitch,-heading,hullRoll,'YXZ')}
+ }
+ for(let [n,mx,mz] of snap.mobs){let a=world.islands[n];draw('m'+n,4,mx,Math.hypot(a.x-mx,a.z-mz)<a.radius?1.6:.18,mz,Math.atan2(x-mx,z-mz))}
+ for(let [i,w] of snap.workers.entries()){
+ let h=w.y+.055*Math.abs(X(snap.t*9))
+ if(w.boat)draw('ferry'+i,1,w.x,.28,w.z,-w.r)
+ draw('w'+i,w.bot?5:0,w.x,h,w.z,-w.r)
+ if(w.load)draw('log'+i,32,w.x,h+1.1,w.z,-w.r)}
+ for(let [i,b] of snap.sites.entries())draw('site'+i,31,b.x,b.y,b.z,-b.r).scale.y=.32+b.progress
+ for(let [i,r] of snap.ships.entries()){
+ draw('ship'+i,1,r.x,.29+.12*X(snap.t*1.4+r.x*.36),r.z,-r.r)
+ if(r.load)draw('cargo'+i,32,r.x,.71,r.z,-r.r).scale.setScalar(1.8)}
+ for(let i=0;i<Math.min(24,c.jobs[1]+c.jobs[3]);i++){
+ let a=world.islands[c.id],farm=c.built.find(b=>b.k===3)||a,guard=i>=c.jobs[1],q=i*2.4+snap.t*(guard?.19:.38),xx=(guard?a:farm).x+X(q)*(guard?18:2),zz=(guard?a:farm).z+Z(q)*(guard?18:2)
+ if(dist(a)<120)draw('post'+i,0,xx,beachHeight(a,xx,zz),zz,-q)}
+ let beach=world.islands[crew]
+ for(let j=0;j<3;j++){
+ let xx=beach.x+3+j*2.2,zz=beach.z-beach.radius+6.45+j*.22
+ if(dist(beach)<90){
+ if(j<c.jobs.reduce((a,b)=>a+b,0))continue;let sl=draw('s'+j,0,xx,beachHeight(beach,xx,zz)+.22,zz,.38+j*.51)
+ sl.rotation.z=1.59;sl.rotation.x=.08*X(now*.0015+j)}}
+ for(let [i,b] of snap.built.entries()){
+ let carrier=b.lifted&&people.find(p=>p[0]===b.lifted)
+ if(carrier)draw('base'+i,b.k+6,carrier[3],carrier[4]+2.24,carrier[5],-carrier[6])
+ else if(!b.lifted)draw('base'+i,b.k+6,b.x,b.y+(b.k===24?.16*X(snap.t*1.4+b.x*.36):0),b.z,-b.r)}
+ 
+ for(let [i,p] of snap.shots.entries()){
+ let id='b'+i,g=models.get(id);if(!g){g=mesh(s,rock,yellow,0,0,0,.24,.24,.24);models.set(id,g)}
+ visible.add(id);g.visible=true;g.position.set(...p)}
+ for(let [i,g] of models)if(!visible.has(i))g.visible=false
+ if(now>lastUI){
+ hovered=mineTarget(prevPoint?.x,prevPoint?.y)
+ outline.visible=!!hovered
+ if(hovered)oreBox.setFromObject(hovered.m).expandByScalar(.045)
+ canvas.style.cursor=hovered?'pointer':'default'
+ lastUI=now+120;reportTools()
+ let cost=world.recipes[c.tech],need=cost?cost.map((n,i)=>Math.max(0,n-c.stock[i])):[],i=need.findIndex(n=>n>0)
+ let dest=world.islands.filter(a=>a.tier===i&&a.ore>0&&(a.owner<0||a.owner===crew||c.treaties.includes(a.owner))).sort((a,b)=>dist(a)-dist(b))[0]
+ document.querySelector('aside').hidden=!hints
+ $('phase').textContent=c.name.toUpperCase()
+ $('goal').textContent=world.tech[c.tech+1]||'Orbital travel'
+ $('desc').textContent='E gathers nearby resources. Q fishes at the water. B builds and R crafts. I hides hints.'
+ if(c.tech===3||c.tech===4){
+ let steel=(c.tech===3?2:4)-c.mill.steel
+ if(steel>0)$('desc').textContent='Smelt '+steel+' more steel. Mine dark coal rocks and iron. Forge in R, or automate with a blast furnace.'}
+ $('progress').innerHTML='<span>Health '+Math.round(hp)+'</span><span>Hunger '+Math.round(hunger)+'%</span>';$('bar').style.width=hp+'%'
+ $('stock').innerHTML=world.resources.map((n,j)=>c.stock[j]?n+' '+c.stock[j]:'').filter(Boolean).concat(['Coal '+c.mill.coal,'Steel '+c.mill.steel,'Meals '+c.food,'HP '+Math.round(hp)]).join('　')
+ $('info').textContent=mode===3?'Plane · W + Shift climb · C descend':mode?'F · Disembark':'Q · Fish　　 B · Build　　 I · Hints'
+ 
+if(hovered)$('info').textContent=hovered.range>(extra.kit.lens?20:12)?'Approach · '+Math.round(hovered.range)+' m':'Click · Gather '+(hovered.resource||world.resources[world.islands[hovered.island].tier])
+ const ready=!mode&&closest&&dist(closest)<=world.reach
+ nav.children[2].querySelector('span').textContent=mode?'Exit':ready?world.tech[closest.type]:'Board'
+ if(ready)$('info').textContent='F · Board '+world.tech[closest.type]+'  ·  '+dist(closest).toFixed(1)+' m'
+ if(mode&&extra.kit.anchor&&mode!==3)$('info').textContent='Anchored · J to sail · F to step out'
+ else if(mode&&extra.kit.autopilot)$('info').textContent='Autopilot · P to take the helm'
+ else if(mode)$('info').textContent=(mode===3?'Plane · W + Shift climb · C descend':world.tech[mode]+' · W throttle · A/D steer')+' · V view · F exit'
+ let route=$('route');route.hidden=!hints||!dest
+ if(dest&&dest.id===near.id){let q=Array.from({length:18},(_,j)=>j).filter(j=>!(near.empty[j]>snap.t)).map(j=>gatherAt(near,j)).sort((a,b)=>dist(a)-dist(b))[0];if(q)dest={...q,radius:-.3}}
+ for(let [j,btn] of [...nav.children].entries())btn.style.display=[true,true,c.known.some(x=>[1,2,4].includes(x)),true,c.food>0,c.tech===5][j]?'flex':'none'
+ if(marked){
+ route.hidden=false
+ const a=Math.atan2(marked.x-x,z-marked.z)-yaw
+ route.style.left=clamp(50+X(a)*42,14,86)+'%';route.style.top='38%'
+ route.textContent=(Z(a)<0?'↶ ':'◆ ')+world.tech[marked.type]+' · '+Math.ceil(dist(marked))+' m'
+ }else if(dest&&hints){
+ let a=Math.atan2(dest.x-x,z-dest.z)-yaw,d=dist(dest)
+ route.style.left=clamp(50+X(a)*42,14,86)+'%';route.style.top=first?'34%':clamp(50-Z(a)*28,25,73)+'%'
+ route.textContent=d<dest.radius+4?'◆ '+world.resources[i]+' · E':(Z(a)<0?'↶ ':'◆ ')+world.resources[i]+' · '+Math.round(d)+' m'}
+ }
+ renderer.render(s,cam)
+ }
+ requestAnimationFrame(drawFrame)
+ if(scenario==='sea-test'){
+ let report=document.createElement('output');report.id='report';report.style.cssText='position:fixed;top:32%;left:25%;padding:22px;background:#142726;color:#ffd253;font:21px C';document.body.append(report)
+ let checks=setInterval(()=>{
+ if(!me)return
+ clearInterval(checks)
+ wake(false);let old=yaw
+ canvas.dispatchEvent(new WheelEvent('wheel',{deltaX:30,deltaY:12,cancelable:true}))
+ let ok=yaw!==old;old=yaw;keys.add('w')
+ for(let [type,x] of [['pointerdown',20],['pointermove',200],['pointerup',200]]){if(type==='pointerdown'){dragging={x:20,y:0,b:0};continue}canvas.dispatchEvent(new PointerEvent(type,{clientX:x,clientY:0}))}
+ ok=ok&&Math.abs(yaw-old)>.8&&keys.has('w');keys.add('w');release();ok=ok&&!keys.size
+ openPanel('tribe');openPanel('');ok=ok&&document.activeElement===canvas
+ switchCam();ok=ok&&!first;switchCam();yaw=.88
+ report.textContent=ok?'PASS · connection, world, trackpad, focus, input release, camera':'FAIL · campaign controls'
+ },200)}
+}
+

@@ -1,0 +1,171 @@
+// Node 22+. Separate disposable server process, actual WebSocket traffic, no browser.
+import {unpackMotion} from '../rules/snapshot.mjs'
+import {fork} from 'node:child_process'
+import {once} from 'node:events'
+import {mkdtempSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {setTimeout as pause} from 'node:timers/promises'
+import assert from 'node:assert/strict'
+const dir=mkdtempSync(join(tmpdir(),'ridge-session-'))
+let host,origin,clients=[]
+async function start(profile='islands'){
+ host=fork(new URL('../host.mjs',import.meta.url),[],{cwd:dir,env:{...process.env,RIDGE_BIND:'127.0.0.1',RIDGE_PORT:'0',RIDGE_ORIGIN:'',RIDGE_SCENARIO:profile,RIDGE_SAVE:join(dir,profile+'.json')}})
+ const [{port}]=await once(host,'message',{signal:AbortSignal.timeout(8000)})
+ origin='http://127.0.0.1:'+port
+}
+async function stop(){
+ for(let c of clients)c.ws.close()
+ clients=[]
+ if(host?.exitCode===null){
+ const exit=once(host,'exit')
+ host.kill('SIGTERM')
+ assert.equal((await exit)[0],0)
+ }
+}
+async function until(fn,label){
+ for(let i=0;i<480;i++){if(fn())return;await pause(25)}
+ throw Error('Timed out waiting for '+label)
+}
+async function connect(){
+ let ws=new WebSocket(origin.replace('http','ws')+'/mp',{headers:{Origin:origin}})
+ let c={ws,deltas:0,frames:0,bytes:0,gaps:[],send:(op,data={})=>ws.send(JSON.stringify({op,...data}))}
+ ws.binaryType='arraybuffer';clients.push(c)
+ ws.onmessage=({data})=>{
+ const d=typeof data==='string'?JSON.parse(data):unpackMotion(data,c.snap)
+ if(d.id)c.id=d.id
+ if(d.correct)c.correction=d.correct
+ if(d.impulse)c.impulse=d.impulse
+ if(d.design){c.designs??=new Map();c.designs.set(d.design,d)}
+ if(d.people||d.fleet){
+ let now=performance.now()
+ if(c.time)c.gaps.push(now-c.time)
+ if(d.people&&d.crew===c.snap?.crew)c.deltas++
+ c.time=now;c.snap=d;c.frames++;c.bytes+=Buffer.byteLength(data)
+ }}
+ await until(()=>c.id||ws.readyState===3,'hello')
+ assert.ok(c.id,'server closed before greeting')
+ return c
+}
+try{
+ await start()
+ const [a,b]=await Promise.all([connect(),connect()])
+ await until(()=>a.snap?.people.length===2&&b.snap?.people.length===2,'two sleepers')
+ assert.equal(a.snap.people[0][1],'Builder '+a.snap.people[0][0])
+ a.send('name',{name:'Nova'})
+ await until(()=>b.snap.people.some(row=>row[1]==='Nova'),'identity baseline change')
+ assert.ok(a.snap.people.every(p=>!p[10]))
+ for(const c of [a,b]){c.send('wake');c.send('gather',{island:0,node:0});c.send('vote',{n:b.id})}
+ await until(()=>a.snap.crew.stock[0]===3&&b.snap.crew.leader===b.id,'shared mining and vote')
+ await pause(300)
+ assert.equal(b.snap.crew.stock[0],3)
+ a.send('gather',{island:0,node:1})
+ await until(()=>b.snap.crew.stock[0]===6,'second node')
+ b.send('place',{n:2})
+ await until(()=>a.snap.built.length===1,'shared pier')
+ b.send('move',{keys:'w',yaw:Math.PI/2})
+ await until(()=>a.snap.people.some(p=>p[0]===b.id&&p[3]>.4&&p[6]>1.5),'move and rotate')
+ b.ws.close()
+ await until(()=>a.snap.crew.leader===a.id&&a.snap.people.length===1,'leader handover')
+ console.log('PASS simultaneous mining, single payout, election, pier, turn while moving, disconnect')
+ await stop();await start()
+ const back=await connect()
+ await until(()=>back.snap,'rejoin')
+ assert.equal(back.snap.built.length,1)
+ assert.equal(back.snap.crew.stock[0],2)
+ assert.ok(back.snap.local.find(q=>q[0]===0)[3][1]>back.snap.t)
+ console.log('PASS restart restores shared buildings, harvest cooldowns and inventory')
+ await stop();await start('midgame')
+ const pilot=await connect(),mate=await connect()
+ await until(()=>pilot.snap&&mate.snap,'midgame')
+ const mode=(c)=>c.snap.people.find(row=>row[0]===c.id)[7]
+ assert.equal(mode(pilot),0)
+ const motor=c=>c.snap.parked.find(h=>h.type===2&&h.crew===0)
+ assert.ok(motor(pilot)&&pilot.snap.parked.some(h=>h.type===4))
+ pilot.send('vehicle')
+ await until(()=>mode(pilot)===2&&!motor(mate),'boat occupied')
+ mate.send('vehicle')
+ const startTime=performance.now(),initialZ=pilot.snap.people[0][5]
+ pilot.frames=0;pilot.gaps=[]
+ for(let i=0;i<15;i++){pilot.send('move',{yaw:0,keys:'w'});await pause(100)}
+ pilot.send('move',{yaw:0,keys:''})
+ const rate=pilot.frames*1000/(performance.now()-startTime)
+ const sorted=pilot.gaps.slice().sort((a,b)=>a-b)
+ console.log('Private movement',rate.toFixed(1),'updates/s, p95',Math.round(sorted[Math.floor(sorted.length*.95)]),'ms')
+ assert.ok(rate>48&&mode(mate)===0&&pilot.snap.people[0][5]<initialZ-6)
+ pilot.send('vehicle')
+ await pause(150);assert.equal(mode(pilot),2)
+ await pause(1950);pilot.send('vehicle')
+ await until(()=>mode(pilot)===0&&motor(mate),'parked motorboat')
+ let mooring=motor(mate)
+ assert.ok(mooring.z<initialZ-6)
+ mate.send('vehicle',{n:4});await pause(160)
+ assert.equal(mode(mate),0)
+ pilot.send('vehicle')
+ await until(()=>mode(pilot)===2,'board same hull')
+ pilot.send('vehicle')
+ await until(()=>mode(pilot)===0&&motor(mate),'leave again')
+ mooring=motor(mate)
+ console.log('PASS exclusive seat, no remote boarding, speed lock and parked boat')
+ assert.ok(pilot.snap.crew.robots>0&&pilot.snap.crew.known.includes(5))
+ const startBoards=pilot.snap.crew.mill.boards
+ await until(()=>pilot.snap.crew.mill.boards>startBoards&&mate.snap.crew.mill.generation>0&&mate.snap.crew.parts.CPU>0,'live power and production')
+ for(let c of clients)c.send('flight')
+ await until(()=>clients.every(c=>c.snap.fleet?.length===2),'joint launch')
+ console.log('PASS shared technology, motorboat, active automation and two pilots in orbit')
+ const cells=[[0,0,0,1,0],[0,0,1,2,2],[0,1,0,9,0]]
+ const pose={pilot:true,q:[0,.6,0,.8],face:0,x:3,y:6,z:-4}
+ pilot.send('hull',{cells});pilot.send('pose',pose)
+ await until(()=>mate.designs?.has(pilot.id)&&mate.snap.fleet.find(q=>q[0]===pilot.id)[8]===1,'replicated ship')
+ assert.deepEqual(mate.designs.get(pilot.id).cells,cells)
+ assert.deepEqual(mate.snap.fleet.find(q=>q[0]===pilot.id)[7],pose.q)
+ pilot.send('pose',{...pose,x:7010})
+ await until(()=>pilot.correction,'visible edge correction')
+ assert.deepEqual(pilot.correction,[3,6,-4])
+ pilot.send('pose',{...pose,x:5})
+ await until(()=>mate.snap.fleet.find(q=>q[0]===pilot.id)[2]===5,'movement after correction')
+ mate.send('hull',{cells})
+ mate.send('pose',{...pose,x:8,y:38,velocity:[-320,0,0]})
+ pilot.send('pose',{...pose,x:3,y:38,velocity:[420,0,0]})
+ await until(()=>pilot.impulse&&mate.impulse,'two-sided collision')
+ assert.ok(pilot.impulse[0]<0&&pilot.impulse[0]===-mate.impulse[0])
+ console.log('PASS network pilot contact exchanges equal opposing impulses')
+ pilot.send('commission',{role:'cargo',node:0})
+ await until(()=>mate.snap.yard.count===1,'shipyard order')
+ const copy=mate.snap.fleet.find(q=>q[0]<0)
+ assert.deepEqual(mate.designs.get(copy[0]).cells,cells)
+ pilot.send('hull',{cells:cells.slice(0,2)})
+ await until(()=>mate.designs.get(pilot.id).version===2,'new layout')
+ assert.equal(mate.designs.get(pilot.id).cells.length,2)
+ assert.equal(mate.designs.get(copy[0]).cells.length,3)
+ pilot.ws.close()
+ await until(()=>mate.snap.fleet.length===2&&mate.snap.fleet.some(q=>q[0]<0&&q[11]===1),'independent launch after pilot leaves')
+ await stop();await start('midgame')
+ const newcomer=await connect()
+ await until(()=>newcomer.snap?.parked,'saved vehicles')
+ assert.equal(motor(newcomer).z,mooring.z)
+ console.log('PASS restored boat position')
+ newcomer.send('flight')
+ await until(()=>newcomer.snap?.yard?.count===1&&newcomer.designs?.has(copy[0]),'restore active convoy')
+ assert.deepEqual(newcomer.designs.get(copy[0]).cells,cells)
+ console.log('PASS pilots exchange oriented hulls, build a copy, edit, disconnect and rejoin a saved convoy')
+ await stop();await start()
+ const count=Number(process.env.RIDGE_TEST_PLAYERS||32)
+ assert.ok(Number.isInteger(count)&&count>=2&&count<=512)
+ for(let i=0;i<count;i+=16)await Promise.all(Array.from({length:Math.min(16,count-i)},async(_,j)=>{
+ const c=await connect();c.team=(i+j)%8;c.send('join',{n:c.team});c.send('wake')
+ }))
+ await until(()=>clients.every(c=>c.snap?.crew.id===c.team&&c.snap.people.some(p=>p[0]===c.id&&p[10])),'awake on assigned island')
+ for(let c of clients){c.frames=c.bytes=0;c.gaps=[];c.time=0}
+ const begin=performance.now()
+ for(let i=0;i<30;i++){
+ for(let c of clients)c.send('move',{keys:'w',yaw:i*.05})
+ await pause(100)}
+ const elapsed=(performance.now()-begin)/1000
+ const gaps=clients.flatMap(c=>c.gaps).sort((a,b)=>a-b)
+ const slowest=Math.min(...clients.map(c=>c.frames))
+ assert.ok(clients.every(c=>c.snap.people.some(p=>p[0]===c.id&&p[6]>0.5)),'all clients turned')
+ assert.ok(clients.every(c=>c.deltas>0&&c.snap.crew.id===c.team&&c.snap.local.length),'delta baselines retained')
+ assert.ok(slowest>=20&&clients.every(c=>c.ws.readyState===1))
+ console.log('PASS',count,'loopback sockets,',elapsed.toFixed(2),'s, minimum snapshots',slowest,'p95 gap',Math.round(gaps[Math.floor(gaps.length*.95)]),'ms, total snapshot KiB/s',Math.round(clients.reduce((n,c)=>n+c.bytes,0)/elapsed/1024))
+}finally{await stop()}

@@ -1,0 +1,101 @@
+// Test the actual game tick, physics, ship rendering graph and key bindings with no display.
+import assert from 'node:assert/strict'
+import {C,T,mergeGeometries,base,section,built,read} from './engine.mjs'
+import {cruiseLimit} from '../rules/snapshot.mjs'
+import {describe} from '../rules/orbital.mjs'
+const source=read('src/orbit.js')
+if(built.includes('id="game-source"'))assert.ok(built.includes(source),'stale orbit payload')
+const shared=[section(base,'function lights','let sun=lights'),
+ section(base,'const cube=','renderer.setSize(168'),
+ section(base,'let seed=','let land='),
+ section(base,'function stone','function pine')].join('\n')
+const harness=`
+const V=T.Vector3,pi=Math.PI,keys=new Set(),previewMat=new T.MeshBasicMaterial()
+const innerWidth=1280,innerHeight=800,scenario='launch',location={host:'',hash:''}
+const localStorage={getItem:()=>null,setItem(){}},toast=()=>{},resize=()=>{}
+const fake=()=>({style:{},classList:{toggle(){}},append(){},insertAdjacentHTML(){},querySelector:()=>fake(),hidden:true,innerHTML:'',textContent:'',toDataURL(){}})
+const document={createElement:fake,querySelector:fake,head:fake(),body:fake()},canvas=fake(),renderer={render(){},setSize(){}}
+const uiNodes=new Map(),$=id=>{if(!uiNodes.has(id))uiNodes.set(id,fake());return uiNodes.get(id)}
+let socket,reconnect
+const sessionStorage=localStorage,WebSocket=class {constructor(){socket=this;this.readyState=1}send(){}},setTimeout=fn=>{reconnect=fn}
+let onresize,onkeydown,onkeyup,onfocus,onblur,frame
+const requestAnimationFrame=f=>frame=f
+${section(base,'onkeyup=e=>',';onblur=')}
+`
+const scenario=`
+ for(let a of bodies.slice(0,4))for(let b of bodies.slice(0,4))if(a!==b){
+ let gap=Math.hypot(Math.hypot(a.base.x,a.base.z)-Math.hypot(b.base.x,b.base.z),a.base.y-b.base.y)
+ assert.ok(gap>a.r+b.r,'overlapping planetary paths')}
+ console.log('PASS separated orbital paths')
+ const run=n=>{for(let i=0;i<n;i++)tick(1/90)}
+ assert.ok(piloting)
+ let messages=[]
+ spaceID=5;orbitalWS={readyState:1,send:d=>messages.push(JSON.parse(d))}
+ publishHull()
+ const hull=messages[0].cells
+ assert.ok(describe(hull))
+ assert.equal(hull.length,ship.shapes.length)
+ designs.set(7,{version:1,cells:hull})
+ let remote=remoteModel(7,1)
+ assert.equal(remote.children.length,hull.length)
+ assert.equal(remote.children.filter(b=>b.position.lengthSq()===0).length,1)
+ forget(7,remote)
+ console.log('PASS replicated starter spacecraft',hull.length,'welded cells')
+ flightSetting('circle');assert.equal(flightMode,'assist')
+ keys.add(' ');run(260);keys.clear();run(150)
+ let h=orbitalState(tv(ship.position),tv(ship.velocity)).height
+ assert.ok(h>25,'launch altitude '+h)
+ onkeydown({key:'r'});onkeyup({key:'r'})
+ run(720)
+ let a=orbitalState(tv(ship.position),tv(ship.velocity))
+ assert.equal(flightMode,'coast','speed matching burn')
+ assert.equal(ship.linearDamping,0)
+ assert.ok(Math.abs(a.side.length()-a.circular)<3)
+ const prediction=forecast(tv(ship.position),tv(ship.velocity),planetTime,30)
+ assert.equal(prediction.points.length,181)
+ assert.equal(prediction.impact,null)
+ run(900)
+ const error=tv(ship.position).distanceTo(prediction.points[60])
+ assert.ok(error<2,'10-second free-flight prediction error '+error)
+ console.log('PASS assisted launch, orbital burn, engine cutoff, 10-second flight error',error.toFixed(3),'m')
+ let period=2*pi*(a.height+a.planet.r)/a.circular
+ const initial=tv(ship.position)
+ run(Math.round(period*90))
+ assert.ok(tv(ship.position).distanceTo(initial)<10,'coasting orbit did not close')
+ console.log('PASS full coast orbit',period.toFixed(1),'s, closure error',tv(ship.position).distanceTo(initial).toFixed(2),'m')
+ assert.equal(forecast(vec(0,60,0),vec(0,-1,0),planetTime,40).impact,'Juniper')
+ plotFlight(25000);assert.ok(trace.visible)
+ onkeydown({key:'o'});onkeyup({key:'o'});run(1)
+ assert.equal(flightMode,'assist')
+ assert.ok(ship.linearDamping>0)
+ ship.velocity.set(0,0,cruiseLimit+200);run(1)
+ assert.ok(Math.abs(ship.velocity.length()-cruiseLimit)<.001)
+ console.log('PASS connected velocity limit',cruiseLimit)
+ const spare=new C.Body({mass:1,position:new C.Vec3(47,10,0)})
+ items.push(spare);correctPosition([0,90,0]);assert.equal(spare.position.x,47);items.pop()
+ assert.ok(core.m.position.distanceTo(vec(0,90,0))<.01)
+ assert.equal(ship.velocity.length(),0)
+ let landing=tv(terra.b.position).add(vec(0,terra.r+10,0))
+ ship.position.copy(landing);alignClock(planetTime+2550)
+ assert.ok(Math.abs(tv(ship.position).distanceTo(terra.b.position)-terra.r-10)<.001)
+ console.log('PASS independent assembly correction and paused planet-relative position')
+ location.host='test.invalid'
+ connectedSpace()
+ let packet=data=>socket.onmessage({data:JSON.stringify(data)})
+ let hello={id:8,rocks:[{x:300,y:50,z:0,r:12}]}
+ let fleetPacket={t:240,crystal:15,remaining:[22],yard:{count:0},fleet:[[8,0,0,2,0,0,100]]}
+ packet(hello);packet(fleetPacket)
+ let before=ship.velocity.x
+ packet({impulse:[ship.mass*2,0,0],version:publication})
+ assert.ok(Math.abs(ship.velocity.x-before-2)<.0001)
+ assert.ok(orbitActive&&oreBodies[0].g.visible)
+ socket.onclose()
+ assert.ok(!orbitActive&&!oreBodies[0].g.visible&&!sharedYard&&reconnect)
+ reconnect();packet(hello);packet(fleetPacket)
+ assert.ok(oreBodies.length===1&&oreBodies[0].g.visible&&orbitActive)
+ console.log('PASS correction, reconnect and single asteroid collider')
+ console.log('PASS surface warning, trajectory mesh and manual return to assisted control')
+`
+const code=source.replace(' requestAnimationFrame(render)\n}',scenario+'\n}')
+assert.notEqual(code,source)
+new Function('T','C','mergeGeometries','assert','describe','cruiseLimit',harness+shared+code+'\nsandbox()')(T,C,mergeGeometries,assert,describe,cruiseLimit)

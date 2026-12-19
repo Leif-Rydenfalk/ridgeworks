@@ -1,0 +1,1015 @@
+function sandbox(){
+let orbitalWS=null,spaceID=0,orbitActive=false,spaceOre=0,lastMsg=0,remoteShips=new Map(),oreBodies=[]
+const designs=new Map()
+let publication=0,published=null,sharedYard=null,freightNode=0,clockTarget=null,myCrew=0
+function publishHull(){
+ let body=piloting?ship:null
+ if(published===body||!spaceID)return
+ published=body;publication++
+ let cells=body?[...map.values()].filter(p=>p.b===body).map(p=>[p.x-core.x,p.y-core.y,p.z-core.z,p.k,p.d]):null
+ if(cells?.length>384){toast('Hull too large to share · 384 welded parts maximum');cells=null}
+ spaceSend({op:'hull',cells})
+}
+function remoteModel(n,version){
+ const m=group(s),blueprint=designs.get(n)
+ if(version&&blueprint?.version===version){
+ for(let [x,y,z,k,d] of blueprint.cells){
+ let block=parts[k].clone();block.position.set(x,y,z);block.quaternion.setFromUnitVectors(front,axes[d]);m.add(block)}
+ }else{
+ box(m,iron,0,0,0,.68,1,.55);box(m,orange,0,.75,0,.58,.55,.56);box(m,cyan,0,.75,-.3,.47,.2,.09)
+ for(let j of [-1,1])box(m,dark,j*.18,-.65,0,.22,.65,.28)}
+ m.version=version;m.to=vec();m.orientation=new T.Quaternion()
+ m.beam=new T.Line(new T.BufferGeometry(),new T.LineBasicMaterial({color:0xff8359}))
+ m.beam.frustumCulled=false;s.add(m.beam)
+ return m
+}
+function forget(n,m){
+ s.remove(m,m.beam);m.beam.geometry.dispose();m.beam.material.dispose();remoteShips.delete(n)
+}
+function glidePeers(dt,center){
+ for(let m of remoteShips.values()){
+ m.position.lerp(m.to,1-Math.exp(-dt*23));m.quaternion.slerp(m.orientation,1-Math.exp(-dt*22))
+ let target=remoteShips.get(m.firing)
+ m.beam.visible=!!target
+ if(target)m.beam.geometry.setFromPoints([m.position,target.position])
+ m.visible=m.position.distanceToSquared(center)>2.25
+ }}
+function spaceSend(data){
+ if(orbitalWS?.readyState===1)orbitalWS.send(JSON.stringify(data))
+ else if(['replace','commission','mine'].includes(data.op)&&scenario==='launch')toast('Waiting for the orbital link')}
+function correctPosition(at){
+ let target=vec(...at)
+ if(piloting&&ship){
+ let delta=target.sub(core.m.position)
+ let assembly=new Set([ship])
+ for(let b of assembly)for(let j of [...links,...hinges]){
+ if(j.bodyA===b&&j.bodyB.mass)assembly.add(j.bodyB)
+ if(j.bodyB===b&&j.bodyA.mass)assembly.add(j.bodyA)}
+ for(let b of assembly){b.position.vadd(cv(delta),b.position);b.velocity.setZero();b.aabbNeedsUpdate=true}
+ for(let p of map.values())if(assembly.has(p.b))p.m.position.copy(pos(p))
+ flightSetting('assist')
+ }else{eye.copy(target);vel.set(0,0,0)}
+}
+function connectedSpace(){
+ if(!location.host)return
+ orbitalWS=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/mp')
+ orbitalWS.onmessage=e=>{
+ if(typeof e.data!=='string')return
+ let d=JSON.parse(e.data)
+ if(d.design){designs.set(d.design,d);return}
+ if(d.impulse){
+ if(piloting&&publication===d.version){ship.applyImpulse(new C.Vec3(...d.impulse));toast('Hull contact')}
+ return}
+ if(d.correct)correctPosition(d.correct)
+ if(d.notice){toast(d.notice);return}
+ if(d.hit){life-=12;hitAt=simTime;return}
+ if(d.down){stop();toast('Ship lost in battle');return}
+ if(d.id){
+ spaceID=d.id;spaceSend({op:'join',n:Number(sessionStorage.getItem('crew'))||0});spaceSend({op:'flight'})
+ if(!oreBodies.length)for(let r of d.rocks){
+ let g=group(s,r.x,r.y,r.z)
+ mesh(g,rock,0x48596e,0,0,0,r.r,r.r,r.r)
+ for(let j=0;j<8;j++)cyl(g,0x6dece3,Math.sin(j*2.4)*r.r*.71,0,Math.cos(j*2.4)*r.r*.71,r.r*.19,r.r*1.72,.65,5).rotation.z=j*.7
+ batch(g)
+ let b=new C.Body({position:new C.Vec3(r.x,r.y,r.z),shape:new C.Sphere(r.r*.87)})
+ sim.addBody(b);oreBodies.push({g,r,b})}
+ return}
+ if(!d.fleet)return
+ let restored=!orbitActive
+ if(restored||Math.abs(planetTime-d.t)>1)alignClock(d.t)
+ orbitActive=true;spaceOre=d.crystal;sharedYard=d.yard;clockTarget=d.t
+ if(restored&&!$('colony').hidden)colonyPanel()
+ oreBodies.forEach((r,i)=>{r.g.visible=d.remaining[i]>0;r.b.collisionFilterMask=r.g.visible?-1:0})
+ let active=new Set()
+ for(let [n,c,x,y,z,heading,hp,q,version,role,load,built,fire,pitch] of d.fleet){
+ if(n===spaceID){myCrew=c;continue}
+ active.add(n)
+ let m=remoteShips.get(n)
+ if(m&&m.version!==version){forget(n,m);m=null}
+ if(!m){m=remoteModel(n,version);m.position.set(x,y,z);remoteShips.set(n,m)}
+ m.to.set(x,y,z);m.firing=fire
+ if(q)m.orientation.fromArray(q)
+ else m.orientation.setFromEuler(new T.Euler(pitch||0,-heading,0,'YXZ'))
+ if(role)for(let [i,b] of m.children.entries())b.visible=i<=built*m.children.length
+ }
+ for(let [n,m] of remoteShips)if(!active.has(n)){forget(n,m);designs.delete(n)}
+ }
+ orbitalWS.onclose=()=>{
+ for(let [n,m] of remoteShips)forget(n,m)
+ designs.clear();published=null;publication=0;spaceID=0;orbitActive=false;clockTarget=null;sharedYard=null
+ for(let a of oreBodies){a.g.visible=false;a.b.collisionFilterMask=0}
+ $('ore-guide').hidden=true
+ if(!$('colony').hidden)colonyPanel()
+ toast('Reconnecting to shared orbit…');setTimeout(connectedSpace,1800)}
+}
+function mineSpace(e){
+ let ray=new T.Raycaster()
+ let point=document.pointerLockElement?new T.Vector2():new T.Vector2(e.clientX/innerWidth*2-1,1-e.clientY/innerHeight*2)
+ ray.setFromCamera(point,cam)
+ let hit=ray.intersectObjects(oreBodies.filter(a=>a.g.visible).map(a=>a.g),true)[0]
+ if(!hit)return false
+ let node=oreBodies.findIndex(a=>a.g===hit.object.parent)
+ spaceSend({op:'mine',node});return true}
+ function orbitalFrame(t,center){
+ if(!orbitalWS||!orbitActive||t-lastMsg<100)return
+ lastMsg=t
+ publishHull()
+ spaceSend({op:'pose',pilot:piloting,velocity:piloting?tv(ship.velocity).toArray():null,q:piloting?quat(ship.quaternion).toArray():null,x:center.x,y:center.y,z:center.z,face:Math.atan2(aim.x,-aim.z),docked:!running})
+ let closest=oreBodies.filter(a=>a.g.visible).sort((a,b)=>a.g.position.distanceTo(center)-b.g.position.distanceTo(center))[0]
+ $('ore-guide').hidden=!closest
+ if(closest){
+ let p=closest.g.position.clone().project(cam),d=closest.g.position.distanceTo(center)-closest.r.r
+ $('panel').innerHTML+='<br>'+[...remoteShips.keys()].filter(n=>n>0).length+' other pilots · '+spaceOre+' crystal<br>Y · Mine　'+Math.max(0,d).toFixed(0)+' m'
+ let el=$('ore-guide')
+ el.hidden=Math.abs(p.x)>.9||Math.abs(p.y)>.78||p.z>1||d<1
+ el.style.left=(1+p.x)*50+'%';el.style.top=(1-p.y)*50+'%'}
+}
+ previewMat.opacity=.19
+ const s=new T.Scene(),cam=new T.PerspectiveCamera(68,innerWidth/innerHeight,.045,12000),sim=new C.World({allowSleep:false})
+ const lamp=lights(s);lamp.castShadow=true;lamp.shadow.mapSize.set(1536,1536);lamp.shadow.normalBias=.025;lamp.shadow.bias=-.0004
+ Object.assign(lamp.shadow.camera,{left:-17,right:17,top:17,bottom:-17,near:1,far:80});lamp.shadow.camera.updateProjectionMatrix();s.add(lamp.target)
+ sim.solver.iterations=18;sim.defaultContactMaterial.friction=.48;sim.defaultContactMaterial.restitution=.055
+ sim.broadphase=new C.SAPBroadphase(sim)
+ const vec=(x=0,y=0,z=0)=>new V(x,y,z),cv=v=>new C.Vec3(v.x,v.y,v.z),tv=v=>vec().copy(v),quat=q=>new T.Quaternion().copy(q),up=vec(0,1,0),front=vec(0,0,-1)
+ let sys=scenario==='launch'?731:Number(localStorageSafe('rw-system'))||731
+ function localStorageSafe(k){try{return localStorage.getItem(k)}catch{}}
+ seed=sys
+ const bodies=[],stars=[],scenery=group(s)
+ for(let i=0;i<5200;i++){let v=vec(rand()-.5,rand()-.5,rand()-.5).normalize().multiplyScalar(5500);stars.push(...v.toArray())}
+ const haze=group(s)
+ for(let i=0;i<24;i++){
+ let a=rand()*6.28,h=18+rand()*12
+ for(let j=0;j<6;j++){
+ let cloud=mesh(haze,rock,0xfff7de,Math.sin(a)*104+j*3,h+rand()*2,Math.cos(a)*104,5+rand()*5,1.5+rand()*2,4)
+ cloud.castShadow=false
+ }}
+ batch(haze);haze.children[0].material=new T.MeshBasicMaterial({color:0xfff6df,transparent:true,opacity:.18,depthWrite:false});haze.children[0].castShadow=false
+ let stargeo=new T.BufferGeometry();stargeo.setAttribute('position',new T.Float32BufferAttribute(stars,3))
+ const sky=new T.Points(stargeo,new T.PointsMaterial({color:0xf3f9ff,size:1.6,sizeAttenuation:false}));s.add(sky)
+ const dome=new T.Mesh(new T.SphereGeometry(4600,40,24),new T.ShaderMaterial({side:T.BackSide,depthWrite:false,uniforms:{zenith:{value:up.clone()},air:{value:1}},vertexShader:'varying vec3 v;void main(){v=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',fragmentShader:'varying vec3 v;uniform vec3 zenith;uniform float air;void main(){vec3 p=normalize(v);float h=max(0.,dot(p,zenith));vec3 c=mix(vec3(.61,.84,.92),vec3(.055,.19,.39),pow(h,.45));vec3 base=mix(vec3(.013,.025,.085),vec3(.18,.095,.26),pow(1.-abs(dot(p,normalize(vec3(.4,.85,-.3)))),9.));gl_FragColor=vec4(mix(base,c,air),1.);}' }))
+ dome.renderOrder=-10;s.add(dome)
+ function planet(name,p,r,palette,rate=0){
+ let geo=new T.SphereGeometry(r,80,48).toNonIndexed(),a=geo.attributes.position,cl=[],phase=rand()*8
+ for(let i=0;i<a.count;i+=3){
+ let q=vec().fromBufferAttribute(a,i).normalize(),n=Math.sin(q.x*9+phase)+Math.cos(q.z*7+q.y*6)+Math.sin(q.y*19+q.x*5)*.48+Math.cos(q.z*26)*.21
+ let c=new T.Color(palette[n<-.6?0:n<-.36?1:n<.65?2:3]).multiplyScalar(.89+rand()*.16)
+ for(let k=0;k<3;k++)cl.push(c.r,c.g,c.b)}
+ geo.setAttribute('color',new T.Float32BufferAttribute(cl,3))
+ let g=group(s);g.position.copy(p)
+ let m=new T.Mesh(geo,mergedMaterial);m.receiveShadow=true;g.add(m)
+ let b=new C.Body({type:rate?C.Body.KINEMATIC:C.Body.STATIC,shape:new C.Sphere(r),position:cv(p)});sim.addBody(b)
+ let obj={name,g,b,r,rate,base:p,palette};bodies.push(obj)
+ let props=group(g)
+ for(let i=0;i<420;i++){
+ let n=vec(rand()-.5,rand()-.5,rand()-.5).normalize();if(n.y>.98)continue
+ let root=group(props);root.position.copy(n.multiplyScalar(r-.3));root.quaternion.setFromUnitVectors(up,n.normalize())
+ let size=r*(.006+rand()*.029)
+ cyl(root,pick(palette.slice(1)),0,size*.4,0,size,size*(1+rand()),.25,6)}
+ batch(props);props.children[0].castShadow=false
+ return obj
+ }
+ let home=planet('Juniper',vec(0,-265,0),265,[0x36869d,0xe8bb70,0x91b94b,0x6ba74d])
+ let terra=planet('Saffron',vec(-197,545,-1740),365,[0x9a4051,0xf79455,0xde6841,0xffbb68],.0009)
+ let ice=planet('Lumen',vec(1320,1340,-1130),255,[0x4084bf,0x87e6ed,0xd9e8fa,0x779dc8],-.0014)
+ planet('Violet',vec(-1820,-335,800),305,[0x493685,0x9779d6,0xd265a4,0x924696],.0011)
+ for(let i=0;i<5;i++){let ring=new T.Mesh(new T.RingGeometry(470+i*32,495+i*32,110),new T.MeshBasicMaterial({color:i%2?0xffbb77:0xffdead,transparent:true,opacity:.5-i*.04,side:T.DoubleSide}));ring.rotation.set(1.25,.21,-.23);terra.g.add(ring)}
+ for(let i=0;i<61;i++){
+ let a=rand()*pi*2,r=720+rand()*450,p=vec(r*Math.sin(a),180+rand()*290,r*Math.cos(a)),rad=4+rand()*24
+ let g=mesh(s,rock,pick([0x76636b,0x84778d,0xb59786]),...p.toArray(),rad,rad,rad)
+ let b=new C.Body({type:C.Body.KINEMATIC,position:cv(p),shape:new C.Sphere(rad*.9)});sim.addBody(b)
+ b.angularVelocity.set(.03,rand()*.18,0);bodies.push({name:'Asteroid',g,b,r:rad*.9,rate:.0015,base:p})}
+ let pad=group(s)
+ for(let x=-7;x<=7;x++)for(let z=-7;z<=7;z++){
+ box(pad,(x+z)%2?0x64737b:0x6e8085,x,-.05,z,.989,.1,.989)
+ if(Math.abs(x)===7||Math.abs(z)===7)box(pad,yellow,x,.005,z,.77,.01,.11).rotation.y=Math.abs(x)===7?pi/2:0
+ if(Math.abs(x)===3&&Math.abs(z)<4)box(pad,white,x,.006,z,.09,.012,.84)}
+ batch(pad)
+ sim.addBody(new C.Body({shape:new C.Box(new C.Vec3(7.5,.35,7.5)),position:new C.Vec3(0,-.35,0)}))
+ for(let i=0;i<130;i++){
+ let a=rand()*2*pi,r=11+rand()*41,x=r*Math.cos(a),z=r*Math.sin(a),y=Math.sqrt(265**2-r*r)-265,h=1.3+rand()*5
+ if(i%3){cyl(scenery,0x71422a,x,y+h*.25,z,.22,h*.55)
+ for(let j=0;j<3;j++)cyl(scenery,[0x16634e,0x26835e,0x55a562][j],x,y+h*(.48+.24*j),z,h*(.33-j*.047),h*.63,.035,7)}
+ else stone(scenery,x,y,z,h*.4,0x758190)}
+ batch(scenery)
+ const labels=['Hull','Core','Engine','Motor','Wheel','Anchor','Belt','Feeder','Sensor','Cannon','Cargo','Ball','Glass','Weight','Hinge','Spring','Switch','Clock','AND','OR','NOT','XOR','Latch','Delay']
+ const axes=[vec(0,0,-1),vec(1),vec(0,0,1),vec(-1),up,vec(0,-1)]
+ const signals=['Always','Switch G','Sensor','Pulse','Forward ↑','Reverse ↓','Left ←','Right →']
+ const activeKinds=[2,3,6,7,9],loose=[10,11],mass=[5,8,6,4,3,20,5,7,2,6,4,3,2,26,3,2,1,1,1,1,1,1,1,1]
+ function part(k){
+ let g=new T.Group()
+ if(k>=16){
+ let base=[0xfd9241,0x568afb,0x1eaca6,0x3c8fbc,0xdf4957,0xa36fd5,0x4bb875,0xffb847][k-16]
+ box(g,dark,0,0,0,.96,.92,.96);box(g,base,0,0,0,1,.64,1)
+ for(let i of [-1,1])for(let j of [-1,1])cyl(g,yellow,.29*i,.46,.29*j,.062,.09)
+ box(g,black,0,.5,0,.53,.06,.53);box(g,cyan,0,.55,0,.36,.042,.12)
+ box(g,white,0,0,-.51,.5,.13,.04)
+ }else if(k===4||k===3||k===14){
+ if(k===4)g.scale.set(1.25,1.25,1)
+ cyl(g,k===4?black:iron,0,0,0,.49,.73,1,20).rotation.x=pi/2
+ for(let j of [-1,1]){
+ cyl(g,k===4?rim:orange,0,0,j*.38,.33,.11).rotation.x=pi/2
+ cyl(g,dark,0,0,j*.44,.16,.1,1,6).rotation.x=pi/2}
+ for(let i=0;i<12;i++){let t=group(g);t.rotation.z=i*pi/6;box(t,k===4?dark:yellow,0,.46,0,.13,.08,.76)}
+ }else if(k===11)mesh(g,new T.IcosahedronGeometry(.44,1),orange,0,0,0,1,1,1)
+ else if(k===6){let belt=copy(0);belt.scale.set(.5,1.4,.58);belt.rotation.y=pi/2;belt.position.y=-.39;return belt}
+ else if(k===9){let gun=copy(4);gun.scale.setScalar(.49);gun.rotation.y=pi/2;gun.position.y=-.5;return gun}
+ else if(k===15){for(let i=0;i<7;i++)cyl(g,yellow,0,0,i*.14-.42,.31,.065).rotation.x=pi/2}
+ else{
+ let c=[white,orange,iron,0,0,dark,0,yellow,0x2ab6a4,0,0xba6632,0,0x59cedc,iron][k]
+ box(g,dark,0,0,0,.97,.97,.97)
+ box(g,c,0,0,0,1,.85,.91);box(g,c,0,0,0,.87,1,.88)
+ for(let i of [-1,1])box(g,c,0,0,i*.461,.86,.84,.076)
+ if(k===1||k===12){
+ box(g,0x184059,0,.12,0,1.025,.52,1.018);box(g,cyan,0,.27,-.52,.69,.072,.04);box(g,white,0,.45,0,.94,.12,.94)}
+ if(k===2||k===7||k===8){
+ cyl(g,black,0,0,-.47,.44,.23,.8,10).rotation.x=pi/2
+ cyl(g,k===7?yellow:cyan,0,0,-.59,.31,.045).rotation.x=pi/2
+ for(let j of [-1,1])box(g,orange,j*.5,0,0,.05,.68,.24)}
+ if(k===5||k===10||k===13)for(let j of [-1,1])box(g,k===5?yellow:dark,j*.31,0,0,.1,1.01,1.01)
+ }
+ batch(g);return g
+ }
+ const parts=labels.map((_,k)=>part(k)),map=new Map(),history=[],items=[],hinges=[],flying=[],links=[]
+ const fleet=[],crew=[],plots=[],bits=[],dock=vec(-9,3,-4),sheds=group(s)
+let stock=110,deliveredOre=0,food=3,hunger=95,autofarm=true,autoeat=false,autoBuild=true,orders=[2,2],route=1,building=null,losses=0,chosen=0,library=[],fleetPlan,slotActive=false
+try{library=JSON.parse(localStorageSafe('rw-plans'))||[]}catch{}
+const dockPad=box(sheds,iron,-9,.02,-4,6,.32,6)
+for(let x of [-11.6,-6.4])for(let z of [-6.6,-1.4]){
+ box(sheds,dark,x,1.45,z,.33,3,.33);box(sheds,yellow,x,2.55,z,.38,.5,.38);box(sheds,cyan,x,3,z,.27,.35,.27)}
+for(let i=0;i<3;i++){
+ let g=group(s)
+ box(g,i===2?orange:white,0,0,0,.68,.47,.5);box(g,black,0,.06,.24,.55,.23,.12);box(g,cyan,0,.08,.318,.3,.087,.05)
+ for(let j of [-1,1]){if(i===2){box(g,black,j*.35,-.2,0,.22,.31,.75);box(g,yellow,j*.44,.09,0,.15,.5,.2)}
+ else{cyl(g,dark,j*.43,.1,0,.235,.12);cyl(g,orange,j*.43,.19,0,.18,.09)}}
+ batch(g);g.position.copy(dock);crew.push(g)
+}
+const beams=crew.map(()=>{let l=new T.Line(new T.BufferGeometry().setFromPoints([vec(),vec()]),new T.LineBasicMaterial({color:0x6effff}));s.add(l);l.frustumCulled=false;return l})
+ for(let i=0;i<6;i++){
+ let x=6+(i%2)*1.25,z=-3+Math.floor(i/2)*1.4
+ box(sheds,0x99582d,x,.16,z,1.2,.39,1.28);box(sheds,0x503037,x,.37,z,1.11,.09,1.16)
+ let g=group(s,x,.38,z)
+ for(let j=-1;j<=1;j++){
+ cyl(g,0x76ad35,j*.29,.39,0,.051,.8)
+ for(let k of [-1,1]){let leaf=mesh(g,rock,0x8dd347,j*.29,.45,k*.13,.088,.24,.074);leaf.rotation.x=k*.72}
+ mesh(g,rock,0xffab26,j*.29,.83,0,.15,.2,.16)}
+ batch(g);plots.push({g,growth:.14*i,planted:true})}
+batch(sheds)
+function harvest(){
+ let n=0;for(let p of plots)if(p.growth>=1){n++;p.growth=0;p.planted=false}
+ food+=n;if(n)toast('Harvested '+n+' meals')
+}
+function eat(){if(food>0&&hunger<100){food--;hunger=Math.min(100,hunger+30);toast('Meal consumed')}else toast(food?'Already full':'No food in storage')}
+function seedPlot(){for(let p of plots)p.planted=true}
+function blueprint(){
+ let plan=fleetPlan||JSON.parse(stamp())
+ return plan.filter(a=>![5,10,11].includes(a[3]))
+}
+function order(){
+ let role=[0,1].find(k=>fleet.filter(f=>f.role===k).length<orders[k])
+ if(role===undefined)return
+ let plan=blueprint(),price=Math.max(8,Math.ceil(plan.length*.72))
+ if(stock<price||!plan.some(a=>a[3]===1)||!plan.some(a=>a[3]===2))return
+ let root=group(s);root.position.copy(dock);let c=vec()
+ for(let p of plan)c.add(vec(...p.slice(0,3)))
+ c.divideScalar(plan.length)
+ root.scale.setScalar(.68)
+ stock-=price;building={root,plan,price,c,role,index:0,at:0}
+}
+function scrap(m){
+ let center=m.position.clone()
+ for(let i=0;i<11;i++){
+ let o=mesh(s,rock,i%2?orange:dark,...center.toArray(),.27,.27,.27)
+ bits.push({o,v:vec(rand()-.5,rand()-.3,rand()-.5).multiplyScalar(12),t:1.6})}
+ s.remove(m)
+}
+function finishShip(){
+ let {root,plan,role}=building
+ const groupMass=plan.reduce((n,p)=>n+mass[p[3]],0)
+ fleet.push({m:root,role,life:3+Math.ceil(plan.length/9),load:0,until:0,vel:vec(),guns:plan.filter(p=>p[3]===9).length,capacity:12+2*plan.filter(p=>p[3]===0).length,speed:T.MathUtils.clamp(3000*plan.filter(p=>p[3]===2).length/groupMass,34,165)})
+ building=null
+}
+function resetFleet(){
+ for(let f of [...fleet,...bits])s.remove(f.m||f.o)
+ if(building)s.remove(building.root)
+ building=null;fleet.length=bits.length=0;stock=110;food=3;hunger=95;losses=0;deliveredOre=0
+ for(let [i,p] of plots.entries()){p.planted=true;p.growth=i*.14}
+}
+function colony(dt){
+ if(running){
+ hunger=Math.max(0,hunger-dt*.42)
+ if(autoeat&&hunger<58&&food)eat()
+ if(!hunger)life-=dt*6
+ if(autoBuild&&!building&&scenario!=='launch')order()
+ if(building&&crew[2].position.distanceTo(dock)<5&&(building.at-=dt)<=0){
+ let b=building,[x,y,z,k,d]=b.plan[b.index],o=parts[k].clone()
+ o.position.set(x,y,z).sub(b.c);o.quaternion.setFromUnitVectors(front,axes[d]);b.root.add(o)
+ b.index++;b.at=Math.max(.035,5/b.plan.length)
+ if(b.index>=b.plan.length)finishShip()
+ }
+ }
+ for(let p of plots){
+ if(running&&p.planted)p.growth=Math.min(1,p.growth+dt/32)
+ p.g.scale.y=.05+p.growth*.95;p.g.visible=p.planted}
+ let ready=plots.find(p=>p.growth>=1)
+ for(let [i,g] of crew.entries()){
+ let a=planetTime*(1+i*.2)+i*pi,goal=dock.clone().add(vec(Math.cos(a)*2.35,Math.sin(a*2)*.5,Math.sin(a)*2.35))
+ if(i===2){goal.set(-6,.49,2+Math.sin(a*.42)*1.6)
+ if(running&&autofarm&&ready){goal.copy(ready.g.position).add(vec(0,.2,.7));if(g.position.distanceTo(goal)<.8){harvest();seedPlot()}}
+ else if(building)goal.set(-7,.54,-3+Math.sin(a)*1.4)}
+ else if(building)goal.y=2.6+building.index/building.plan.length*1.35
+ g.position.lerp(goal,Math.min(1,dt*(i===2?1.1:3)));g.lookAt(i===2?goal:dock)
+ let ray=beams[i],weld=building?.root.children.at(-1);ray.visible=!!weld
+ if(weld){let v=weld.position.clone().multiplyScalar(.68).add(dock);ray.geometry.setFromPoints([g.position,v]);g.lookAt(v)}
+ }
+ for(let f of fleet.slice()){
+ let p=f.m.position
+ if(f.life<=0){scrap(f.m);fleet.splice(fleet.indexOf(f),1);losses++;continue}
+ let enemy=invaders.reduce((best,e)=>!best||e.m.position.distanceTo(p)<best.m.position.distanceTo(p)?e:best,null)
+ let goal=dock.clone().add(vec(0,7,0)),dest=bodies[route]
+ let mine=tv(dest.b.position).add(home.base.clone().sub(tv(dest.b.position)).normalize().multiplyScalar(dest.r+46))
+ if(!f.role){
+ if(!f.load){goal=mine;if(p.distanceTo(goal)<16)f.load=f.capacity}
+ else if(p.distanceTo(goal)<17){stock+=f.load;deliveredOre+=f.load;f.load=0}
+ }else{
+ let leader=fleet.find(x=>!x.role)
+ goal=leader?leader.m.position.clone().add(vec(7,4,8)):mine
+ if(enemy&&enemy.m.position.distanceTo(p)<300)goal=enemy.m.position.clone().add(vec(0,8,18))}
+ if(enemy&&f.guns&&enemy.m.position.distanceTo(p)<135&&simTime>f.until){
+ let lead=enemy.m.position.clone().addScaledVector(enemy.vel,enemy.m.position.distanceTo(p)/196)
+ firePulse(p,lead.sub(p).normalize(),false,f);f.until=simTime+1.12/Math.min(4,f.guns)}
+ let delta=goal.sub(p),dv=delta.clone().multiplyScalar(1.5).clampLength(0,f.speed*(f.role?1.22:1))
+ f.vel.lerp(dv,Math.min(1,dt*2.6))
+ if(f.vel.length()>1)f.m.lookAt(p.clone().sub(f.vel))
+ p.addScaledVector(f.vel,dt)
+ for(let a of bodies){let q=tv(a.b.position),v=p.clone().sub(q);if(v.length()<a.r+3)p.copy(q).add(v.normalize().multiplyScalar(a.r+3))}
+ }
+ for(let b of bits.slice()){b.o.position.addScaledVector(b.v,dt);b.o.rotation.x+=dt*7;if((b.t-=dt)<0){s.remove(b.o);bits.splice(bits.indexOf(b),1)}}
+}
+function colonyPanel(){
+ let el=$('colony')
+ el.innerHTML='<b>COLONY / DOCK 01</b><h2>Shipyard</h2><p>Run starts construction. Haulers return ore and escorts engage nearby patrols. New orders replace losses up to the fleet targets.</p>'
+ let line=document.createElement('p');line.id='resources';el.append(line)
+ function btn(label,act){
+ let b=document.createElement('button');b.textContent=label;b.onclick=()=>{act();colonyPanel()};el.append(b)}
+ if(scenario==='launch'){
+ el.querySelector('b').textContent='SHARED ORBIT'
+ el.querySelector('p').textContent='Copy the ship you are piloting. Your crew supplies iron, steel and a CPU. Haulers return crystal to the islands. Escorts defend this route.'
+ line.id='sharedResources'
+ if(!orbitActive){line.textContent='Waiting for the orbital link…';btn('Close · K',()=>el.hidden=true);return}
+ let cells=[...map.values()].filter(p=>piloting&&p.b===ship)
+ let cost=document.createElement('p');cost.textContent=cells.length?'Each ship · '+Math.ceil(ship.mass/36)+' iron · '+Math.ceil(cells.length/32)+' steel · 1 CPU':'F · Pilot a build first';el.append(cost)
+ btn('Rock '+(freightNode+1)+' · '+(oreBodies[freightNode]?.g.visible?'ready':'empty'),()=>freightNode=(freightNode+1)%40)
+ btn('Nearest deposit',()=>{let here=piloting?core.m.position:eye
+ let first=oreBodies.filter(o=>o.g.visible).sort((a,b)=>a.g.position.distanceTo(here)-b.g.position.distanceTo(here))[0]
+ if(first)freightNode=oreBodies.indexOf(first)})
+ for(let role of ['cargo','guard'])btn(role==='cargo'?'Build hauler':'Build escort',()=>spaceSend({op:'commission',role,node:freightNode}))
+ btn('Toggle automatic replacement',()=>spaceSend({op:'replace'}))
+ }else{
+ btn('Auto-build '+(autoBuild?'on':'off'),()=>autoBuild=!autoBuild)
+ btn('Route · '+bodies[route].name,()=>route=route%3+1)
+ for(let i of [0,1]){btn((i?'Escorts ':'Haulers ')+orders[i]+'  +',()=>orders[i]=Math.min(8,orders[i]+1));btn('−',()=>orders[i]=Math.max(0,orders[i]-1))}
+ }
+ btn('Harvest',harvest);btn('Plant',seedPlot);btn('Robot farm '+(autofarm?'on':'off'),()=>autofarm=!autofarm);btn('Auto-eat '+(autoeat?'on':'off'),()=>autoeat=!autoeat);btn('Eat · N',eat)
+ btn(raid?'Stop raids':'Start raid',()=>{if(!running)start();raid=!raid;raidDelay=1})
+ el.insertAdjacentHTML('beforeend','<h2>Blueprints</h2><p>Save the pad, load it for editing, or send a design to the shipyard. Loading resets the simulation. Z undoes the load.</p>')
+ for(let i=0;i<3;i++){
+ let plan=library[i]
+ btn('Save '+(i+1),()=>{if(!plan||confirm('Replace slot '+(i+1)+'?')){library[i]=JSON.parse(stamp());try{localStorage.setItem('rw-plans',JSON.stringify(library))}catch{toast('Storage unavailable')}}})
+ if(plan){btn('Load · '+plan.length,()=>{if(running)stop();record();loadPlan(JSON.stringify(plan));homeView();el.hidden=true});if(scenario!=='launch')btn('Build '+(i+1),()=>{fleetPlan=plan;chosen=i+1;autoBuild=true})}}
+ if(scenario!=='launch')btn('Use current pad',()=>{fleetPlan=null;chosen=0});btn('Close · K',()=>el.hidden=true)
+}
+function openColony(){document.exitPointerLock?.();$('colony').hidden=!$('colony').hidden;keys.clear();colonyPanel()}
+
+let wiring=false,wireFrom=null,netTime=0,wireLines=[],life=100,score=0,nextShot=0,raid=false,raidDelay=12,hitAt=-10
+const invaders=[],bolts=[]
+function wireView(){
+ for(let l of wireLines){s.remove(l);l.geometry.dispose();l.material.dispose()}
+ wireLines=[]
+ for(let p of map.values())for(let id of p.inputs||[]){
+ let src=map.get(id);if(!src)continue
+ let l=new T.Line(new T.BufferGeometry().setFromPoints([src.m.position,p.m.position]),new T.LineBasicMaterial({color:cyan,depthTest:false,transparent:true}))
+ l.renderOrder=90;l.from=src;l.to=p;s.add(l);wireLines.push(l)}
+}
+function logic(){
+ for(let p of map.values()){
+ let vals=(p.inputs||[]).map(id=>!!map.get(id)?.out),a=vals[0]||false
+ let any=vals.some(Boolean),all=vals.length>0&&vals.every(Boolean)
+ switch(p.k){
+ case 8:p.state=p.detect;break
+ case 16:p.state=sw;break
+ case 17:p.state=simTime%1<.5;break
+ case 18:p.state=all;break
+ case 19:p.state=any;break
+ case 20:p.state=!a;break
+ case 21:p.state=vals.filter(Boolean).length%2===1;break
+ case 22:p.state=vals[1]?false:a?true:p.out;break
+ case 23:p.buffer.push(a);p.state=p.buffer.length>10?p.buffer.shift():false;break
+ default:p.state=vals.length?any:enabled(p)
+ }
+ }
+ for(let p of map.values())p.out=!!p.state
+}
+function alien(a,i,attack=false){
+ let m=group(s),r=attack?1.4:1.9
+ mesh(m,rock,0x46264d,0,0,0,1,.74,.78)
+ mesh(m,rock,0xdc4462,0,.37,0,.94,.42,.76)
+ box(m,0xffe75b,0,.1,.7,1.12,.2,.16)
+ for(let j of [-1,1]){
+ box(m,0x392948,j*1.11,0,0,.55,.5,1.7)
+ box(m,0xff4c59,j*1.11,.06,.87,.42,.3,.08)
+ box(m,0xd261bb,j*.85,.62,0,.18,1,.14).rotation.z=-j*.6}
+ batch(m);m.scale.setScalar(r)
+ let offset=attack?vec(i*7-7,9,-59):home.base.clone().sub(a.base).normalize().multiplyScalar(a.r+40).add(vec((i-2)*19,18*Math.sin(i),0))
+ m.position.copy(a.b.position).add(offset)
+ invaders.push({a,i,m,attack,life:attack?2:3,until:simTime+1,offset,vel:vec()})
+}
+function resetCombat(){
+ for(let q of [...bolts,...invaders])s.remove(q.m)
+ invaders.length=bolts.length=0;life=100;score=0;raid=false;raidDelay=12;nextShot=0;hitAt=-10
+ for(let a of bodies.slice(1,4))for(let i=0;i<5;i++)alien(a,i)
+}
+function firePulse(origin,dir,hostile=false,owner=null){
+ let m=mesh(s,rock,hostile?0xff3655:0x31ffff,...origin.toArray(),.135,.135,.93)
+ m.quaternion.setFromUnitVectors(front,dir)
+ bolts.push({m,hostile,owner,vel:dir.clone().multiplyScalar(hostile?32:196),t:hostile?4:2.2})
+}
+function shoot(){
+ if(!running||overhead||simTime<nextShot||!$('menu').hidden)return
+ let guns=piloting?[...map.values()].filter(p=>p.k===9&&p.b===ship):[]
+ if(piloting&&!guns.length){toast('Mount a Cannon on your ship');return}
+ spaceSend({op:'salvo',dx:aim.x,dy:aim.y,dz:aim.z});nextShot=simTime+(piloting?.17:.26)
+ if(piloting)for(let p of guns){
+ let origin=p.m.position.clone().addScaledVector(aim,1)
+ firePulse(origin,eye.clone().addScaledVector(aim,85).sub(origin).normalize(),false,ship)
+ ship.applyImpulse(cv(aim.clone().multiplyScalar(-8)),cv(origin.sub(tv(ship.position))))}
+ else firePulse(eye.clone().addScaledVector(aim,.52),aim)
+}
+function hitSegment(a,b,p,r){
+ let ab=b.clone().sub(a),d=p.clone().sub(a).dot(ab)/Math.max(1e-8,ab.lengthSq())
+ return a.clone().addScaledVector(ab,T.MathUtils.clamp(d,0,1)).distanceToSquared(p)<r*r
+}
+function battle(dt){
+ if(raid&&(raidDelay-=dt)<=0){for(let i=0;i<3;i++)alien(home,i,true);raidDelay=24}
+ let player=piloting?core.m.position:eye
+ if(simTime-hitAt>6)life=Math.min(100,life+dt*3)
+ for(let a of invaders){
+ let p=a.m.position,prey=player
+ for(let f of fleet)if(p.distanceTo(f.m.position)<p.distanceTo(prey))prey=f.m.position
+ let d=prey.distanceTo(p),v=prey.clone().sub(p).normalize(),goal=tv(a.a.b.position).add(a.offset)
+ if(d<390||a.attack){
+ let side=v.clone().cross(normal).normalize().multiplyScalar(Math.sin(simTime*1.2+a.i)*6)
+ a.vel.lerp(v.clone().multiplyScalar(T.MathUtils.clamp((d-31)*.8,-10,18)).add(side),dt*2)
+ if(d<90&&a.until<simTime){a.until=simTime+2.3+rand()*.98;firePulse(p.clone(),v,true)}
+ }else a.vel.lerp(goal.sub(p).clampLength(0,22),dt*3)
+ p.addScaledVector(a.vel,dt)
+ let q=tv(a.a.b.position),n=p.clone().sub(q)
+ if(n.length()<a.a.r+4)p.copy(q).add(n.normalize().multiplyScalar(a.a.r+4))
+ a.m.lookAt(prey)
+ }
+ for(let b of bolts.slice()){
+ let p=b.m.position,start=p.clone(),end=p.clone().addScaledVector(b.vel,dt),gone=false
+ b.vel.addScaledVector(gravity(p),dt*.12)
+ for(let x of map.values()){
+ if(x.b===b.owner||!hitSegment(start,end,x.m.position,.6))continue
+ if(b.hostile&&piloting&&x.b===ship){life-=9;hitAt=simTime}
+ if(x.b.mass)x.b.applyImpulse(cv(b.vel.clone().multiplyScalar(.1)),cv(end.clone().sub(tv(x.b.position))))
+ gone=true;break}
+ if(!gone&&b.hostile)for(let f of fleet)if(hitSegment(start,end,f.m.position,2.25)){f.life--;gone=true;break}
+ if(!gone&&b.hostile&&hitSegment(start,end,player,piloting?1.65:1)){life-=9;hitAt=simTime;gone=true}
+ if(!gone&&!b.hostile)for(let a of invaders)if(hitSegment(start,end,a.m.position,2.45)){
+ gone=true;if(--a.life<=0){scrap(a.m);invaders.splice(invaders.indexOf(a),1);score++;toast('Interceptor down · '+score)}break}
+ if(!gone)for(let a of bodies)if(end.distanceTo(a.b.position)<a.r){gone=true;break}
+ p.copy(end)
+ if(gone||(b.t-=dt)<0){s.remove(b.m);bolts.splice(bolts.indexOf(b),1)}
+ }
+ if(life<=0){stop();toast('Hull breached · Blueprint restored')}
+}
+
+ let running=false,piloting=false,jet=false,overhead=false,tool=0,dir=0,channel=0,reverse=false,sw=false,seen=false,brake=false,simTime=0
+ const eye=vec(5.7,2.25,6.9),vel=vec(),normal=up.clone(),aim=vec(-.73,-.056,-1).normalize(),target=vec(0,1,0)
+ let az=.53,elev=.75,zoom=14,down=null,pointer=new T.Vector2(),previewBlock,mark,core,ship,rootGroup,planetTime=0
+ const hand=group(cam)
+ s.add(cam)
+ box(hand,black,0,-.065,0,.108,.17,.14)
+ box(hand,orange,0,0,-.064,.15,.128,.36)
+ box(hand,iron,0,0,-.23,.11,.105,.3)
+ box(hand,cyan,0,.072,-.09,.055,.025,.163)
+ cyl(hand,dark,0,0,-.38,.066,.12).rotation.x=pi/2
+ batch(hand);hand.children[0].castShadow=false;hand.position.set(.32,-.245,-.46)
+ const saveKey='ridge-workshop-'+sys+(scenario==='diagnostics'||scenario==='defense'||scenario==='launch'?'_'+scenario:'')
+ function stamp(){return JSON.stringify([...map.values()].map(p=>[p.x,p.y,p.z,p.k,p.d,p.ch,p.rev,p.inputs]))}
+ function record(){history.push(stamp());if(history.length>70)history.shift()}
+ function persist(){wireView();try{localStorage.setItem(saveKey,stamp())}catch{}}
+ function put(x,y,z,k,d=0,ch=0,rev=false,inputs=[]){
+ let id=[x,y,z].join();if(map.has(id))return
+ let m=parts[k].clone();m.position.set(x,y+.5,z);m.quaternion.setFromUnitVectors(front,axes[d]);s.add(m)
+ let p={x,y,z,k,d,ch,rev,m,id,inputs,out:false,buffer:[]};map.set(id,p);m.traverse(o=>o.userData.cell=id);return p}
+ function loadPlan(text){wireFrom=null;
+ for(let p of map.values())s.remove(p.m);map.clear()
+ for(let a of JSON.parse(text))put(...a)
+ persist()
+ }
+ function example(n){
+ loadPlan('[]')
+ if(n===0){
+ for(let z=-2;z<=2;z++)for(let x=-1;x<=1;x++)if(Math.abs(x)+Math.max(-z,0)<3)put(x,1,z,z===2?2:0,z===2?2:0,z===2?4:0)
+ put(0,2,-1,1);put(0,2,0,12);put(0,2,1,0)
+ for(let j of [-1,1]){
+ for(let z=0;z<=2;z++)put(j*2,1,z,z===2?2:0,2,z===2?4:0)
+ put(j*2,2,2,0);put(j,2,-1,9,0,2);put(j,0,1,2,5,1);put(j,0,-1,2,5,1)}
+ }else if(n===1){
+ for(let z=-1;z<=1;z++)put(0,0,z,0)
+ put(0,1,0,1)
+ for(let x of [-1,1])for(let z of [-1,1])put(x,0,z,4,x>0?1:3,4,x<0)
+ }else if(n===2){
+ for(let x=-4;x<=3;x++)put(x,0,0,6,1)
+ put(-4,0,1,5);put(-4,1,1,7,0);put(2,1,1,8,0)
+ put(4,0,1,5);put(4,1,1,9,0,2,false,['2,1,1'])
+ }else if(n===3){
+ put(0,0,0,5);put(0,1,0,3,4);for(let x=-3;x<=3;x++)put(x,2,0,x===3?13:0)
+ }
+ persist()
+ }
+ try{let old=localStorageSafe(saveKey);if(old!==null)loadPlan(old);else example(0)}catch{example(0)}
+const xyz=p=>vec(p.x,p.y+.5,p.z),axis=p=>axes[p.d],neighbor=(p,v)=>map.get([p.x+v.x,p.y+v.y,p.z+v.z].join())
+ const rotor=p=>[3,4,14,15].includes(p.k)
+ function blocked(p,a){return loose.includes(p.k)||p.k===4||rotor(p)&&axis(p).equals(a)}
+ function start(){
+ if(!map.size)return toast('Place a block first')
+ running=true;wiring=false;wireFrom=null;simTime=0;netTime=0;resetCombat();resetFleet();sw=false;seen=false;core=null;ship=null;hideGhost()
+ for(let p of map.values()){p.b=null;p.out=false;p.buffer=[];p.next=0;p.joint=null;if(p.k===1&&!core)core=p}
+ for(let p of map.values()){
+ if(p.b)continue
+ let list=[p],sum=0,c=vec(),fixed=false;p.b=true
+ for(let t of list){
+ sum+=mass[t.k];c.addScaledVector(xyz(t),mass[t.k]);fixed||=t.k===5
+ for(let a of axes){
+ let n=neighbor(t,a);if(!n||n.b||blocked(t,a)||blocked(n,a.clone().negate()))continue
+ n.b=true;list.push(n)}}
+ c.divideScalar(sum)
+ let b=new C.Body({mass:fixed?0:sum,position:cv(c.clone().addScaledVector(up,[...map.values()].some(t=>t.k===4&&t.y===0)&&!fixed?.14:0)),linearDamping:.055,angularDamping:.32})
+ for(let t of list){
+ let off=xyz(t).sub(c),shape=new C.Box(new C.Vec3(.49,.49,.49))
+ if(t.k===4)shape=new C.Cylinder(.62,.62,.72,20)
+ if(t.k===11)shape=new C.Sphere(.44)
+ if(t.k===6){shape=new C.Box(new C.Vec3(.49,.36,.49));off.y-=.13}
+ if(t.k===15)shape=new C.Box(new C.Vec3(.24,.24,.24))
+ let q=new C.Quaternion()
+ if(t.k===4)q.setFromVectors(cv(up),cv(axis(t)))
+ b.addShape(shape,cv(off),q)
+ t.b=b;t.offset=xyz(t).sub(c);t.rest=t.m.quaternion.clone()
+ }
+ sim.addBody(b);items.push(b)
+ }
+ if(core)ship=core.b
+ for(let p of map.values())if(rotor(p)){
+ let a=axis(p),wheel=p.k===4
+ let n=neighbor(p,a.clone().multiplyScalar(wheel?-1:1))
+ if(!n||p.b===n.b||(!p.b.mass&&!n.b.mass))continue
+ let base=wheel?n.b:p.b,end=wheel?p.b:n.b,loc=tv(p.b.position).add(p.offset).addScaledVector(a,wheel?-.5:.5)
+ if(p.k===15){
+ let sp=new C.Spring(base,end,{restLength:1,stiffness:185,damping:11,localAnchorA:cv(p.offset),localAnchorB:cv(n.offset)})
+ links.push(sp);continue}
+ let h=new C.HingeConstraint(base,end,{pivotA:cv(loc.clone().sub(tv(base.position))),pivotB:cv(loc.clone().sub(tv(end.position))),axisA:cv(a),axisB:cv(a),collideConnected:false,maxForce:2e5})
+ if(p.k!==14){h.enableMotor();h.setMotorMaxForce(wheel?40:145)}
+ p.joint=h;sim.addConstraint(h);hinges.push(h)
+ }
+ ui()
+ }
+ function stop(){
+ flightMode='assist';running=false;piloting=false;ship=null;resetCombat();resetFleet();core=null
+ for(let h of hinges)sim.removeConstraint(h)
+ for(let b of items)sim.removeBody(b)
+ for(let f of flying){sim.removeBody(f.b);s.remove(f.m)}
+ hinges.length=items.length=flying.length=links.length=0
+ for(let p of map.values()){p.b=null;p.m.position.copy(xyz(p));p.m.quaternion.setFromUnitVectors(front,axis(p))}
+ homeView();ui()
+ }
+ function homeView(){eye.set(5.7,2.25,6.9);vel.set(0,0,0);normal.copy(up);aim.set(-.73,-.056,-1).normalize();target.set(0,1,0);jet=false;az=.53;elev=.75;zoom=14}
+ function pos(p){return p.offset.clone().applyQuaternion(p.b.quaternion).add(tv(p.b.position))}
+ function direction(p){return axis(p).clone().applyQuaternion(p.b.quaternion)}
+ // The same time law moves the visible planet, collider and preview.
+ function trackAt(a,seconds){
+ if(!a.rate)return a.base.clone()
+ let angle=a.rate*seconds,c=Math.cos(angle),s=Math.sin(angle)
+ return vec(a.base.x*c+a.base.z*s,a.base.y,a.base.z*c-a.base.x*s)}
+ function field(r,seconds){
+ // Blend into a planet-relative two-body orbit near the surface. Include
+ // the planet's translation acceleration so satellites follow their primary.
+ const g=vec(),local=vec()
+ let blend=0
+ for(let a of bodies.slice(0,4)){
+ let center=trackAt(a,seconds),d=center.clone().sub(r),radius=Math.max(a.r,d.length())
+ d.normalize().multiplyScalar(9.81*(a.r/radius)**2);g.add(d)
+ let influence=1-T.MathUtils.smoothstep(radius/a.r,1.65,2.25)
+ if(influence>blend){
+ blend=influence;local.copy(d)
+ local.x-=center.x*a.rate*a.rate;local.z-=center.z*a.rate*a.rate}}
+ return g.lerp(local,blend)}
+ function orbitalState(r,v){
+ let planet=bodies.slice(0,4).reduce((a,b)=>r.distanceToSquared(a.b.position)/a.r**2<r.distanceToSquared(b.b.position)/b.r**2?a:b)
+ let axis=r.clone().sub(tv(planet.b.position)),radius=axis.length()
+ axis.normalize()
+ let relative=v.clone().sub(tv(planet.b.velocity)),climb=relative.dot(axis)
+ let side=relative.addScaledVector(axis,-climb)
+ let circular=Math.sqrt(9.81*planet.r**2/Math.max(1,radius))
+ return {planet,axis,side,climb,circular,height:radius-planet.r}}
+ function forecast(r,v,time,period){
+ let points=[r.clone()],dt=Math.min(.5,period/180),impact=null
+ for(let i=1;i<=180;i++){
+ v.addScaledVector(field(r,time),dt*.5);r.addScaledVector(v,dt);time+=dt
+ v.addScaledVector(field(r,time),dt*.5);points.push(r.clone())
+ let ground=bodies.slice(0,4).find(a=>trackAt(a,time).distanceTo(r)<a.r+1)
+ if(ground){impact=ground.name;break}}
+ return {points,impact}}
+ function gravity(r){
+ return field(r,planetTime)
+ }
+ function nearest(r){
+ let near=home,d=Infinity
+ for(let a of bodies){let z=r.distanceTo(a.b.position)-a.r;if(z<d){near=a;d=z}}
+ return [near,d]
+ }
+ function emitPart(p){
+ if(flying.length>=90)return
+ let gun=p.k===9,a=direction(p),r=pos(p).addScaledVector(a,gun?1.36:1.03)
+ if(!gun&&flying.some(f=>r.distanceTo(f.b.position)<.74))return
+ let b=new C.Body({mass:gun?.8:2,position:cv(r),shape:new C.Sphere(gun?.16:.34)})
+ b.velocity.copy(p.b.velocity);let impulse=a.clone().multiplyScalar(gun?29:1.5)
+ b.applyImpulse(cv(impulse));if(p.b.mass)p.b.applyImpulse(cv(impulse.negate()),cv(r.sub(tv(p.b.position))))
+ let m=mesh(s,rock,gun?yellow:orange,0,0,0,gun?.17:.36,gun?.17:.36,gun?.17:.36)
+ sim.addBody(b);flying.push({m,b,t:gun?5:18})
+ }
+ function enabled(p){return [true,sw,seen,simTime%2<.65,keys.has('arrowup'),keys.has('arrowdown'),keys.has('arrowleft'),keys.has('arrowright')][p.ch]}
+ let flightMode='assist',traceAt=0,traceInfo=''
+ const trace=new T.Line(new T.BufferGeometry(),new T.LineBasicMaterial({color:cyan,transparent:true,opacity:.92}))
+ trace.visible=false;trace.frustumCulled=false;s.add(trace)
+ function flightSetting(mode){
+ if(!piloting)return
+ if(mode==='circle'&&orbitalState(tv(ship.position),tv(ship.velocity)).height<25)return toast('Climb at least 25 m above the planet')
+ flightMode=mode;traceAt=0;ui()}
+ function plotFlight(t){
+ trace.visible=piloting&&flightMode!=='assist'
+ if(!trace.visible||t<traceAt)return
+ traceAt=t+250
+ let r=tv(ship.position),v=tv(ship.velocity),a=orbitalState(r,v)
+ let prediction=forecast(r,v,planetTime,2*pi*(a.height+a.planet.r)/a.circular)
+ let path=prediction.points
+ trace.geometry.dispose();trace.geometry=new T.BufferGeometry().setFromPoints(path)
+ trace.material.color.set(prediction.impact?orange:cyan)
+ traceInfo=a.planet.name+' · sideways '+a.side.length().toFixed(1)+' / '+a.circular.toFixed(1)+' m/s · climb '+a.climb.toFixed(1)+' m/s'
+ if(prediction.impact)traceInfo+=' · path meets '+prediction.impact
+ }
+ function alignClock(seconds){
+ // Carry nearby objects along with their primary after a hidden tab or network pause.
+ for(let a of bodies.slice(1,4)){
+ const old=tv(a.b.position),next=trackAt(a,seconds),move=next.clone().sub(old)
+ const deltaV=vec(a.rate*move.z,0,-a.rate*move.x)
+ for(let b of [...items,...flying.map(f=>f.b)])if(b.mass&&old.distanceTo(b.position)<a.r*1.65){
+ b.position.vadd(cv(move),b.position);b.velocity.vadd(cv(deltaV),b.velocity);b.aabbNeedsUpdate=true}
+ if(eye.distanceTo(old)<a.r*1.65){eye.add(move);vel.add(deltaV)}
+ a.b.position.copy(next);a.b.aabbNeedsUpdate=true;a.g.position.copy(next)
+ }
+ planetTime=seconds
+ }
+ function tick(dt){
+ planetTime+=dt
+ if(clockTarget!==null){clockTarget+=dt;planetTime+=T.MathUtils.clamp((clockTarget-planetTime)*dt*4,-.1*dt,.1*dt)}
+ for(let a of bodies)if(a.rate){
+ a.b.position.copy(trackAt(a,planetTime))
+ let q=tv(a.b.position).sub(home.base);a.b.velocity.set(a.rate*q.z,0,-a.rate*q.x)}
+ simTime+=dt
+ let vehicle=piloting&&ship,ref=vehicle?tv(ship.position):eye
+ let [near,h]=nearest(ref),outward=ref.clone().sub(tv(near.b.position)).normalize()
+ if(h<90&&near.r>40){
+ let prev=normal.clone()
+ normal.lerp(outward,Math.min(dt*4,1)).normalize()
+ aim.applyQuaternion(new T.Quaternion().setFromUnitVectors(prev,normal)).normalize()}
+ let right=aim.clone().cross(normal).normalize(),forward=normal.clone().cross(right).normalize()
+ let walk=forward.clone().multiplyScalar(+keys.has('w')-keys.has('s')).addScaledVector(right,+keys.has('d')-keys.has('a'))
+ let vertical=+keys.has(' ')-keys.has('c')
+ if(!vehicle){
+ if(jet){
+ let speed=keys.has('shift')?115:15
+ let input=aim.clone().multiplyScalar(+keys.has('w')-keys.has('s')).addScaledVector(right,+keys.has('d')-keys.has('a')).addScaledVector(normal,vertical)
+ vel.lerp(input.normalize().multiplyScalar(speed).add(tv(near.b.velocity)),1-Math.exp(-dt*4))
+ }else{
+ let fall=vel.dot(normal)
+ vel.lerp(walk.normalize().multiplyScalar(keys.has('shift')?9:4.4).addScaledVector(normal,fall).add(tv(near.b.velocity)),1-Math.exp(-dt*13))
+ vel.addScaledVector(gravity(eye),dt)
+ if(h<1.85&&vertical>0)vel.addScaledVector(normal,5.7)
+ }
+ eye.addScaledVector(vel,dt)
+ let height=eye.distanceTo(near.b.position)-near.r
+ if(height<1.68){eye.addScaledVector(outward,1.68-height);vel.addScaledVector(outward,-Math.min(0,vel.dot(outward)))}
+ if(Math.abs(eye.x)<7.6&&Math.abs(eye.z)<7.6&&eye.y<1.68&&eye.y>-.5){eye.y=1.68;vel.y=Math.max(vel.y,0)}
+ for(let p of map.values()){
+ let d=eye.clone().addScaledVector(normal,-.68).sub(p.m.position)
+ if(d.lengthSq()>2.4)continue
+ let q=p.m.quaternion.clone();d.applyQuaternion(q.clone().invert())
+ let delta=d.clone().sub(d.clone().clampScalar(-.49,.49))
+ if(delta.length()<.37&&delta.length()>.0001)eye.addScaledVector(delta.clone().normalize().applyQuaternion(q),.37-delta.length())
+ }
+ }
+ if(running){
+ for(let b of [...items,...flying.map(f=>f.b)])if(b.mass)b.force.vadd(cv(gravity(tv(b.position)).multiplyScalar(b.mass)),b.force)
+ for(let link of links)link.applyForce()
+ let movable=[...items.filter(b=>b.mass),...flying.map(f=>f.b)]
+ seen=false
+ for(let p of map.values())if(p.k===8){
+ let r=pos(p).addScaledVector(direction(p),1.15)
+ p.detect=movable.some(b=>b!==p.b&&r.distanceTo(b.position)<1.08)||invaders.some(a=>a.m.position.distanceTo(r)<12);if(p.detect)seen=true}
+ if(simTime>=netTime){logic();netTime=simTime+.05}
+ for(let p of map.values()){
+ let active=p.inputs.length?p.out:enabled(p)
+ if(p.joint&&p.k!==14){
+ let speed=p.k===4?12:2.6
+ if(p.k===4&&keys.has('arrowdown')){active=true;speed=-speed}
+ if(p.k===4&&(keys.has('arrowleft')||keys.has('arrowright'))){active=true;speed=(keys.has('arrowleft')?1:-1)*axis(p).x*8}
+ p.joint.setMotorSpeed(active?(p.rev?-1:1)*speed:0)}
+ if(p.k===6&&active){
+ let r=pos(p),d=direction(p).multiplyScalar(p.rev?-1:1),u=up.clone().applyQuaternion(p.b.quaternion)
+ for(let b of movable)if(b!==p.b){
+ let z=tv(b.position).sub(r),y=z.dot(u)
+ if(y<.34||y>1.07||z.addScaledVector(u,-y).length()>.76)continue
+ let dv=d.clone().multiplyScalar(3).add(tv(p.b.velocity)).sub(tv(b.velocity))
+ dv.addScaledVector(u,-dv.dot(u));b.applyImpulse(cv(dv.multiplyScalar(Math.min(.32,dt*19)*b.mass)))}
+ }
+ if(p.k===9&&!(piloting&&p.b===ship)&&active&&simTime>p.next){let origin=pos(p),a=invaders.filter(a=>a.m.position.distanceTo(origin)<100).sort((a,b)=>a.m.position.distanceTo(origin)-b.m.position.distanceTo(origin))[0];if(a){firePulse(origin,a.m.position.clone().sub(origin).normalize(),false,p.b);p.next=simTime+.41}}
+ if((p.k===7||p.k===9&&!(piloting&&p.b===ship))&&active&&simTime>p.next){emitPart(p);p.next=simTime+(p.k===9?.58:1.48)}
+ if(p.k===2&&p.b.mass&&active&&!(vehicle&&p.b===ship)){
+ let a=direction(p).multiplyScalar(p.rev?125:-125)
+ p.b.applyForce(cv(a),cv(pos(p).sub(tv(p.b.position))))}
+ }
+ if(vehicle){
+ let engines=[...map.values()].filter(p=>p.b===ship&&p.k===2)
+ let desired=walk.normalize().addScaledVector(normal,vertical).normalize().multiplyScalar(keys.has('shift')?190:36)
+ if(keys.has('w')||keys.has('s'))desired.addScaledVector(normal,aim.dot(normal)*(keys.has('w')?1:-1)*(keys.has('shift')?170:30))
+ desired.add(tv(near.b.velocity))
+ let limit=engines.length*500/ship.mass,accel
+ ship.linearDamping=flightMode==='assist'?.055:0
+ if(flightMode==='assist')accel=desired.sub(tv(ship.velocity)).multiplyScalar(2).sub(gravity(tv(ship.position))).clampLength(0,limit)
+ else if(flightMode==='circle'){
+ let a=orbitalState(tv(ship.position),tv(ship.velocity))
+ let tangent=a.side.length()>.5?a.side.clone().normalize():aim.clone().projectOnPlane(a.axis).normalize()
+ if(!tangent.lengthSq())tangent=right.clone().projectOnPlane(a.axis).normalize()
+ let error=tangent.multiplyScalar(a.circular).sub(a.side).addScaledVector(a.axis,-a.climb)
+ let fraction=Math.min(1,a.side.length()/a.circular)
+ accel=error.clone().multiplyScalar(3).addScaledVector(a.axis,9.81*(a.planet.r/(a.height+a.planet.r))**2*(1-fraction*fraction)).clampLength(0,limit)
+ if(error.length()<.06){flightSetting('coast');toast('On course · engines idle')}
+ }else{
+ let throttle=keys.has('shift')?1:.25
+ accel=aim.clone().multiplyScalar(+keys.has('w')-keys.has('s')).addScaledVector(right,+keys.has('d')-keys.has('a')).addScaledVector(normal,vertical).clampLength(0,1).multiplyScalar(limit*throttle)
+ }
+ ship.force.vadd(cv(accel.multiplyScalar(ship.mass)),ship.force)
+ let goal=new T.Quaternion().setFromRotationMatrix(new T.Matrix4().lookAt(vec(),aim,normal))
+ let dq=goal.multiply(quat(ship.quaternion).invert())
+ ship.angularVelocity.lerp(cv(vec(dq.x,dq.y,dq.z).multiplyScalar(Math.sign(dq.w)*5)),.15,ship.angularVelocity)
+ }
+ }
+ colony(dt);if(running){battle(dt);if(keys.has('e'))shoot()}
+ sim.step(dt)
+ if(vehicle&&scenario==='launch'&&ship.velocity.length()>cruiseLimit)ship.velocity.scale(cruiseLimit/ship.velocity.length(),ship.velocity)
+ for(let a of bodies)if(a.rate){a.g.position.copy(a.b.position);a.g.quaternion.copy(a.b.quaternion)}
+ if(running){
+ for(let p of map.values()){p.m.position.copy(pos(p));p.m.quaternion.copy(p.b.quaternion).multiply(p.rest)}
+ for(let f of flying.slice()){f.m.position.copy(f.b.position);f.m.quaternion.copy(f.b.quaternion);if((f.t-=dt)<0){sim.removeBody(f.b);s.remove(f.m);flying.splice(flying.indexOf(f),1)}}
+ if(vehicle)eye.copy(core.m.position).addScaledVector(normal,.62).addScaledVector(aim,.62)
+ }
+ }
+document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').innerHTML+'</h1><button id="buildmode">Build</button><button id="launch">▶ Run</button><button id="bird">V · Orbit</button><button id="fleetbtn">K · Colony</button><button id="manual">?</button>'
+ $('menu').innerHTML='<b>RIDGEWORKS / FREE BUILD</b><h2>Orbital workshop</h2><p>B toggles wiring. Click a source and then an input. Repeat to disconnect. Gates evaluate at 20 Hz. Latch uses set then reset. Delay stores 10 ticks. P starts raids. Click or hold E to fire while running. Click a face to attach a part. Right-click to remove. Drag to look or press L for mouse look. Scroll through parts. R turns the output, T changes its trigger, X reverses it. The arrow points out of the part.</p><p>Adjacent blocks weld together. Anchor fixes a structure. Motor and hinge connect to a separate assembly on their arrow side. Wheels attach by their back face. Cargo and balls stay loose.</p><p>Enter runs or resets. G toggles the switch. Sensors activate every part set to Sensor. Use arrow keys for wheels. F pilots the first free Core with engines. Flight assist allocates engine power by mass. Space climbs, C descends, Shift boosts. O cuts flight assist. In free orbit, hold W to thrust along your sight line and S to brake against it. Above 25 m, R aims for circular speed. V and zoom out to see the predicted coast. Orange means a planet is in your path. J toggles jetpack. H returns home.</p><b>Load a design · Z undoes</b><div id="designs"></div><button id="valley">Foundry Valley · Production & defense</button><button id="back">Back to workshop</button>'
+ let style=document.createElement('style');style.textContent=`
+ header button{width:auto;padding:0 14px;font-size:18px}#launch{background:#ffba42;color:#162527}#manual{width:44px}
+ #reticle{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:9px;height:9px;border:2px solid white;box-shadow:0 0 3px #122;border-radius:50%;pointer-events:none}
+ #designs{display:grid;grid-template-columns:1fr 1fr;gap:0 6px}#designs button,#menu button{font-size:17px}
+ #panel{position:fixed;right:23px;top:82px;text-align:right;text-shadow:0 1px 3px #000;font:17px C;line-height:1.6;pointer-events:none}
+ #menu{z-index:6;width:min(480px,96vw)}#info{pointer-events:auto;display:flex;gap:13px;align-items:center}#info button{font:14px B;box-shadow:none;padding:4px 8px}
+ #info button:hover{color:var(--gold)}#info strong{font-size:16px}nav button{width:clamp(63px,6.7vw,90px)}
+ #keys{pointer-events:none}.beacon{position:fixed;transform:translate(-50%,-50%);font:16px C;color:#fff9e9;text-shadow:0 2px 4px #112;pointer-events:none}
+ @media(max-width:800px){nav button{width:10.5vw}header button{font-size:15px;padding:0 6px}#panel{display:none}#info{gap:4px}}
+ `;document.head.append(style)
+ document.body.insertAdjacentHTML('beforeend','<div id="reticle"></div><div id="panel"></div>')
+ for(let a of bodies.slice(0,4)){a.label=document.createElement('div');a.label.className='beacon';document.body.append(a.label)}
+ let nav=document.querySelector('nav'),thumbs=[]
+ renderer.setSize(130,130,false)
+ for(let part of parts){
+ let sc=new T.Scene(),c=new T.OrthographicCamera(-.94,.94,.94,-.94,.05,20)
+ lights(sc);sc.add(part.clone());c.position.set(-3,2.4,-4);c.lookAt(0,0,0);renderer.render(sc,c);thumbs.push(canvas.toDataURL())}
+ document.body.insertAdjacentHTML('beforeend','<div id="colony" hidden></div>')
+ style.textContent+='#colony{position:fixed;top:77px;right:14px;width:min(365px,96vw);max-height:calc(100vh - 90px);overflow:auto;padding:18px;background:#132226f5;border:1px solid #ffffff50;border-radius:12px;z-index:5}#colony button{display:inline-flex;margin:4px 4px 1px 0;padding:6px 10px;font:16px C}#colony h2{margin-top:9px}#resources{color:#ffd06a;margin:10px 0}#colony p{font-size:14px}#panel{color:#fff;text-shadow:0 1px 5px #000,0 0 3px #000}'
+ $('fleetbtn').onclick=openColony
+ let page=0,icons=''
+ function ui(){
+ $('buildmode').textContent=piloting?'F · Exit ship':jet?'J · Jetpack':'J · Walk'
+ $('launch').textContent=running?'↺ Reset':'▶ Run'
+ $('bird').textContent=overhead?'V · First person':'V · Bird’s eye'
+ $('reticle').hidden=overhead
+ let sig=tool+'/'+page+'/'+running
+ if(icons!==sig){
+ icons=sig;nav.innerHTML='';nav.style.display=running?'none':'flex'
+ for(let j=page*8;j<page*8+8;j++){
+ let b=document.createElement('button');b.innerHTML='<i>'+(j%8+1)+'</i><img draggable=false src="'+thumbs[j]+'">'+labels[j]
+ b.classList.toggle('active',j===tool);b.onclick=()=>choose(j);nav.append(b)}}
+ $('info').style.bottom=running?'31px':'115px'
+ $('info').innerHTML=running?'<strong>'+(piloting?'Pilot':'Simulating')+'</strong><button id="fly">'+(piloting?'F · Exit':'F · Pilot')+'</button><button id="toggle">G · Switch '+(sw?'on':'off')+'</button>':'<strong>'+labels[tool]+'</strong><button id="turn">R · '+['North','East','South','West','Up','Down'][dir]+'</button><button id="signal">T · '+signals[channel]+'</button><button id="more">Q · '+(page+1)+'/3</button>'
+ if(piloting){
+ let b=document.createElement('button');b.textContent=flightMode==='assist'?'O · Coast':'O · Assist'
+ b.onclick=()=>flightSetting(flightMode==='assist'?'coast':'assist');$('info').append(b)
+ let r=document.createElement('button');r.textContent='R · Orbit';r.onclick=()=>flightSetting('circle');$('info').append(r)}
+ if(!running){let b=document.createElement('button');b.textContent=wiring?(wireFrom?'B · Select input':'B · Select source'):'B · Wire';b.onclick=toggleWire;$('info').append(b)}
+ if(running){$('fly').onclick=pilot;$('toggle').onclick=()=>{sw=!sw;ui()}}
+ else{$('turn').onclick=turn;$('signal').onclick=trigger;$('more').onclick=()=>choose((tool+8)%24)}
+ $('keys').innerHTML=running?'<kbd>Click / E</kbd> Fire <kbd>P</kbd> Raid <kbd>Space / C</kbd> Up / down <kbd>Shift</kbd> Boost <kbd>V</kbd> View <kbd>Enter</kbd> Reset':'<kbd>Click</kbd> Attach <kbd>Right click</kbd> Remove <kbd>Drag</kbd> Look <kbd>WASD</kbd> Move <kbd>Z</kbd> Undo <kbd>F</kbd> Pilot <kbd>?</kbd> Designs'
+ }
+ function choose(k){wiring=false;wireFrom=null;tool=k;page=Math.floor(k/8);hideGhost();ui()}
+ function turn(){dir=(dir+1)%6;hideGhost();ui()}
+ function trigger(){channel=(channel+1)%signals.length;ui()}
+ function pilot(){
+ if(piloting){flightMode='assist';ship.linearDamping=.055;piloting=false;jet=true;eye.addScaledVector(normal,2);vel.copy(ship.velocity);ui();return}
+ let planCore=[...map.values()].find(p=>p.k===1)
+ if(!planCore)return toast('Add a Core to pilot')
+ if(!running)start()
+ if(!ship?.mass||![...map.values()].some(p=>p.b===ship&&p.k===2))return toast('Connect engines to a Core and remove anchors')
+ piloting=true;overhead=false;jet=false;aim.copy(front).applyQuaternion(ship.quaternion);normal.copy(up).applyQuaternion(ship.quaternion);ui()
+ }
+ function changeView(){overhead=!overhead;document.exitPointerLock?.();if(overhead){target.copy(piloting?core.m.position:eye.length()<16?vec(0,1,0):eye);zoom=14}hideGhost();ui()}
+ function guide(){document.exitPointerLock?.();keys.clear();$('menu').hidden=!$('menu').hidden}
+ function toggleJet(){if(piloting)return pilot();jet=!jet;ui();toast(jet?'Jetpack • Space lifts, Shift boosts':'Walking')}
+ $('manual').onclick=$('back').onclick=guide;$('bird').onclick=changeView;$('launch').onclick=()=>running?stop():start();$('buildmode').onclick=toggleJet
+ $('valley').onclick=()=>{location.hash='valley';location.reload()}
+ for(let [i,name] of ['Starling ship','Scout rover','Sorting line','Rotary arm','Empty pad'].entries()){
+ let b=document.createElement('button');b.textContent=name;b.onclick=()=>{if(running)stop();record();example(i);homeView();hideGhost();guide();ui()};$('designs').append(b)}
+ const aimRay=new T.Raycaster(),padPlane=new T.Plane(up,0)
+ let arrow=new T.ArrowHelper(front,vec(),1.05,0xffb432,.22,.17);s.add(arrow)
+ let highlight=new T.Box3Helper(new T.Box3(),0xffcf48);s.add(highlight)
+ function hideGhost(){if(previewBlock)s.remove(previewBlock);previewBlock=null;arrow.visible=highlight.visible=false;mark=null}
+ function pickFace(){
+ if(running||!$('menu').hidden||down?.moved){hideGhost();return}
+ aimRay.setFromCamera(overhead?pointer:new T.Vector2(),cam)
+ let hit=aimRay.intersectObjects([...map.values()].map(p=>p.m),true)[0],v,p
+ if(hit){
+ p=map.get(hit.object.userData.cell)
+ let n=hit.face.normal.clone().transformDirection(hit.object.matrixWorld)
+ let a=axes.reduce((u,w)=>w.dot(n)>u.dot(n)?w:u)
+ v=vec(p.x,p.y,p.z).add(a)
+ }else{
+ let f=aimRay.ray.intersectPlane(padPlane,new V());if(!f){hideGhost();return}v=f.round()
+ }
+ if(!overhead&&cam.position.distanceTo(v)>15||Math.abs(v.x)>32||Math.abs(v.z)>32||v.y<0||v.y>48){hideGhost();if(p)mark={p};return}
+ let id=v.toArray().join()
+ mark={p,v,id}
+ if(!previewBlock){
+ previewBlock=parts[tool].clone()
+ previewBlock.traverse(m=>{if(m.isMesh){m.material=previewMat;m.castShadow=false}})
+ s.add(previewBlock)}
+ previewBlock.visible=!wiring&&!map.has(id);previewBlock.position.copy(v).addScaledVector(up,.5);previewBlock.quaternion.setFromUnitVectors(front,axes[dir])
+ highlight.visible=!!p;if(p)highlight.box.setFromCenterAndSize(p.m.position,vec(1.04,1.04,1.04))
+ arrow.visible=previewBlock.visible&&(activeKinds.includes(tool)||[4,8,14,15].includes(tool))
+ arrow.position.copy(previewBlock.position);arrow.setDirection(axes[dir])
+ }
+ function toggleWire(){wiring=!wiring;wireFrom=null;hideGhost();ui()}
+ function edit(remove){
+ if(running)return toast('Reset to edit your blueprint')
+ pickFace()
+ if(wiring){
+ let p=mark?.p
+ if(!p)return toast('Select a part')
+ if(!wireFrom){wireFrom=p;ui();return}
+ if(wireFrom.id===p.id){wireFrom=null;ui();return}
+ record();let i=p.inputs.indexOf(wireFrom.id)
+ if(i<0)p.inputs.push(wireFrom.id);else p.inputs.splice(i,1)
+ toast(i<0?'Connected':'Disconnected');wireFrom=null;persist();ui();return}
+ if(remove&&mark?.p){record();map.delete(mark.p.id);for(let p of map.values())p.inputs=p.inputs.filter(x=>x!==mark.p.id);s.remove(mark.p.m)}
+ else if(!remove&&mark?.v&&!map.has(mark.id)){record();put(...mark.v.toArray(),tool,dir,channel,reverse)}
+ else return toast('Aim at a block face or the building pad')
+ persist();hideGhost()
+ }
+ function look(dx,dy){
+ if(overhead){az-=dx*.006;elev=T.MathUtils.clamp(elev+dy*.006,.16,1.54)}
+ else{aim.applyAxisAngle(normal,-dx*.003)
+ let pitch=Math.asin(T.MathUtils.clamp(aim.dot(normal),-1,1))
+ aim.applyAxisAngle(aim.clone().cross(normal).normalize(),T.MathUtils.clamp(pitch-dy*.003,-1.52,1.52)-pitch).normalize()}
+ }
+ function point(e){pointer.set(e.clientX/innerWidth*2-1,1-e.clientY/innerHeight*2)}
+ canvas.onpointerdown=e=>{if(!$('menu').hidden)return;point(e);down={x:e.clientX,y:e.clientY,b:e.button};if(!document.pointerLockElement)canvas.setPointerCapture(e.pointerId)}
+ canvas.onpointermove=e=>{
+ point(e)
+ if(document.pointerLockElement){look(e.movementX,e.movementY);return}
+ if(!down)return
+ let dx=e.clientX-down.x,dy=e.clientY-down.y
+ if(!down.moved&&Math.hypot(dx,dy)<4)return
+ down.moved=true;down.x=e.clientX;down.y=e.clientY
+ if(overhead&&down.b!==0)target.addScaledVector(vec(Math.cos(az),0,-Math.sin(az)),-dx*zoom*.0014).addScaledVector(vec(Math.sin(az),0,Math.cos(az)),-dy*zoom*.0014)
+ else look(dx,dy)
+ }
+ canvas.onpointerup=e=>{let old=down;down=null;if(old&&!old.moved){if(running){if(old.b!==0||!mineSpace(e))shoot()}else edit(old.b===2)}}
+ canvas.onpointerleave=()=>{};canvas.onpointercancel=()=>down=null;canvas.ondblclick=null
+ canvas.onwheel=e=>{e.preventDefault();if(!overhead&&!e.ctrlKey){look(e.deltaX,e.deltaY);return}if(overhead)zoom=T.MathUtils.clamp(zoom*Math.exp(e.deltaY*.001),4,piloting?1800:95);else if(!running)choose((tool+24+Math.sign(e.deltaY))%24)}
+ onkeydown=e=>{
+ let k=e.key.toLowerCase();if([' ','enter','arrowup','arrowdown','arrowleft','arrowright'].includes(k))e.preventDefault()
+ if(e.repeat)return
+ if(k==='k'||k==='escape'&&!$('colony').hidden){openColony();return}
+ if(k==='n')eat()
+ if(k==='escape'||k==='?'||k==='m'){guide();return}
+ if(!$('menu').hidden)return
+ keys.add(k)
+ if(k==='p'){if(!running)start();raid=!raid;raidDelay=1;toast(raid?'Raid active':'Reinforcements stopped')}
+ if(k==='b'&&!running)toggleWire()
+ if(k==='o'&&piloting)flightSetting(flightMode==='assist'?'coast':'assist')
+ if(k==='r'&&piloting)flightSetting('circle')
+ if(k==='y')spaceSend({op:'mine'});if(k==='v')changeView()
+ if(k==='j')toggleJet()
+ if(k==='f')pilot()
+ if(k==='g'){sw=!sw;ui()}
+ if(k==='enter')running?stop():start()
+ if(k==='h'){if(piloting)pilot();homeView();overhead=false;ui()}
+ if(k==='l'&&!overhead)document.pointerLockElement?document.exitPointerLock():canvas.requestPointerLock()
+ if(running)return
+ if(k==='z'&&history.length){wireFrom=null;loadPlan(history.pop());hideGhost();ui()}
+ if(k==='q')choose((tool+8)%24)
+ if(k==='t')trigger()
+ if(k==='r')turn()
+ if(k==='x'){reverse=!reverse;toast(reverse?'Direction reversed':'Normal direction')}
+ if(/^[1-8]$/.test(k))choose(page*8+(+k)-1)
+ }
+ onblur=()=>{keys.clear();down=null};onfocus=()=>{if($('menu').hidden)canvas.focus({preventScroll:true})}
+ onresize=()=>{resize();cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()}
+ onresize();ui();hideGhost()
+ let previous=performance.now(),lag=0,hudTime=0
+ if(scenario==='defense'){example(0);pilot();raid=true;raidDelay=1}
+ if(scenario==='launch'){document.body.insertAdjacentHTML('beforeend','<div class="beacon" id="ore-guide">◆ Crystal</div>');connectedSpace();pilot()}
+ if(location.hash==='#diagnostics'){
+ let report=document.createElement('output');report.id='report';document.body.append(report)
+ let original=stamp()
+ try{
+ function check(x,label){report.textContent+=(x?'':'FAIL:')+label+' '}
+ function run(n){for(let i=0;i<n;i++)tick(1/90)}
+ example(0);check(map.size>=28,'ship');pilot();keys.add(' ');run(100);keys.clear();check(piloting&&ship.position.y>4,'lift')
+ shoot();check(bolts.length===2,'guns');stop()
+ example(1);start();check(hinges.length===4,'axles');keys.add('arrowup');run(270);keys.clear();check(Math.abs(ship.position.z)>1,'drive:'+ship.position.z.toFixed(1));stop()
+ example(2);start();run(110);check(flying.length>0,'feeder');run(230);check(flying.some(f=>f.b.position.x>0),'conveyor');stop()
+ example(3);start();let tip=map.get('3,2,0');run(100);check(Math.abs(tip.m.position.z)>.05,'motor');stop()
+ example(4);put(0,0,0,16);let gate=put(1,0,0,20,0,0,false,['0,0,0']);start();run(8);check(gate.out,'inverter');sw=true;run(12);check(!gate.out,'wire');raid=true;raidDelay=0;run(2);check(invaders.length===18,'patrol');stop()
+ changeView();check(overhead,'bird');changeView();toggleJet();keys.add(' ');run(60);keys.clear();check(eye.y>5,'jet');example(0);start();run(765);check(fleet.length===1,'construction')
+ let f=fleet[0];if(f){f.m.position.copy(terra.b.position).add(home.base.clone().sub(tv(terra.b.position)).normalize().multiplyScalar(terra.r+46));run(1);check(f.load>0,'ore');f.m.position.copy(dock);run(1);check(deliveredOre>0,'return');f.life=0;run(1);check(losses===1,'loss')}
+ hunger=60;eat();check(hunger===90,'meal');plots[0].growth=1;harvest();check(food>=3,'harvest');stop()
+ example(0);let copyTest=stamp();record();example(4);loadPlan(history.pop());check(stamp()===copyTest,'blueprint')
+ start();run(90*48);check(deliveredOre>0,'route:'+deliveredOre);check(fleet.length>1,'fleet:'+fleet.length);check(food>3,'robotFarm')
+ let foe=invaders[0];if(!foe){alien(home,0,true);foe=invaders[0]}
+ foe.m.position.copy(eye).addScaledVector(aim,-7);foe.life=1
+ let kills=score;firePulse(eye,aim.clone().negate());run(6);check(score>kills,'hit');stop()
+ if(!report.textContent.includes('FAIL'))report.textContent+='PASS'
+ }catch(e){report.textContent+='FAIL '+e.message+' '+e.stack.slice(0,160)}
+ finally{if(running)stop();loadPlan(original);homeView();ui()}
+ }
+ function render(t){
+ let dt=Math.min(.12,(t-previous)*.001);previous=t
+ if(($('menu').hidden||orbitActive)&&!document.hidden){lag+=dt;while(lag>=1/90){tick(1/90);lag-=1/90}}
+ let center=piloting?core.m.position:eye
+ if(overhead){
+ if(piloting)target.copy(center)
+ cam.position.set(Math.sin(az)*Math.cos(elev),Math.sin(elev),Math.cos(az)*Math.cos(elev)).multiplyScalar(zoom).add(target)
+ cam.up.copy(up);cam.lookAt(target)
+ }else{cam.position.copy(eye);cam.up.copy(normal);cam.lookAt(eye.clone().add(aim))}
+ cam.updateMatrixWorld();pickFace()
+ let [near,h]=nearest(center)
+ dome.position.copy(cam.position);sky.position.copy(cam.position);dome.material.uniforms.zenith.value.copy(normal)
+ let air=near.r>40?T.MathUtils.clamp(1-h/135,0,1):0
+ dome.material.uniforms.air.value=air;sky.material.opacity=1-air*.8;sky.material.transparent=true
+ lamp.position.copy(center).add(vec(-13,24,12));lamp.target.position.copy(center)
+ for(let l of wireLines){l.visible=wiring||running;if(l.visible){l.geometry.setFromPoints([l.from.m.position,l.to.m.position]);l.material.color.set(wiring?yellow:l.from.out?cyan:iron);l.frustumCulled=false}}
+ hand.visible=running&&!piloting&&!overhead
+ hand.position.z=-.46+Math.max(0,nextShot-simTime)*.32
+ haze.rotation.y=planetTime*.0015
+ plotFlight(t)
+ if(t>hudTime){
+ hudTime=t+100
+ $('phase').textContent=near.name.toUpperCase()+'  /  '+(running?'LIVE':'BUILD')
+ $('goal').textContent=piloting?({assist:'Flight assist',coast:'Free orbit',circle:'Matching orbital speed'})[flightMode]:running?'Simulation':map.size+' parts'
+ $('desc').textContent=piloting?'WASD moves. Drag to steer. Space climbs. C descends. Shift boosts.':running?'Enter resets the design. G toggles motors and engines on Switch.':jet?'Fly with WASD. Hold Shift to boost. Space climbs and C descends.':'F pilots the ship. J enables jetpack. V changes view. M opens designs.'
+ $('progress').innerHTML='<span>'+Math.max(0,Math.round(h))+' m altitude</span><span>'+Math.round(piloting?ship.velocity.length():vel.length())+' m/s</span>'
+ $('bar').style.width=Math.min(100,Math.max(h,0)/2)+'%'
+ $('panel').innerHTML=running?(piloting?'FLIGHT':'SIMULATION')+'　'+simTime.toFixed(1)+' s<br>'+items.length+' rigid bodies　'+hinges.length+' joints<br>Sensor '+(seen?'ON':'OFF'):'<span style="color:#ffca62">WORKSHOP</span>　'+sys+'<br>'+(mark?.p?labels[mark.p.k]+' · '+signals[mark.p.ch]:'L · Mouse look')
+ if(piloting&&flightMode!=='assist')$('desc').textContent=traceInfo+(scenario==='launch'&&ship.velocity.length()>cruiseLimit-.1?' · speed limit':'')
+ if(running){$('panel').innerHTML+='<br>Hull '+Math.ceil(life)+'%　Kills '+score+(raid?'<br>Raid active':'');$('bar').style.width=life+'%';$('bar').style.background=life<35?'#ff504c':'#52ffce'}
+ else{$('bar').style.background='';if(wiring)$('desc').textContent=wireFrom?'Click the destination part. Repeat a connection to remove it.':'Click a source, then a destination. B returns to building.'}
+ let summary='Ore '+stock+'　Food '+food+'　Hunger '+Math.round(100-hunger)+'%'
+ if(scenario==='launch'&&!orbitActive)$('panel').innerHTML+='<br>Orbital link offline · waiting for crew'
+ else if(sharedYard){
+ let y=sharedYard
+ if($('sharedResources'))$('sharedResources').textContent=y.iron+' iron · '+y.steel+' steel · '+y.cpu+' CPUs · '+y.count+'/8 ships · '+y.delivered+' delivered · '+y.lost+' lost · Rebuild '+(y.replace?'on':'off')
+ $('panel').innerHTML+='<br>'+y.count+' crew ships · '+y.delivered+' crystal delivered'
+ }else if(running)$('panel').innerHTML+='<br>'+summary+'<br>'+fleet.length+' ships　'+losses+' lost'+(building?'<br>Building '+Math.round(100*building.index/building.plan.length)+'%':'')
+ if($('resources'))$('resources').textContent=summary+' · '+fleet.length+' ships · '+deliveredOre+' ore delivered · '+(chosen?'Slot '+chosen:'Current pad')+' · '+(blueprint().some(p=>p[3]===1)&&blueprint().some(p=>p[3]===2)?Math.max(8,Math.ceil(blueprint().length*.72))+' ore per ship':'Needs Core and Engine')
+ canvas.style.filter=simTime-hitAt<.19?'sepia(.65) saturate(2.5)':''
+ for(let a of bodies.slice(0,4)){
+ let p=tv(a.b.position),d=p.distanceTo(center)-a.r;p.project(cam)
+ a.label.hidden=p.z>1||p.z< -1||Math.abs(p.x)>.92||Math.abs(p.y)>.8||d<100
+ a.label.style.left=(p.x+1)*50+'%';a.label.style.top=(1-p.y)*50+'%';a.label.textContent=a.name+'  ·  '+(d/1000).toFixed(2)+' km'}
+ }
+ glidePeers(dt,center);orbitalFrame(t,center);renderer.render(s,cam);requestAnimationFrame(render)
+ }
+ requestAnimationFrame(render)
+}
+

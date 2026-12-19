@@ -1,2 +1,76 @@
-# ridgeworks
-Ridgeworks island campaign and orbital workshop
+# Ridgeworks
+
+Ridgeworks is a cooperative physics sandbox where children build a society with friends. Read [the educational vision](VISION.md) for the classroom goals, design choices and long-term human roles.
+
+Three.js and Cannon ES.
+
+![Ridgeworks pier](evidence/pier.jpg)
+
+```sh
+npm ci
+npm run build
+npm start
+```
+
+[http://127.0.0.1:8946/](http://127.0.0.1:8946/)
+
+## Profiles
+
+The build produces a self-contained browser payload in play/index.html. The campaign uses the Node server for simulation, multiplayer and state. Opening the HTML file alone loads the offline orbital workshop.
+
+The private profile starts on the pier facing your orange motorboat. Press F to board, W for throttle, A or D to steer and V for an overhead view. Release the throttle and slow below 3 m/s before stepping out with F. The crew has a rocket, an aircraft, three robots, ten workers, a garden, a pier, and wood, iron, copper and titanium production. Press O for spaceflight. The private profile binds to loopback only. The shared campaign starts players asleep on a beach with no buildings or tools.
+
+Use Node 22 or newer. For a fresh source checkout, npm ci and npm run build produce the browser bundle. npm start selects the private midgame on port 8946. npm run shared selects the primitive campaign on port 8945. Neither command opens a window. Each profile writes a different save in the host working directory. Keep the two profiles on separate origins.
+
+## From sailing to computing
+
+On a new beach, click driftwood or a palm. Eight wood makes the first sailing raft. Look for it off your home beach. Open R and choose Find to mark the closest free raft, boat or plane of a particular kind. Get within 3.8 m and press F to board. Each craft has one seat. Parked craft stay where you left them. A crew can build five of each kind. Aircraft must land before a normal exit. Look for alternating northbound and southbound wind corridors on the chart. Wind and underwater currents vary by location. Near an owned shoreline, build a tidal rotor or a wave buoy in Tools → Marine power. Outpost owners can use B to commission a cargo sailboat. It carries up to eight ore home per trip.
+
+Catch fish with Q, wake a helper in B and switch construction to the crew. They gather wood, carry it back, and build at marked sites. Shift-click assigns a deposit. R also lets the crew craft a vessel. Workers need food. Robots can work without meals. The tribe shares materials, project costs, generators and machines.
+
+Click dark rocks for coal, white rocks for quartz and colored deposits for island ore. A blast furnace turns iron and carbon fuel into steel. The plane uses two steel and the rocket uses four. B → Rock to CPU shows a simplified six-station chain and the missing input at a stalled machine. A CPU, a board and a steel frame make a programmable robot. Your private start already has a chip line, four extra wave generators and three trading routes. Older private saves receive the new equipment once when loaded.
+
+Leaf tunics stay on through the space age. Look for moving white ribbons over the sea to find steady wind. Click iron for usable metal. R forges steel instantly and opens the six hand-processing steps from quartz to CPU. Automated plants do the same work in batches. U lifts a nearby land machine overhead and places it on another clear site. The machine pauses while carried.
+
+The island host runs physics at 60 Hz. Nearby movement targets 60 updates per second in the private world and 30 in a shared world. Settlement updates still run at 10 Hz. The camera and player vehicles sample the same two-tick buffer, including wrapped headings. Slow connections and overloaded hosts can deliver fewer updates.
+
+Boats carry momentum. A heavy motorboat pushes a lighter raft farther than the raft pushes it. Parked and anchored hulls hold their positions. Steer clear of piers and shallow water, especially with ballast. Stop alongside the pier and press F to step onto the deck.
+
+Press T and click a colored island on the chart. Board a boat and press P to follow the route. The helm steers toward offshore water, then drops anchor. Manual steering cancels autopilot. J drops or raises the anchor. If the way is blocked, the helm stops after five seconds without progress. The chart displays the planned course in yellow.
+
+## Controls
+
+| Input | Campaign |
+|---|---|
+| WASD, Shift | Move and sprint. Shift climbs in a plane |
+| Pointer motion, two-finger scroll, arrows | Look around |
+| Escape, L | Release and regain mouse look |
+| Click, E | Gather the targeted resource or gather nearby with E |
+| R, B, X | Craft, build, use expedition tools |
+| F, C, O | Board a nearby vehicle or step out, descend in plane, launch rocket |
+| Q, N, Space | Fish, eat, throw a stone or spear |
+| V, G, Tab, M, I | Change view, fullscreen, tribe, scenarios, optional hints |
+
+In the workshop click a face to attach a part. Right-click removes a part. Q cycles tool sets. R changes orientation. B connects a signal source to a destination. T selects a trigger. Enter runs or resets the experiment. J enables the jetpack. F pilots the first free Core. K manages blueprints, fleets and food. Click to fire in simulation. In connected orbit, click a turquoise deposit or use Y nearby. Press P for a raid.
+
+## Spaceflight and shared crews
+
+In the campaign, O launches a researched rocket. F pilots the first unanchored core with engines. Hold Space to climb at least 25 m above the surface. Press R to build up sideways speed. Once the engines cut out, coast under gravity. Use V and zoom out to see the predicted path. Orange marks a possible planet impact. W applies forward thrust in free flight, S applies reverse thrust, and O restores assisted flight. The forecast assumes no future thrust and ignores collisions with smaller bodies. Near a planet the simulation uses planet-relative gravity. At greater distances the four gravity fields blend together.
+
+In connected orbit, K opens the crew shipyard. Select an asteroid and build a hauler or an armed escort. The yard copies the piloted core's welded blocks. Engines and weight affect acceleration and speed. Feeder modules increase cargo space. A cannon is required for an escort. Each build consumes island iron, steel and a CPU. The crew can maintain up to eight vessels. Automatic replacement spends the same resources on each new copy. Haulers deplete shared asteroids, and the crew receives crystals when the ship returns. A crew's fleet keeps working while someone is in the world. The host saves outstanding orders and cargo.
+
+Other pilots see the orientation and layout of a ship with up to 384 welded blocks. Nearby ships outside the launch zone exchange impulses on contact. Connected pilots have a 320 m/s speed limit and a 7 km system boundary. This uses rounded part contacts and client-reported motion. Separate articulated assemblies and loose cargo remain local. The offline workshop keeps its separate experiment inventory and fleet simulation.
+
+![Island navigation](evidence/iron-island.jpg)
+
+## Verification
+
+npm test checks actions, sailing, crew work, semiconductor production, direct Three.js raycasts, packed movement, shipyard costs, orbital flight using the Cannon simulation, and both starting profiles. npm run test:network uses temporary loopback hosts and real WebSocket clients on Node 22. It leaves the game saves alone. The scenario menu also exposes the campaign input checks and isolated engineering checks. npm run test:foundry is a separate browser check and requires an installed Chromium. None of the command-line simulation tests launches a browser.
+
+## Limits
+
+This is a development build. The host manages shared island movement, research, gathering, industry, votes and world resources. The host also manages orbital shipyards, automated convoys, pilot contact impulses, damage, treaties and asteroid yields. Individual vehicle dynamics, workshop experiments and alien AI run locally. The pilot controller assists stability and thrust. Ocean physics approximate hull buoyancy, drag, wind and lift. Waterline collisions use oriented rectangles and terrain samples. Automated freight, airborne aircraft and some scenery still lack physical contacts. Helpers can gather, craft and build in the island campaign. They do not yet perform every human activity. Tools support digital logic and mechanical assemblies, not arbitrary analog electronics.
+
+The 512-connection admission setting is not a measured concurrent-user guarantee. There is no public deployment. RIDGE_BIND selects the listener and RIDGE_ORIGIN the allowed external origin when using a separate HTTPS front end. Public hosting still needs operational validation, durable player accounts, fair-play controls and real multi-client load testing. Guest names and most personal progress are session-scoped in shared worlds.
+
+The transport in ws.mjs comes from [Emberwild](https://github.com/Leif-Rydenfalk/emberwild/blob/main/server-mp/lib/ws.js). [Third-party notices](THIRD_PARTY_NOTICES.txt) cover Three.js, Cannon ES and Barlow.

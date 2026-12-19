@@ -1,0 +1,195 @@
+import {cutsPier} from './harbor.mjs'
+import {hullTypes,launchHull} from './vehicles.mjs'
+// Fixed trade-wind corridors. Wind varies across longitude, deep current across latitude.
+export function flow(x,z){
+ const lane=Math.cos(x*Math.PI/84),tide=Math.sin(z*Math.PI/96)
+ return {wx:3,wz:-12*lane,cx:2.6*tide,cz:.65,wave:2+Math.round(2*Math.abs(lane))}
+}
+export function sailing(f,dx,dz){
+ const along=f.wx*dx+f.wz*dz,cross=Math.abs(f.wx*dz-f.wz*dx)
+ return Math.max(2,4+along+.48*cross)+f.cx*dx+f.cz*dz
+}
+export function output(b){
+ const f=flow(b.x,b.z)
+ if(b.k===23)return 2+Math.round(2*Math.abs(f.cx))
+ if(b.k===24)return f.wave
+ if(b.k===13)return 1+Math.round(Math.hypot(f.wx,f.wz)/3)
+ return 0
+}
+export function order(c,b,delegate){
+ if(c.built.length+c.sites.length>=100)return 'Settlement full'
+ if(c.sites.some(s=>Math.hypot(s.x-b.x,s.z-b.z)<2))return 'Another project occupies this site'
+ if(!delegate){c.built.push(b);return}
+ if(!c.robots&&!c.jobs[0]&&!c.jobs[2])return 'Recruit a helper or assign a builder first'
+ c.sites.push({...b,progress:0})
+}
+function travel(w,q,dt,speed){
+ const x=q.x-w.x,z=q.z-w.z,d=Math.hypot(x,z)
+ if(d<.6)return true
+ w.r=Math.atan2(x,-z)
+ let scale=Math.min(1,dt*speed/d)
+ w.x+=x*scale;w.z+=z*scale
+ return false
+}
+function commute(w,target,dt,speed,islands){
+ if(!w.trip){
+ if(w.source===target)return true
+ const a=islands[w.source],b=islands[target],d=Math.hypot(a.x-b.x,a.z-b.z)
+ const dock=(p,q)=>({x:p.x+(q.x-p.x)*(p.radius+4)/d,z:p.z+(q.z-p.z)*(p.radius+4)/d})
+ const start=dock(a,b),end=dock(b,a)
+ w.trip={target,path:[start,...passage(start,end,islands)],leg:0}
+ }
+ const trip=w.trip,q=trip.path[trip.leg],d=Math.max(.1,Math.hypot(q.x-w.x,q.z-w.z))
+ w.boat=trip.leg>0;w.task=w.boat?'Sail':'Board'
+ if(w.boat){speed=Math.max(2,sailing(flow(w.x,w.z),(q.x-w.x)/d,(q.z-w.z)/d));w.y=.75}
+ if(travel(w,q,dt,speed)&&++trip.leg===trip.path.length){
+ w.source=trip.target;delete w.trip;w.boat=false}
+ return false
+}
+export function labor(c,dt,t,islands,gatherAt,height,crews=[c]){
+ const home=islands[c.id],camp={x:home.x,z:home.z-home.radius+8}
+ const count=c.robots+c.jobs[2]+c.jobs[0]
+ const reserved=new Set(c.hands.map(w=>w.node))
+ while(c.hands.length<count)c.hands.push({...camp,r:0})
+ while(c.hands.length>count){let w=c.hands.pop();if(w.load){if(w.kind===6)c.parts.quartz+=w.load;else if(w.kind===5)c.mill.coal+=w.load;else c.stock[w.kind??0]+=w.load}}
+ for(let [i,w] of c.hands.entries()){
+ w.source??=c.id;w.bot=i<c.robots
+ let speed=(w.bot?7:4.4)*(c.gov.long?1.45:1)
+ w.y=Math.max(.15,height(islands[w.source??c.id],w.x,w.z))
+ if(c.food)w.fed=t+22
+ if(!w.bot&&!c.food&&!(w.fed>t)){w.task='Hungry';continue}
+ if(w.load){
+ if(!commute(w,c.id,dt,speed,islands))continue
+ w.task='Haul'
+ if(travel(w,camp,dt,speed)){if(w.kind===6)c.parts.quartz+=w.load;else if(w.kind===5)c.mill.coal+=w.load;else c.stock[w.kind??0]+=w.load*(c.policy===2?2:1);w.load=0;w.kind=0}
+ continue}
+ if(c.sites.length){
+ let b=c.sites[i%c.sites.length]
+ delete w.node
+ if(!commute(w,b.source,dt,speed,islands))continue
+ let owner=islands[b.source].owner
+ if(!b.tech&&((b.k===2&&crews.some(k=>k.hulls?.some(h=>cutsPier(b,h))))||(owner>=0&&owner!==c.id&&!c.treaties.includes(owner))||crews.some(k=>k.built.some(o=>Math.hypot(o.x-b.x,o.z-b.z)<2)))){
+ c.sites.splice(c.sites.indexOf(b),1)
+ b.paid?.forEach((n,j)=>{if(j===5)c.food+=n;else c.stock[j]+=n});continue}
+ if(b.k===23||b.k===24){w.boat=true;w.y=.75}else w.boat=false
+ w.task='Build'
+ if(!travel(w,b,dt,speed))continue
+ w.source=b.source
+ b.progress+=dt*(w.bot?1.6:1)/6
+ if(b.progress>=1){
+ if(hullTypes.includes(b.tech)&&!launchHull(c,b.tech,islands[c.id],height,crews)){
+ c.sites.splice(c.sites.indexOf(b),1)
+ b.paid.forEach((n,j)=>c.stock[j]+=n)
+ c.mill.steel+=b.steel||0
+ w.task='Launch blocked · materials returned'
+ continue}
+ c.sites.splice(c.sites.indexOf(b),1);delete b.progress;delete b.paid
+ if(b.tech){if(!c.known.includes(b.tech))c.known.push(b.tech);c.tech=Math.max(c.tech,b.tech)}else c.built.push(b)
+ if(islands[b.source].owner<0)islands[b.source].owner=c.id
+ c.completed++}
+ continue}
+ if(c.gov.strike>t){w.task='On strike';continue}
+ let assignment=c.harvests?.[i]
+ if(assignment){
+ let a=islands[assignment.island],node=assignment.node
+ if(a.empty[node]>t||(a.owner>=0&&a.owner!==c.id&&!c.treaties.includes(a.owner))||(!a.ore&&node<18)){c.harvests.splice(i,1);continue}
+ if(!commute(w,a.id,dt,speed,islands))continue
+ w.task='Mine';w.boat=false
+ if(!travel(w,gatherAt(a,node),dt,speed))continue
+ w.kind=node<18?a.tier:(node-18)%8===4?6:(node-18)%4===0?5:0
+ w.load=node<18?Math.min(a.ore,5):4
+ if(node<18)a.ore-=w.load
+ a.empty[node]=t+(node<18?42:70);c.harvests.splice(i,1);continue}
+ if(!commute(w,c.id,dt,speed,islands))continue
+ w.boat=false
+ if(w.node==null||home.empty[w.node]>t){
+ w.node=Array.from({length:16},(_,j)=>j+2).find(j=>!(home.empty[j]>t)&&!reserved.has(j))
+ reserved.add(w.node)}
+ if(w.node==null||!home.ore){w.task='Waiting';continue}
+ w.task='Gather'
+ if(!travel(w,gatherAt(home,w.node),dt,speed))continue
+ w.load=Math.min(home.ore,(c.tools.includes(0)?5:3)+(w.bot?1:0))
+ home.ore-=w.load;home.empty[w.node]=t+42;delete w.node
+ }
+}
+// Bend a leg around intervening islands. Prefer the faster of the two wind exposures.
+export function passage(start,end,islands,depth=0){
+ const dx=end.x-start.x,dz=end.z-start.z,d=Math.hypot(dx,dz)
+ if(d<1||depth>10)return [end]
+ let hit,first=d
+ for(let a of islands){
+ let u=((a.x-start.x)*dx+(a.z-start.z)*dz)/d
+ let side=((a.x-start.x)*dz-(a.z-start.z)*dx)/d
+ if(u>0&&u<first&&Math.abs(side)<a.radius+2){hit=a;first=u}}
+ if(!hit)return [end]
+ const options=[1,-1].map(sign=>{
+ let offset=sign*(hit.radius+8)
+ let q={x:hit.x+offset*dz/d,z:hit.z-offset*dx/d}
+ let cost=[start,q,end].reduce((sum,b,i,arr)=>{
+ if(!i)return sum
+ const a=arr[i-1],len=Math.hypot(b.x-a.x,b.z-a.z)
+ return sum+len/Math.max(2,sailing(flow((a.x+b.x)/2,(a.z+b.z)/2),(b.x-a.x)/len,(b.z-a.z)/len))
+ },0)
+ return {q,cost}})
+ let mid=options.sort((a,b)=>a.cost-b.cost)[0].q
+ return [...passage(start,mid,islands,depth+1),...passage(mid,end,islands,depth+1)]
+}
+// Aim at navigable water off the approach shore. Keep the original pin for walking.
+export function coastalCourse(p,islands,t){
+ const pin=p.pin
+ const a=islands.find(a=>Math.hypot(a.x-pin.x,a.z-pin.z)<a.radius+1)
+ let end=pin
+ if(a){
+ const dx=p.x-a.x,dz=p.z-a.z,d=Math.hypot(dx,dz)||1
+ end={x:a.x+dx*(a.radius+3.5)/d,z:a.z+dz*(a.radius+3.5)/d}
+ }
+ return {pin,legs:passage(p,end,islands),leg:0,best:Infinity,progress:t}
+}
+export function helm(p,islands,t){
+ if(p.course?.pin!==p.pin)p.course=coastalCourse(p,islands,t)
+ const path=p.course
+ let target=path.legs[path.leg],range=Math.hypot(target.x-p.x,target.z-p.z)
+ if(path.leg<path.legs.length-1&&range<6){
+ target=path.legs[++path.leg];path.best=Infinity
+ range=Math.hypot(target.x-p.x,target.z-p.z)}
+ if(range<path.best-.3){path.best=range;path.progress=t}
+ const arrived=path.leg===path.legs.length-1&&range<2.2
+ if(arrived||t-path.progress>5){
+ p.kit.autopilot=false;p.kit.anchor=true;p.kit.cruise=false
+ p.course=null;p.vx=p.vz=0
+ return {message:arrived?'Anchored · F to step out':'Route blocked · anchored',heading:p.bearing,throttle:0}
+ }
+ const heading=Math.atan2(target.x-p.x,p.z-target.z)
+ return {heading,throttle:Math.max(0,Math.cos(heading-p.bearing))*Math.min(1,range/13)}
+}
+export function charter(c,a,islands){
+ if(!c.known.includes(1))return 'Build a sailing raft first'
+ if(!a||a.owner!==c.id||!a.tier)return 'Claim an ore island by building there'
+ if(c.routes.some(r=>r.target===a.id))return 'This route already has a ship'
+ if(c.stock[0]<6)return 'Need six wood for a cargo sailboat'
+ c.stock[0]-=6
+ const home=islands[c.id],d=Math.hypot(home.x-a.x,home.z-a.z)
+ const port=(p,q)=>({x:p.x+(q.x-p.x)*(p.radius+4)/d,z:p.z+(q.z-p.z)*(p.radius+4)/d})
+ const start=port(home,a),end=port(a,home)
+ c.routes.push({...start,start,end,out:passage(start,end,islands),back:passage(end,start,islands),leg:0,r:0,target:a.id,load:0,deliveries:0})
+}
+export function freight(c,dt,islands){
+ for(let w of c.routes){
+ const a=islands[w.target]
+ if(w.off)continue
+ if(!w.out||!w.back){
+ const position={x:w.x,z:w.z}
+ w.out=passage(w.load?w.start:position,w.end,islands)
+ w.back=passage(w.load?position:w.end,w.start,islands);w.leg=0}
+ let path=w.load?w.back:w.out,q=path[w.leg]
+ if(a.owner!==c.id&&!w.load){w.off=true;continue}
+ let d=Math.max(.1,Math.hypot(w.x-q.x,w.z-q.z))
+ const f=flow(w.x,w.z),dx=(q.x-w.x)/d,dz=(q.z-w.z)/d
+ w.speed=Math.max(2,sailing(f,dx,dz))
+ if(!travel(w,q,dt,w.speed))continue
+ if(++w.leg<path.length)continue
+ w.leg=0
+ if(w.load){c.stock[a.tier]+=w.load;w.load=0;w.deliveries++}
+ else{w.load=Math.min(8,a.ore);a.ore-=w.load;if(!w.load)w.leg=path.length-1}
+ }
+}

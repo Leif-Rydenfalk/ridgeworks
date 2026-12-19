@@ -1,0 +1,27 @@
+const {chromium}=require('playwright-core'),fs=require('fs'),assert=require('assert'),path=require('path')
+;(async()=>{
+ const dir=fs.mkdtempSync(require('os').tmpdir()+'/ridge-')
+ const browser=await chromium.launch({executablePath:process.env.CHROME||['/usr/bin/chromium','/usr/bin/google-chrome','/usr/bin/chromium-browser'].find(fs.existsSync),args:['--enable-unsafe-swiftshader']})
+ try{
+ let p=await browser.newPage({viewport:{width:1360,height:800}}),errors=[]
+ p.on('pageerror',e=>{console.error(e);errors.push(e)})
+ await p.goto(require('url').pathToFileURL(path.resolve('play/index.html')).href+'#test')
+ await p.waitForFunction(()=>window.ridge)
+ await p.waitForTimeout(800)
+ await p.screenshot({path:dir+'/start.png'})
+ await p.keyboard.press('Space')
+ let click=async(x,z)=>p.mouse.click(...await p.evaluate(a=>ridge.project(...a),[x,z]))
+ let tick=async n=>p.evaluate(n=>ridge.advance(n),n)
+ await click(0,0);await click(2,0)
+ let prod=await tick(13);console.log(dir,prod);assert(prod.delivered>=5)
+ await p.keyboard.press('5');await click(4,-2)
+ await p.screenshot({path:dir+'/built.png'})
+ let combat=await tick(35);console.log(combat);assert(combat.wave>=1)
+ await p.keyboard.press('3');await click(-2,2)
+ let stop=await tick(3);assert(stop.demand>stop.capacity)
+ await p.keyboard.press('4');await click(2,4)
+ let start=await tick(6);assert(start.delivered>stop.delivered)
+ await p.reload();await p.waitForFunction(()=>window.ridge);assert((await tick(0)).wave>=1)
+ assert(!errors.length);console.log('PASS')
+ }finally{await browser.close()}
+})().catch(e=>{console.error(e);process.exitCode=1})

@@ -1,0 +1,139 @@
+// Connected flight. The island host owns inventory, fabrication, cargo, combat and salvage.
+const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z)
+const mass=[5,8,6,4,3,20,5,7,2,6,4,3,2,26,3,2,1,1,1,1,1,1,1,1]
+export const freshYard=()=>({next:1,ships:[],delivered:0,lost:0,plans:[],replace:false})
+export function describe(cells){
+ if(!Array.isArray(cells)||!cells.length||cells.length>384)return
+ const grid=new Map()
+ let weight=0,engines=0,guns=0,bays=0
+ for(const row of cells){
+ if(!Array.isArray(row)||row.length!==5||!row.every(Number.isInteger))return
+ let [x,y,z,k,d]=row,key=[x,y,z].join()
+ if(Math.max(Math.abs(x),Math.abs(y),Math.abs(z))>64||!mass[k]||k===5||d<0||d>=6||grid.has(key))return
+ grid.set(key,k);weight+=mass[k]
+ engines+=+(k===2);guns+=+(k===9);bays+=+(k===7)
+ }
+ if(grid.get('0,0,0')!==1||!engines)return
+ const queue=[[0,0,0]];grid.delete('0,0,0')
+ for(let a of queue)for(let j=0;j<3;j++)for(let sign of [-1,1]){
+ const b=a.slice();b[j]+=sign
+ if(grid.delete(b.join()))queue.push(b)}
+ if(grid.size)return
+ return {cells,weight,engines,guns,radius:.5+Math.max(...cells.map(([x,y,z])=>Math.hypot(x,y,z))),speed:Math.min(110,24+engines*1050/weight),capacity:4+2*bays,
+ cost:Math.ceil(weight/36),steel:Math.ceil(cells.length/32),duration:Math.max(2,cells.length*.18)}
+}
+export function commission(c,yard,plan,role,node,rocks,repeat=false){
+ if(!plan||!['cargo','guard'].includes(role))return 'Pilot a connected build with a core and engines'
+ if(role==='guard'&&!plan.guns)return 'Add a cannon to build an escort'
+ if(!Number.isInteger(node)||!rocks[node])return 'Select an asteroid'
+ if(yard.ships.length>=8||!repeat&&yard.plans.length>=8)return 'Eight crew vessels already active'
+ if(c.stock[1]<plan.cost||c.mill.steel<plan.steel||!c.parts.CPU)return 'Need '+plan.cost+' iron, '+plan.steel+' steel and one CPU'
+ c.stock[1]-=plan.cost;c.mill.steel-=plan.steel;c.parts.CPU--
+ const id=-(yard.next++*16+c.id+1)
+ const slot=Array.from({length:8},(_,i)=>i).find(i=>!yard.ships.some(s=>s.slot===i))
+ let port={x:-14-c.id*6,y:12+slot*6,z:-9}
+ yard.ships.push({id,slot,crew:c.id,plan,role,node,port,...port,vx:0,vy:0,vz:0,load:0,hp:100,build:plan.duration,cool:0})
+ if(!repeat)yard.plans.push({plan,role,node,id})
+ return ''
+}
+function steer(s,to,dt,stop){
+ const d=distance(s,to),speed=Math.min(s.plan.speed,Math.sqrt(2*32*Math.max(0,d-stop)))
+ const scale=speed/Math.max(.001,d),ax=(to.x-s.x)*scale-s.vx,ay=(to.y-s.y)*scale-s.vy,az=(to.z-s.z)*scale-s.vz
+ const k=Math.min(1,dt*Math.min(90,s.plan.engines*1250/s.plan.weight)/Math.max(.001,Math.hypot(ax,ay,az)))
+ s.vx+=ax*k;s.vy+=ay*k;s.vz+=az*k
+ s.x+=s.vx*dt;s.y+=s.vy*dt;s.z+=s.vz*dt
+ return d<=stop+2&&Math.hypot(s.vx,s.vy,s.vz)<12
+}
+export function advanceYards(yards,crews,rocks,t,dt){
+ const all=yards.flatMap(y=>y.ships)
+ for(let [i,y] of yards.entries()){
+ const c=crews[i]
+ for(let s of y.ships){
+ if(s.hp<=0)continue
+ if(s.build>0){s.build=Math.max(0,s.build-dt);continue}
+ if(s.role==='guard'){
+ let escort=y.ships.find(q=>q.role==='cargo'&&q.node===s.node&&q.hp>0&&!q.build)
+ let target=all.filter(q=>q.crew!==i&&!c.treaties.includes(q.crew)&&!q.build&&q.hp>0&&distance(s,q)<130)
+ .sort((a,b)=>distance(s,a)-distance(s,b))[0]
+ if(target&&s.cool<=t){target.hp-=Math.min(30,7*s.plan.guns);s.cool=t+.8;s.fire=target.id}
+ if(s.cool<t+.6)s.fire=0
+ let q=escort||rocks[s.node]
+ steer(s,target||{x:q.x+8,y:q.y+8+(q.r||0),z:q.z-6},dt,target?25:1)
+ }else if(s.load){
+ if(steer(s,s.port,dt,0)){c.stock[4]+=s.load;y.delivered+=s.load;s.load=0}
+ }else{
+ let r=rocks[s.node]
+ if(steer(s,r,dt,r.r+7)&&r.left){
+ s.load=Math.min(r.left,s.plan.capacity);r.left-=s.load
+ if(!r.left)r.t=t+140}
+ }
+ }
+ for(let s of y.ships)if(s.hp<=0)y.lost++
+ y.ships=y.ships.filter(s=>s.hp>0)
+ if(y.replace)for(let order of y.plans){
+ if(y.ships.some(s=>s.id===order.id))continue
+ if(!commission(c,y,order.plan,order.role,order.node,rocks,true))order.id=y.ships.at(-1).id}
+ else y.plans=y.plans.filter(o=>y.ships.some(s=>s.id===o.id))
+ }
+}
+export function aimTarget(p,m,ships,crew){
+ let best=295,hit
+ for(let q of ships){
+ if(q.crew===p.crew||crew.treaties.includes(q.crew)||q.docked||q.build||q.hp<=0)continue
+ let u=(q.x-p.x)*m.dx+(q.y-p.y)*m.dy+(q.z-p.z)*m.dz
+ if(u>0&&u<best&&distance(q,p)**2-u*u<12){best=u;hit=q}
+ }
+ return hit
+}
+
+// Contact geometry uses the welded parts, with a rounded contact volume per grid cell.
+function rotate([x,y,z],[i,j,k,w]){
+ const a=2*(j*z-k*y),b=2*(k*x-i*z),c=2*(i*y-j*x)
+ return [x+w*a+j*c-k*b,y+w*b+k*a-i*c,z+w*c+i*b-j*a]
+}
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2]
+const sub=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]]
+const scale=(u,k)=>[u[0]*k,u[1]*k,u[2]*k]
+const coords=q=>[q.x,q.y,q.z]
+export function impact(a,b,dt){
+ const v=sub(a.velocity,b.velocity),v2=dot(v,v)
+ if(v2<.01)return
+ const offset=sub(coords(b),coords(a))
+ let first=dt,normal
+ const localB=b.plan.cells.map(cell=>rotate(cell,b.rotation))
+ for(let cell of a.plan.cells){
+ const start=sub(offset,rotate(cell,a.rotation))
+ for(let local of localB){
+ const d=[start[0]+local[0],start[1]+local[1],start[2]+local[2]]
+ let closing=dot(d,v)
+ if(closing<=0)continue
+ const discriminant=closing*closing-v2*(dot(d,d)-1)
+ if(discriminant<0)continue
+ const time=Math.max(0,(closing-Math.sqrt(discriminant))/v2)
+ if(time>=first)continue
+ let axis=sub(d,scale(v,time))
+ normal=scale(axis,1/Math.max(.001,Math.hypot(...axis)));first=time
+ }}
+ if(!normal)return
+ const impulse=1.35*dot(v,normal)/(1/a.plan.weight+1/b.plan.weight)
+ return [scale(normal,-impulse),scale(normal,impulse)]
+}
+export function contacts(players,t,notify){
+ const mobile=[]
+ for(let p of players)if(p.space&&p.piloting&&!p.docked&&p.velocity&&t-p.last<.35&&Math.hypot(p.x,p.y,p.z)>25&&!(p.contactUntil>t)){
+ p.span=p.plan.radius+Math.hypot(...p.velocity)*.11
+ mobile.push(p)}
+ mobile.sort((a,b)=>(a.x-a.span)-(b.x-b.span))
+ for(let i=0;i<mobile.length;i++){
+ const a=mobile[i]
+ if(a.contactUntil>t)continue
+ for(let j=i+1;j<mobile.length;j++){
+ let b=mobile[j]
+ if(b.x-b.span>a.x+a.span)break
+ if(b.contactUntil>t||distance(a,b)>a.span+b.span)continue
+ let pair=impact(a,b,.11)
+ if(!pair)continue
+ a.contactUntil=b.contactUntil=t+.25
+ notify(a,pair[0]);notify(b,pair[1]);break
+ }}
+}

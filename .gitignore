@@ -1,0 +1,5 @@
+node_modules/
+play/
+*.new
+*-world.json
+*.log
