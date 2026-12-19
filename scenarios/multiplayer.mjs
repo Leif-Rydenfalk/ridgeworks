@@ -44,14 +44,14 @@ async function until(fn,label){
  for(let i=0;i<480;i++){if(fn())return;await pause(25)}
  throw Error('Timed out waiting for '+label)
 }
-async function connect(legacy=!!process.env.RIDGE_LEGACY,fastOrbit=false){
- let ws=new WebSocket(origin.replace('http','ws')+(fastOrbit?(fastOrbit==='text'?'/mp?patch&orbit':'/mp?patch&orbit=2'):legacy?'/mp':'/mp?patch'),{headers:{Origin:origin}})
+async function connect(legacy=!!process.env.RIDGE_LEGACY,fastOrbit=false,cookie){
+ let ws=new WebSocket(origin.replace('http','ws')+(fastOrbit?(fastOrbit==='text'?'/mp?patch&orbit':'/mp?patch&orbit=2'):legacy?'/mp':'/mp?patch'),{headers:{Origin:origin,...(cookie?{Cookie:cookie}:{})}})
  let c={ws,deltas:0,frames:0,bytes:0,gaps:[],send:(op,data={})=>ws.send(JSON.stringify({op,...data}))}
  ws.binaryType='arraybuffer';clients.push(c)
  ws.onmessage=({data})=>{
  const packed=typeof data!=='string'&&isOrbitFrame(data)
  const d=typeof data==='string'?JSON.parse(data):packed?unpackOrbit(data):unpackMotion(data,c.snap)
- if(d.id){c.id=d.id;c.rocks=d.rocks;c.motionHz=d.motionHz;c.controls=d.controls}
+ if(d.id){c.resumed=d.resumed;c.awake=d.awake;c.saved=d.saved;c.id=d.id;c.rocks=d.rocks;c.motionHz=d.motionHz;c.controls=d.controls}
  if(d.orbitMotion!==undefined){
  assert.ok(fastOrbit&&c.snap?.fleet,'fast poses require a subscribed pilot and an initial fleet')
  assert.ok(!d.surface&&!d.yard&&!d.remaining)
@@ -81,7 +81,7 @@ async function connect(legacy=!!process.env.RIDGE_LEGACY,fastOrbit=false){
  assert.equal(d.yard.delivered,40+c.team%8)
  }
  }
- if(d.private)c.inventory=(c.inventory||0)+1
+ if(d.private){c.inventory=(c.inventory||0)+1;c.kit=d.private.kit}
  if(Number.isInteger(d.route))c.route=d.route
  if(d.correct)c.correction=d.correct
  if(Number.isInteger(d.payload))c.load=d.payload
@@ -109,6 +109,45 @@ async function connect(legacy=!!process.env.RIDGE_LEGACY,fastOrbit=false){
 }
 try{
  if(!parentPort&&!formation&&!process.argv.includes('--load')){
+ await start('islands','class')
+ const page=await fetch(origin),header=page.headers.get('set-cookie')
+ assert.ok(header?.includes('HttpOnly')&&header.includes('SameSite=Strict'))
+ const cookie=header.split(';')[0]
+ assert.equal((await fetch(origin,{headers:{Cookie:cookie}})).headers.get('set-cookie'),null)
+ const pupil=await connect(false,false,cookie)
+ assert.ok(pupil.saved&&!pupil.resumed&&!pupil.awake)
+ pupil.send('name',{name:'Juniper'})
+ pupil.send('join',{n:1})
+ pupil.send('wake')
+ pupil.send('gather',{island:1,node:0})
+ await until(()=>pupil.snap?.crew.stock[0]===3,'harvest wood')
+ pupil.send('action',{action:'basket'})
+ await until(()=>pupil.kit?.basket,'craft basket')
+ const closed=once(pupil.ws,'close')
+ const nextTab=await connect(false,false,cookie)
+ assert.equal((await closed)[0].code,4001)
+ await until(()=>nextTab.snap&&nextTab.kit?.basket,'one active builder')
+ assert.equal(nextTab.snap.people.length,1)
+ assert.equal(nextTab.snap.crew.stock[0],0)
+ await stop()
+ const disk=readFileSync(join(dir,'class.json'),'utf8')
+ assert.ok(!disk.includes(cookie.split('=')[1]))
+ assert.equal(JSON.parse(disk).profiles.length,1)
+ assert.equal(JSON.parse(disk).profiles[0][1].stats.work,3)
+ await start('islands','class')
+ const restored=await connect(false,false,cookie)
+ const guest=await connect(false,false,(await fetch(origin)).headers.get('set-cookie').split(';')[0])
+ await until(()=>restored.snap&&guest.snap&&restored.kit&&guest.kit,'independent students')
+ assert.ok(restored.awake&&restored.resumed&&restored.kit.basket)
+ assert.equal(restored.snap.crew.id,1)
+ assert.equal(restored.snap.people.find(q=>q[0]===restored.id)[1],'Juniper')
+ assert.ok(!guest.awake&&!guest.resumed&&!guest.kit.basket)
+ assert.equal(guest.snap.crew.id,0)
+ assert.ok(!JSON.stringify(restored.snap).includes(JSON.parse(disk).profiles[0][0]))
+ restored.send('gather',{island:1,node:1})
+ await until(()=>restored.snap.crew.stock[0]===5,'restored basket harvest bonus')
+ console.log('PASS shared browser profiles, tab handoff, restart, separate sleeper and restored harvest bonus')
+ await stop()
  await start()
  const [a,b]=await Promise.all([connect(),connect()])
  await until(()=>a.snap?.people.length===2&&b.snap?.people.length===2,'two sleepers')

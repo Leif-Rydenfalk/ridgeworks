@@ -5,7 +5,7 @@ const {resolve,join}=require('node:path')
 const {mkdtempSync}=require('node:fs')
 const assert=require('node:assert/strict')
 const dir=mkdtempSync('/tmp/ridge-board-')
-const host=fork(resolve('host.mjs'),[],{cwd:dir,env:{...process.env,RIDGE_SCENARIO:'midgame',RIDGE_PORT:'0',RIDGE_SAVE:join(dir,'test.json')}})
+const host=fork(resolve('host.mjs'),[],{cwd:dir,env:{...process.env,RIDGE_SCENARIO:process.env.RIDGE_RESUME?'islands':'midgame',RIDGE_PORT:'0',RIDGE_SAVE:join(dir,'test.json')}})
 async function main(){
  const [{port}]=await once(host,'message')
  const browser=await chromium.launch({executablePath:process.env.CHROME||'/usr/bin/google-chrome',args:['--enable-unsafe-swiftshader']})
@@ -17,6 +17,27 @@ async function main(){
  const press=k=>page.keyboard.press(k)
  try{
  console.log('Evidence',dir)
+ if(process.env.RIDGE_RESUME){
+ page.setDefaultTimeout(60000)
+ await page.goto('http://127.0.0.1:'+port)
+ await page.locator('#rise').click()
+ const ready=()=>page.waitForFunction(()=>{const phase=document.querySelector('#phase')?.textContent;return phase&&phase!=='ARCHIPELAGO'})
+ await ready()
+ await press('Tab')
+ await page.locator('#menu input').fill('Juniper')
+ await page.getByRole('button',{name:'Set name'}).click()
+ await page.waitForTimeout(900)
+ await page.reload()
+ await ready()
+ await page.waitForFunction(()=>document.querySelector('#wake')?.hidden)
+ await press('Tab')
+ await page.locator('#roster').filter({hasText:'Juniper'}).waitFor()
+ await page.locator('#menu').filter({hasText:'Progress saves'}).waitFor()
+ await shot('rejoin')
+ assert.deepEqual(errors,[])
+ console.log('PASS browser shared island reload and crew roster')
+ return
+ }
  if(process.env.RIDGE_SORTIE){
  page.setDefaultTimeout(90000)
  const {isOrbitFrame,unpackOrbit}=await import('../rules/snapshot.mjs')

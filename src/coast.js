@@ -850,6 +850,7 @@ const clouds=group(s),heavens=group(s)
  line(c.name+' · '+snap.members.length+' members','h2')
  let input=document.createElement('input');input.value=me[1];input.maxLength=18;el.append(input)
  btn('Set name',()=>{send('name',{name:input.value});openPanel('')})
+ if(!world.personal)line(world.saved?'Progress saves in this browser for up to 30 days. Use a separate browser profile for each student.':'Guest session · only shared progress will be saved.')
  line('Vote for a leader. A majority changes leadership immediately. Low trust can trigger a revolt.')
  let roster=document.createElement('div');roster.id='roster';el.append(roster)
  for(let [n,name,work] of snap.members){
@@ -939,7 +940,8 @@ const clouds=group(s),heavens=group(s)
  ws.binaryType='arraybuffer'
  ws.onmessage=e=>{
  let d=typeof e.data==='string'?JSON.parse(e.data):unpackMotion(e.data,snap)
- if(d.islands){nextControls=controlStream();world=d;id=d.id;historyBuffer=motionBuffer(d.motionHz||10);if(d.personal){wake(false);yaw=1.8;pitch=-.42;$('phase').textContent='PRIVATE · MIDGAME';} if(awake)send('wake');let group=sessionStorage.getItem('crew');if(group&&!world.personal)send('join',{n:+group});return}
+ if(d.islands){nextControls=controlStream();world=d;id=d.id;historyBuffer=motionBuffer(d.motionHz||10);if(d.personal){wake(false);yaw=1.8;pitch=-.42;$('phase').textContent='PRIVATE · MIDGAME';} if(d.resumed&&d.awake){wake(false);yaw=d.yaw;toast('Welcome back · crew and equipment restored')}
+ if(awake)send('wake');let group=sessionStorage.getItem('crew');if(group&&!world.personal&&!d.resumed)send('join',{n:+group});return}
  if(d.private){extra=d.private;return}
  if(d.notice)return toast(d.notice)
  if(d.launch){goScenario('launch');return}
@@ -952,7 +954,10 @@ const clouds=group(s),heavens=group(s)
  historyBuffer.push(d,snapshotAt);if(sessionStorage.getItem('crew')!==String(me[2]))sessionStorage.setItem('crew',me[2]);if(d.local!==world.lastLocal)for(let [i,n,c,empty] of d.local){world.islands[i].empty=empty;world.islands[i].ore=n;world.islands[i].owner=c}
  world.lastLocal=d.local
  }
- ws.onclose=()=>{release();$('goal').textContent='Reconnecting…';snap=null;setTimeout(conn,2000)}
+ ws.onclose=e=>{release();if(e.code===4001){document.exitPointerLock?.();snap=null;$('wake').hidden=false
+ $('wake').querySelector('span').textContent='THE ARCHIPELAGO'
+ $('wake').querySelector('h2').textContent='Playing in another tab'
+ $('rise').textContent='Resume here';$('rise').onclick=()=>location.reload();return}$('goal').textContent='Reconnecting…';snap=null;setTimeout(conn,2000)}
  }
  function bounds(){resize();cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()}
  onresize=bounds;bounds();focusGame();conn()

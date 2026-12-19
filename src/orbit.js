@@ -90,7 +90,7 @@ function connectedSpace(){
  if(d.down){stop();toast('Rescued at Juniper · cargo returned to asteroids');return}
  if(d.id){
  orbitHz=d.orbitHz===60?60:30;nextPose=0
- spaceID=d.id;spaceSend({op:'join',n:Number(sessionStorage.getItem('crew'))||0});spaceSend({op:'flight'})
+ spaceID=d.id;if(!d.resumed)spaceSend({op:'join',n:Number(sessionStorage.getItem('crew'))||0});spaceSend({op:'flight'})
  if(!oreBodies.length)for(let r of d.rocks){
  let g=group(s,r.x,r.y,r.z)
  mesh(g,rock,0x48596e,0,0,0,r.r,r.r,r.r)
@@ -151,13 +151,14 @@ function connectedSpace(){
  if((restored||refresh)&&!$('colony').hidden)colonyPanel()
  for(let [n,m] of remoteShips)if(!active.has(n)){forget(n,m);designs.delete(n)}
  }
- orbitalWS.onclose=()=>{
+ orbitalWS.onclose=e=>{
  for(let [n,m] of remoteShips)forget(n,m)
  if(trip?.sortie)trip=null
  designs.clear();published=null;publication=confirmedHull=0;spaceID=0;orbitActive=false;clockTarget=null;sharedYard=null
  for(let a of oreBodies){a.g.visible=false;a.b.collisionFilterMask=0}
  $('ore-guide').hidden=true
  if(!$('colony').hidden)colonyPanel()
+ if(e?.code===4001){toast('Playing in another tab · reload to resume');return}
  toast('Reconnecting to shared orbit…');setTimeout(connectedSpace,1800)}
 }
 function sendPosition(center){
