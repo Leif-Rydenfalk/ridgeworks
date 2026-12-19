@@ -807,6 +807,7 @@ const clouds=group(s),heavens=group(s)
  let slots=[]
  try{slots=JSON.parse(localStorage.getItem('rw-plans'))||[]}catch{}
  for(let i=0;i<3;i++)if(slots[i])designButton(slots[i],'blueprint '+(i+1))
+ designButton(combinePlan(),'Combine · Q cutters · J cargo bed')
  designButton(tipperPlan(),'Tipper · Q raises cargo bed')
  designButton(twinPlan(),'Twinfin · Q spins both cutters')
  designButton(reaperPlan(),'Reaper · Q harvests on contact')
@@ -991,6 +992,7 @@ const clouds=group(s),heavens=group(s)
  if(!extra.kit.chart){freeLook=false;document.exitPointerLock?.();toast('Click an island on the chart · P to navigate')}
  send('action',{action:'chart'});return}
  if(k==='p'){send('action',{action:'autopilot'});return}
+ if(k==='j'&&me?.[7]===5){send('switch',{aux:true});return}
  if(k==='j'){send('action',{action:'anchor'});return}
  if(k==='q'&&me?.[7]===5){send('switch');return}
  if(k==='q'&&me?.[7]!==3)send('fish')
@@ -1235,7 +1237,7 @@ if(!mode&&hovered)$('info').textContent=hovered.range>(extra.kit.lens?20:12)?'Ap
  else if(mode&&extra.kit.autopilot)$('info').textContent='Autopilot · P to take the helm'
  else if(mode===5){
  const rover=snap.rovers?.find(q=>q.driver===id)
- $('info').textContent=(rover?.design.bed?'Tipper · ':'Trail rover · ')+(rover?loadSize(rover):0)+'/'+(rover?.design.capacity||24)+(rover?.design.circuit?' · '+(rover.powered??0)+' powered'+(rover.design.switchable?' · Q switch '+(rover.switchOn?'ON':'OFF'):''):'')+(rover?.design.drums?.length>1?' · Cutters '+rover.design.drums.map((_,i)=>{const d=i?rover.tools?.[i-1]:rover;return !d?.drumOn?'OFF':d.cut?Math.floor(d.cut/1.3*100)+'%':'ON'}).join(' / '):rover?.design.drum?' · Drum '+(rover.drumOn?(rover.cut?'cutting '+Math.floor(rover.cut/1.3*100)+'%':'ON · touch timber or ore'):'OFF'):'')+(rover?.design.bed?' · Bed '+Math.round((rover.tilt||0)*180/pi)+'° · '+(rover.stalled?'Hoist stalled':rover.design.bed.wired?'Wired hoist':rover.lifting?'Q lower':'Q tip at camp')+' · E load · F exit':' · WASD drive · E load · Slow at camp to unload · F exit')}
+ $('info').textContent=(rover?.design.auxiliary&&rover.design.bed&&rover.design.drum?'Combine · ':rover?.design.bed?'Tipper · ':'Trail rover · ')+(rover?loadSize(rover):0)+'/'+(rover?.design.capacity||24)+(rover?.design.circuit?' · '+(rover.powered??0)+' powered'+(rover.design.switchable?' · Q switch '+(rover.switchOn?'ON':'OFF'):''):'')+(rover?.design.auxiliary?' · J Aux '+(rover.auxOn?'ON':'OFF'):'')+(rover?.design.drums?.length>1?' · Cutters '+rover.design.drums.map((_,i)=>{const d=i?rover.tools?.[i-1]:rover;return !d?.drumOn?'OFF':d.cut?Math.floor(d.cut/1.3*100)+'%':'ON'}).join(' / '):rover?.design.drum?' · Drum '+(rover.drumOn?(rover.cut?'cutting '+Math.floor(rover.cut/1.3*100)+'%':'ON · touch timber or ore'):'OFF'):'')+(rover?.design.bed?' · Bed '+Math.round((rover.tilt||0)*180/pi)+'° · '+(rover.stalled?'Hoist stalled':rover.design.bed.wired?'Wired hoist':rover.lifting?'Q lower':'Q tip at camp')+' · E load · F exit':' · WASD drive · E load · Slow at camp to unload · F exit')}
  else if(mode)$('info').textContent=(mode===4?'Rocket · Space or O to launch':mode===3?'Throttle '+(extra.throttle||0)+'% · '+extra.speed+' m/s · '+Math.round(y)+' m · W/S power · A/D bank · ↓/↑ pitch · Q/E rudder · Space brake · Z center':world.tech[mode]+' · W throttle · A/D steer')+' · V view · F exit'
  if(placement)$('info').textContent=placement.name+(placement.valid?' · Click to place':' · Site blocked')+' · R rotate · Esc cancel'
  nav.children[2].dataset.ready=ready?'yes':''

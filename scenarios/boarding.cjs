@@ -223,6 +223,34 @@ async function main(){
  console.log('PASS browser automated asteroid delivery and island freight report')
  return
  }
+ if(process.env.RIDGE_CHASSIS==='combine'){
+ page.setDefaultTimeout(90000)
+ await page.goto('http://127.0.0.1:'+port+'/#trail')
+ await page.locator('#launch').filter({hasText:'Reset'}).waitFor()
+ await press('Enter');await press('m')
+ await page.getByRole('button',{name:'Combine · linked tools'}).click()
+ await page.locator('#desc').filter({hasText:'G primary'}).waitFor()
+ await press('Enter');await press('g');await press('Shift+g')
+ await page.locator('#desc').filter({hasText:/Bed (59|60|61)°/}).waitFor()
+ await shot('lab')
+ await press('Enter')
+ await page.locator('#islebtn').click()
+ const panel=page.locator('#info')
+ await panel.filter({hasText:'Board Motorboat'}).waitFor()
+ await page.getByRole('button',{name:'Vehicles',exact:true}).click()
+ await page.getByRole('button',{name:/Build Trail rover/}).click()
+ await panel.filter({hasText:'J Aux OFF'}).waitFor()
+ await press('q')
+ await panel.filter({hasText:/Cutters (ON|[0-9]+%) \/ (ON|[0-9]+%)/}).waitFor()
+ await press('j')
+ await panel.filter({hasText:/J Aux ON.*Cutters OFF \/ OFF.*Bed 60°/}).waitFor()
+ await shot('combine')
+ await press('j')
+ await panel.filter({hasText:/J Aux OFF.*Cutters (ON|[0-9]+%).*Bed 0°/}).waitFor()
+ assert.deepEqual(errors,[])
+ console.log('PASS browser dual input blueprint, cutter interlock, lift and restart')
+ return
+ }
  if(process.env.RIDGE_CHASSIS==='tipper'){
  page.setDefaultTimeout(90000)
  await page.goto('http://127.0.0.1:'+port+'/#trail')

@@ -29,6 +29,22 @@ export function tipperPlan(){
  for(let z=1;z>=-1;z--)plan.push([0,3,z,0])
  return plan
 }
+// Two independent switches, an inverter and an AND gate. The same wires
+// are editable in the workshop and sampled in the island simulation.
+export function combinePlan(){
+ const plan=tipperPlan()
+ for(const row of plan){
+ if(row[1]===2&&row[2]===1)row[3]=13
+ if(row[3]===15)row[5]=4
+ }
+ plan.push([0,1,-3,0],[-1,2,0,16],[1,2,0,16,0,8],
+ [-1,2,-1,20,0,0,false,['1,2,0']],[1,2,-1,18,0,0,false,['-1,2,0','-1,2,-1']])
+ plan.find(row=>row[3]===3)[7]=['1,2,0']
+ for(const x of [-1,1]){
+ plan.push([x,1,-3,3,x>0?1:3,0,false,['1,2,-1']],[2*x,1,-3,0],[3*x,1,-3,0])
+ }
+ return plan
+}
 export function switchPlan(){
  const plan=trailPlan(3)
  plan.push([0,2,1,16],[0,2,-1,19,0,0,false,['0,2,1']])
@@ -40,7 +56,7 @@ export function evaluateGate(p,vals,sw,time,fallback){
  const a=!!vals[0]
  switch(p.k){
  case 8:return !!p.detect
- case 16:return !!sw
+ case 16:return p.ch===8?!!p.aux:!!sw
  case 17:return time%1<.5
  case 18:return vals.length>0&&vals.every(Boolean)
  case 19:return vals.some(Boolean)
@@ -105,7 +121,7 @@ export function roverSpec(plan,feedback={},legacy=false){
  let mode=0
  if(spring?.[3]===15){
  mode=spring[5]
- if(spring[4]!==5||mode<1||mode>3||hub===core)return fail('Point guided springs Down at ordinary axle blocks.')
+ if(spring[4]!==5||mode<1||mode>4||hub===core)return fail('Point guided springs Down at ordinary axle blocks.')
  springs.delete(spring);hubs.add(hub)
  }
  // Keep the full tyre sweep clear, including the top of the shock stroke.
@@ -185,7 +201,7 @@ export function roverSpec(plan,feedback={},legacy=false){
  }
  if(!legacy&&(Math.abs(mz)>=(max-min)*.35||Math.abs(mx)>=support))return fail('Move the weight inside the wheelbase.')
  const count=wheels.length,drum=drums[0]
- return {...(bed?{bed}:{}),...(drum?{drum,drums}:{}),circuit:!!bed||!!drum||cells.some(q=>q[3]===8||q[3]>=16),switchable:!!(bed&&!bed.wired)||drums.some(d=>!d.wired&&d.channel===1)||cells.some(q=>q[3]===16),cells,contacts,origin:[cx,base,cz],mass,mx,my:my/mass,mz,rack:Math.max(...cells.map(row=>row[1]-base))*.7+.94,
+ return {auxiliary:cells.some(q=>q[3]===16&&q[5]===8),...(bed?{bed}:{}),...(drum?{drum,drums}:{}),circuit:!!bed||!!drum||cells.some(q=>q[3]===8||q[3]>=16),switchable:!!(bed&&!bed.wired)||drums.some(d=>!d.wired&&d.channel===1)||cells.some(q=>q[3]===16),cells,contacts,origin:[cx,base,cz],mass,mx,my:my/mass,mz,rack:Math.max(...cells.map(row=>row[1]-base))*.7+.94,
  rollInertia:Math.max(.4,ix/mass-mx*mx+.65),pitchInertia:Math.max(.4,iz/mass-mz*mz+.65),
  axleMean:contacts.reduce((sum,q)=>sum+q[1]*.7,0)/count,radius,capacity:bed?Math.min(count*9,bed.length*12,bed.rated):count*6,wood:Math.max(4,plan.length-count*2),iron:count+2+weights*2+3*drums.length+(bed?5:0)}
 }
@@ -226,9 +242,9 @@ function motors(p,dt,ground,blocked,c,s){
  let net=circuits.get(b)
  if(!net){
  const nodes=new Map(),wheels=[]
- for(const [x,y,z,k,d,,,inputs=[]] of design.cells){
+ for(const [x,y,z,k,d,ch,,inputs=[]] of design.cells){
  if(k===3||k===4||k===8||k>=16){
- const node={x:(x-design.origin[0])*.7,z:(z-design.origin[2])*.7,k,d,inputs,buffer:[],out:false}
+ const node={x:(x-design.origin[0])*.7,z:(z-design.origin[2])*.7,k,d,ch,inputs,buffer:[],out:false}
  nodes.set([x,y,z].join(),node)
  if(k===4)wheels.push(node)
  }}
@@ -243,6 +259,7 @@ function motors(p,dt,ground,blocked,c,s){
  const x=p.x+c*u-s*v,z=p.z+s*u+c*v
  q.detect=q.d===5?ground(x,z)>.28:q.d!==4&&(ground(x,z)<.28||!!blocked.detect?.(x,z))
  }
+ if(q.k===16)q.aux=b.hauling?b.atDepot:b.auxOn
  q.state=evaluateGate(q,q.inputs.map(id=>net.nodes.get(id).out),b.switchOn,net.time,q.k===4)
  }
  for(const q of net.nodes.values())q.out=q.state
@@ -305,7 +322,7 @@ export function driveRover(p,dt,gas,turn,ground,blocked){
  const travel=p.y+(dx-mx)*p.roll-(dz-mz)*p.pitch-height
  if(travel>0)continue
  const rate=p.vy+(dx-mx)*state.roll-(dz-mz)*state.pitch
- const force=Math.max(0,-travel*[2400,360,700,1320][mode]-rate*[190,72,104,145][mode]+Math.max(0,-.29-travel)*5400)
+ const force=Math.max(0,-travel*[2400,360,700,1320,2880][mode]-rate*[190,72,104,145,265][mode]+Math.max(0,-.29-travel)*5400)
  compression+=force*(height-p.y)
  lift+=force;torque-=(dz-mz)*force;bank+=(dx-mx)*force
  const contact=Math.min(1,force/(m*9.81/count))/count
@@ -393,6 +410,7 @@ export function cutDeposit(p,c,a,t,dt,height,gatherAt){
 }
 function cutShaft(p,b,d,c,a,t,dt,height,gatherAt){
  const reset=()=>{b.cut=0;b.cutting=null;return 0}
+ if(p.hull.design.bed&&(p.hull.lifting||p.hull.tilt>.08))return reset()
  if(!b.drumOn||!b.drumSpeed||loadSize(p.hull)>=p.hull.design.capacity||!a.ore||
  (a.owner>=0&&a.owner!==c.id&&!c.treaties.includes(a.owner)))return reset()
  const s=Math.sin(p.bearing),cos=Math.cos(p.bearing),z=d.z*.7

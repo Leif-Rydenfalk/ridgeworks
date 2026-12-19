@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {C,T,mergeGeometries,base,section,built,read} from './engine.mjs'
 import {cruiseLimit} from '../rules/snapshot.mjs'
 import {systemLayout,surfaceSites,minerals} from '../rules/surface.mjs'
-import {tipperPlan,roverSpec,switchPlan,evaluateGate,trailPlan} from '../rules/rover.mjs'
+import {combinePlan,tipperPlan,roverSpec,switchPlan,evaluateGate,trailPlan} from '../rules/rover.mjs'
 import {describe} from '../rules/orbital.mjs'
 const source=read('src/orbit.js')
 if(built.includes('id="game-source"'))assert.ok(built.includes(source),'stale orbit payload')
@@ -315,7 +315,23 @@ const scenario=`
  assert.ok(Math.abs(hoistPart.angle)<.06,'lowering '+hoistPart.angle)
  stop()
  console.log('PASS hinged cargo bed at rest, powered rise, end stop and return')
+ example(12);start();run(170)
+ const clearance=hinges.filter(j=>j instanceof Slide).map(j=>j.travel-.58)
+ console.log('Remaining compression travel in metres',clearance)
+ assert.ok(clearance.length===4&&clearance.every(v=>v>.04&&v<.42))
+ const lift=map.get('-1,3,1'),shafts=[map.get('-1,1,-3'),map.get('1,1,-3')]
+ assert.ok(lift.hoist&&shafts.every(p=>p.joint&&!p.out))
+ assert.notEqual(shafts[0].joint.bodyB,shafts[1].joint.bodyB)
+ sw=true;run(90)
+ assert.ok(shafts.every(p=>p.out&&Math.abs(p.joint.bodyB.angularVelocity.x)>1))
+ aux=true;run(180)
+ assert.ok(shafts.every(p=>!p.out))
+ assert.ok(Math.abs(lift.angle-Math.PI/3)<.06,'combined hoist angle '+lift.angle)
+ aux=false;run(180)
+ assert.ok(shafts.every(p=>p.out)&&Math.abs(lift.angle)<.06)
+ stop()
+ console.log('PASS edited dual-channel cutter interlock and hoist on separate workshop bodies')
 `
 const code=source.replace(' requestAnimationFrame(render)\n}',scenario+'\n}')
 assert.notEqual(code,source)
-new Function('tipperPlan','roverSpec','switchPlan','evaluateGate','trailPlan','T','C','mergeGeometries','assert','describe','cruiseLimit','systemLayout','surfaceSites','minerals',harness+shared+code+'\nsandbox()')(tipperPlan,roverSpec,switchPlan,evaluateGate,trailPlan,T,C,mergeGeometries,assert,describe,cruiseLimit,systemLayout,surfaceSites,minerals)
+new Function('combinePlan','tipperPlan','roverSpec','switchPlan','evaluateGate','trailPlan','T','C','mergeGeometries','assert','describe','cruiseLimit','systemLayout','surfaceSites','minerals',harness+shared+code+'\nsandbox()')(combinePlan,tipperPlan,roverSpec,switchPlan,evaluateGate,trailPlan,T,C,mergeGeometries,assert,describe,cruiseLimit,systemLayout,surfaceSites,minerals)

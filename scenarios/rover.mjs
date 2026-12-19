@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {tipperPlan,unloadRover,loadRover,twinPlan,reaperPlan,cutDeposit,switchPlan,driveRover,roverObstacles,roverSpec,trailPlan} from '../rules/rover.mjs'
+import {combinePlan,tipperPlan,unloadRover,loadRover,twinPlan,reaperPlan,cutDeposit,switchPlan,driveRover,roverObstacles,roverSpec,trailPlan} from '../rules/rover.mjs'
 const make=n=>({hull:{bins:[n],design:roverSpec(trailPlan())},y:2,x:0,z:0,pitch:0,roll:0,vx:0,vy:0,vz:0,bearing:0,spin:0})
 const flat=()=>2,clear=()=>false
 for(const hz of [60,120,240]){
@@ -217,6 +217,44 @@ for(const hz of [60,120,240]){
  assert.equal(b.delivered,36,'auto delivery '+b.job)
  assert.ok(b.tilt>.7)
  console.log('PASS',hz,'Hz tipper geometry, loaded hoist, save, wiring and automatic delivery')
+}
+for(const hz of [60,120,240]){
+ const q=make(0),plan=combinePlan(),design=roverSpec(plan)
+ assert.ok(design.auxiliary&&design.bed.wired&&design.drums.length===2)
+ assert.deepEqual(roverSpec(design.cells),design)
+ const a={id:1,owner:0,tier:1,x:0,z:20,radius:25,ore:36,empty:{}}
+ const c={id:0,stock:[0,0],gov:{levy:false,vault:[0,0]},hulls:[],built:[]}
+ const nodes=(_,i)=>({x:i>1?20:i?1.7:-1.7,z:-2.1})
+ let b=q.hull,t=0
+ b.design=design;b.bins=[0,0]
+ function run(n){
+ for(let i=0;i<hz*n;i++){
+ t+=1/hz
+ driveRover(q,1/hz,0,0,flat,clear)
+ cutDeposit(q,c,a,t,1/hz,flat,nodes)
+ }}
+ run(1);assert.equal(loadSize(b),0)
+ b.switchOn=true;run(1)
+ assert.equal(loadSize(b),24)
+ assert.ok(!b.lifting&&b.drumOn&&b.tools[0].drumOn)
+ b.auxOn=true;run(.3)
+ assert.ok(b.lifting&&!b.drumOn&&!b.tools[0].drumOn)
+ assert.equal(unloadRover(q,c,a),0)
+ q.hull=b=structuredClone(b)
+ run(2)
+ assert.equal(unloadRover(q,c,a),24)
+ assert.equal(c.wharves[1],24)
+ b.auxOn=false;run(2)
+ assert.ok(b.tilt<.01&&b.drumOn&&b.tools[0].drumOn)
+ b={x:0,z:0,y:2,r:Math.PI,type:6,controller:true,design,bins:[0,0],switchOn:true}
+ c.hulls=[b];a.ore=36;a.empty={}
+ assert.equal(setHauling(b,c,true),undefined)
+ for(let i=0;i<120*hz&&!b.delivered;i++){
+ haul(b,c,a,i/hz,1/hz,()=>2,(_,j)=>({x:j%2,z:14}),[c])
+ assert.equal(a.ore+loadSize(b)+c.wharves[1],60)
+ }
+ assert.ok(b.delivered>0&&b.tilt>.7,'automatic combine '+b.job+' '+b.tilt+' '+loadSize(b))
+ console.log('PASS',hz,'Hz dual input combine, twin harvest, wired unload, saved lift and auto route')
 }
 function routeTest(rate){
  const a={id:1,owner:1,x:0,z:0,tier:1,radius:25,ore:40,empty:{}}
