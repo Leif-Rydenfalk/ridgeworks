@@ -1,3 +1,4 @@
+import {homebound,transferAtPort,recall} from './ferry.mjs'
 import {cutsPier} from './harbor.mjs'
 import {hullTypes,launchHull} from './vehicles.mjs'
 // Fixed trade-wind corridors. Wind varies across longitude, deep current across latitude.
@@ -179,20 +180,25 @@ export function charter(c,a,islands){
  const start=berth(home,a,c.routes.length),end=port(a,home)
  c.routes.push({berth:true,id:-1-a.id,type:1,y:.34,driver:0,...start,start,end,out:passage(start,end,islands),back:passage(end,start,islands),leg:0,r:0,target:a.id,load:0,deliveries:0})
 }
-export function freight(c,dt,islands){
+export function freight(c,dt,islands,height,crews=[c]){
  for(let w of c.routes){
  const a=islands[w.target]
  if(w.driver)continue
  if(w.off){w.vx=w.vz=0;continue}
+ if(w.ferry&&a.owner!==c.id){
+ if(!w.ferry.aboard)recall(c,w)
+ else if(w.ferry.to!==c.id){w.ferry.to=c.id;w.ferry.returning=true;delete w.out}
+ }
+ const home=homebound(w,c)
  if(!w.out||!w.back){
  const position={x:w.x,z:w.z}
- w.out=passage(w.load?w.start:position,w.end,islands)
- w.back=passage(w.load?position:w.end,w.start,islands);w.leg=0}
- let path=w.load?w.back:w.out,q=path[w.leg]
- if(a.owner!==c.id&&!w.load){w.off=true;continue}
+ w.out=passage(home?w.start:position,w.end,islands)
+ w.back=passage(home?position:w.end,w.start,islands);w.leg=0}
+ let path=home?w.back:w.out,q=path[w.leg]
+ if(a.owner!==c.id&&!home){w.off=true;continue}
  let d=Math.max(.1,Math.hypot(w.x-q.x,w.z-q.z))
  const f=flow(w.x,w.z),dx=(q.x-w.x)/d,dz=(q.z-w.z)/d
- w.speed=Math.max(2,sailing(f,dx,dz))
+ w.speed=Math.max(2,sailing(f,dx,dz))/(1+(w.ferry?.mass||0)/200)
  if(d>(w.leg===path.length-1?4.5:2)){
  if(!w.best||d<w.best-.25){w.best=d;w.stuck=0}
  else if((w.stuck+=dt)>3){
@@ -205,9 +211,9 @@ export function freight(c,dt,islands){
  const angle=Math.atan2(w.x-shore.x,shore.z-w.z)+(w.target%3===0?-.4:.4)
  from={x:shore.x+Math.sin(angle)*(shore.radius+16),z:shore.z-Math.cos(angle)*(shore.radius+16)}
  }
- const course=passage(from,w.load?w.start:w.end,padded)
+ const course=passage(from,home?w.start:w.end,padded)
  if(from!==w)course.unshift(from)
- if(w.load)w.back=course;else w.out=course
+ if(home)w.back=course;else w.out=course
  w.leg=0;continue}
  // Rudder corrections are starboard in a head-on pass. Leave room for loaded vessels.
  let avoid=0
@@ -225,7 +231,16 @@ export function freight(c,dt,islands){
  w.stuck=w.best=w.vx=w.vz=0
  if(++w.leg<path.length)continue
  w.leg=0
- if(w.load){c.stock[a.tier]+=w.load;w.load=0;w.deliveries++}
- else{w.load=Math.min(8,a.ore);a.ore-=w.load;if(!w.load)w.leg=path.length-1}
+ if(w.load){c.stock[a.tier]+=w.load;w.load=0;w.deliveries++;delete w.out;delete w.back}
+ if(w.ferry){transferAtPort(c,w,islands,height,crews,home);continue}
+ if(!home){
+ const stored=c.wharves?.[a.id]||0
+ if(stored){
+ w.load=Math.min(8,stored);c.wharves[a.id]-=w.load
+ }else if(!c.hulls?.some(b=>b.type===6&&b.island===a.id&&!b.atSea)){
+ w.load=Math.min(8,a.ore);a.ore-=w.load
+ }
+ if(!w.load)w.leg=path.length-1
+ }
  }
 }

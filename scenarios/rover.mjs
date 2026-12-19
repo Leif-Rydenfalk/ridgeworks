@@ -27,7 +27,7 @@ console.log('PASS airborne suspension, overhead flight, escape overlap, cargo in
 import {haul,setHauling,loadSize} from '../rules/rover.mjs'
 import {board,park} from '../rules/vehicles.mjs'
 function routeTest(rate){
- const a={owner:1,x:0,z:0,tier:1,radius:25,ore:40,empty:{}}
+ const a={id:1,owner:1,x:0,z:0,tier:1,radius:25,ore:40,empty:{}}
  const b={...make(0).hull,bins:[0,0,0,0,0],id:1,type:6,x:0,y:2,z:-20,r:Math.PI,driver:0}
  const c={id:1,gov:{levy:true,vault:[0,0]},parts:{CPU:1},mill:{boards:0},stock:[0,0],hulls:[b],built:[{x:0,y:2,z:-10}]}
  assert.ok(setHauling(b,c,true));assert.equal(c.parts.CPU,1)

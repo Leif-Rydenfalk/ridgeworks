@@ -10,8 +10,8 @@ export function launchHull(c,type,home,height,crews=[c]){
  const angle=i*.32,x=home.x+x0*Math.cos(angle)-z0*Math.sin(angle),z=home.z+z0*Math.cos(angle)+x0*Math.sin(angle)
  const y=height(home,x,z)
  if(plane?y<.45:y>-.12)continue
- if(crews.some(w=>w.hulls.some(b=>Math.hypot(b.x-x,b.z-z)<(plane||b.type===4?10:5))))continue
- if(c.built.some(b=>Math.hypot(b.x-x,b.z-z)<(plane?5:2.5)))continue
+ if(crews.some(w=>w.hulls.some(b=>!b.atSea&&Math.hypot(b.x-x,b.z-z)<(plane||b.type===4?10:5))))continue
+ if(c.built.some(b=>!b.atSea&&Math.hypot(b.x-x,b.z-z)<(plane?5:2.5)))continue
  const hull={id:c.hulls.length+1,type,x,z,y:plane?y:.34,r:angle,driver:0}
  if(!plane&&crews.some(w=>w.built.some(b=>b.k===2&&cutsPier(b,hull))))continue
  c.hulls.push(hull)
@@ -19,7 +19,7 @@ export function launchHull(c,type,home,height,crews=[c]){
  }
 }
 export function board(p,b){
- if(p.mode||b.driver||Math.hypot(b.x-p.x,b.z-p.z)>(b.type===4?5.5:reach)||Math.abs(b.y-p.y)>2.2)return false
+ if(b.transfer!=null||b.ferry||p.mode||b.driver||Math.hypot(b.x-p.x,b.z-p.z)>(b.type===4?5.5:reach)||Math.abs(b.y-p.y)>2.2)return false
  if(b.hauling){b.hauling=false;b.job='Parked'}
  b.driver=p.id
  Object.assign(p,{ride:null,hull:b,throttle:0,steer:0,mode:b.type>=4?b.type-1:b.type,x:b.x,y:b.y,z:b.z,bearing:b.r,heading:null,vx:0,vy:0,vz:0,spin:0,omega:0,pitch:0,roll:0})

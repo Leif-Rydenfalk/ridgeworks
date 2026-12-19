@@ -24,7 +24,7 @@ function overlap(a,b){
  return {depth,nx,nz}
 }
 export function cutsPier(b,boat){
- return boat.type!==4&&!!overlap(hull(boat),deck(b))
+ return !boat.atSea&&boat.type!==4&&!!overlap(hull(boat),deck(b))
 }
 export function deckHeight(x,z,crews,ground){
  for(const crew of crews)for(const b of crew.built){
@@ -43,7 +43,7 @@ export function landing(p,crews,ground){
  if(Math.abs(x)>810||Math.abs(z)>810)continue
  const y=ground(x,z),floor=deckHeight(x,z,crews,y)
  if(floor>p.y+2.15)continue
- if(crews.some(w=>w.hulls.some(b=>b!==p.hull&&b.type!==4&&overlap(footprint(x,z,0,.24,.24),hull(b)))))continue
+ if(crews.some(w=>w.hulls.some(b=>!b.atSea&&b!==p.hull&&b.type!==4&&overlap(footprint(x,z,0,.24,.24),hull(b)))))continue
  const score=floor>y?100:Math.min(.5,y)
  if(!best||score>best.score)best={x,y:Math.max(0,floor),z,score}
  }

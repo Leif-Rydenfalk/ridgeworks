@@ -61,6 +61,10 @@ Use WASD to drive. Follow the resource marker and hold E or click a deposit with
 
 For automatic hauling, park with F and open Vehicles. Install a controller using 1 CPU and 1 circuit board from your crew. The green beacon marks an active rover. It finds a reachable deposit on its island, loads up to 12 units per visit and drives to camp. Other crew members can pause or resume it in Vehicles. Boarding takes over immediately and keeps any cargo. The controller survives a restart. Roads and mine access matter, and an exhausted island needs time to replenish.
 
+To ship a rover, open Build → Cargo routes. A crew can charter one sailboat per claimed ore island for six wood. Park the empty rover within 9 m of camp, pause hauling, and choose Ship rover in Vehicles. The boat finishes any ore delivery, collects the rover and sails more slowly under its weight. A fitted controller starts at the outpost. Cancel before loading or recall the rover at sea. If the landing is blocked, clear space near camp and resume the route.
+
+On an ore island with a rover, the boat waits for rover deliveries at the wharf. The route panel shows ore ashore and aboard. Each boat carries up to eight units back to the home inventory. Camp-to-boat loading is automatic. Hand gathering and worker assignments retain their existing delivery rules.
+
 A Spring points toward the moving block. With Spring selected, press T to choose Free for an unguided spring or Soft, Trail or Heavy for a sliding shock. Guided springs have 42 cm of compression and 35 cm of extension. Keep the moving block clear of any other welded path back to the frame. Attach a Wheel to the side of that block with its arrow pointing outward.
 
 In the workshop click a face to attach a part. Right-click removes a part. Q cycles tool sets. R changes orientation. B connects a signal source to a destination. T selects a trigger. Enter runs or resets the experiment. J enables the jetpack. F pilots the first free Core. K manages blueprints, fleets and food. Click to fire in simulation. In connected orbit, click a turquoise deposit or use Y nearby. Press P for a raid.

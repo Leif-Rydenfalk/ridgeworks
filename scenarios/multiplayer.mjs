@@ -129,6 +129,11 @@ try{
  await until(()=>pilot.snap.crew.mill.boards>startBoards&&mate.snap.crew.mill.generation>0&&mate.snap.crew.parts.CPU>0,'live power and production')
  const truck=c=>c.snap.parked.find(b=>b.type===6)
  const routeID=truck(pilot).id
+ mate.send('ferry',{id:routeID,n:8})
+ await until(()=>pilot.snap.crew.routes.some(r=>r.ferry?.id===routeID),'mate books ferry')
+ pilot.send('ferry',{id:routeID,n:8,cancel:true})
+ await until(()=>truck(mate)&&!mate.snap.crew.routes.some(r=>r.ferry),'release ferry reservation')
+ console.log('PASS shared rover reservation and cancellation')
  mate.send('haul',{id:routeID,enabled:true})
  await until(()=>truck(pilot)?.hauling&&pilot.snap.haulers?.length===1,'shared rover controller')
  pilot.send('haul',{id:routeID,enabled:false})

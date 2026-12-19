@@ -45,7 +45,7 @@ export function roverObstacles(p,crews){
  const near=[]
  for(const c of crews){
  for(const b of c.built)if(!b.lifted)add(b,2)
- for(const b of c.hulls)if(b!==p.hull)add(b,3)
+ for(const b of c.hulls)if(b!==p.hull&&!b.atSea)add(b,3)
  }
  function add(b,reach){
  if(Math.abs(p.y-b.y)>2.6)return
@@ -88,6 +88,7 @@ export function driveRover(p,dt,gas,turn,ground,blocked){
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z)
 const drivers=new WeakMap()
 export function setHauling(b,c,enabled){
+ if(b.transfer!=null)return 'Rover reserved for a crossing'
  if(b.driver)return 'Park the rover before assigning a route'
  if(enabled&&!b.controller){
  if(c.parts.CPU<1||c.mill.boards<1)return 'Controller needs 1 CPU and 1 circuit board'
@@ -109,7 +110,11 @@ export function loadRover(b,c,a,node,t){
 export function unloadRover(p,c,a){
  const b=p.hull,n=loadSize(b)
  if(!n||dist(p,depot(a))>5||Math.hypot(p.vx,p.vz)>=2)return 0
- b.bins.forEach((v,i)=>c.stock[i]+=v);b.bins.fill(0)
+ if(a.tier&&a.id!==c.id){
+ c.wharves??={}
+ c.wharves[a.id]=(c.wharves[a.id]||0)+n
+ }else b.bins.forEach((v,i)=>c.stock[i]+=v)
+ b.bins.fill(0)
  b.delivered=(b.delivered||0)+n
  return n
 }
@@ -126,7 +131,7 @@ function route(p,targets,ground,crews,a){
  const margin=1.25,queue=[{x:p.x,z:p.z,i:0,j:0}],seen=new Set([0])
  const obstacles=[]
  for(const crew of crews){
- for(const h of crew.hulls)if(h!==p.hull&&dist(h,a)<a.radius+6)obstacles.push([h,3.25])
+ for(const h of crew.hulls)if(h!==p.hull&&!h.atSea&&dist(h,a)<a.radius+6)obstacles.push([h,3.25])
  for(const h of crew.built)if(!h.lifted&&dist(h,a)<a.radius+6)obstacles.push([h,2.25])
  }
  const clear=(x,z)=>{

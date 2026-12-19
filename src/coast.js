@@ -327,9 +327,9 @@ const clouds=group(s),heavens=group(s)
  const island=world.islands[b.island],dx=x-g.position.x,dz=z-g.position.z
  g.position.set(x,y,z);g.rotation.set(pitch,-r,roll,'YXZ')
  for(const {axle,wheel,spring,u,w} of g.axles){
- const h=beachHeight(island,x+u*Z(r)-w*X(r),z+u*X(r)+w*Z(r))
+ const h=b.atSea?y:beachHeight(island,x+u*Z(r)-w*X(r),z+u*X(r)+w*Z(r))
  axle.position.y=clamp(.43+h-y-u*roll+w*pitch,.18,.73)
- wheel.rotation.x+=(dz*Z(r)-dx*X(r))/.434
+ if(!b.atSea)wheel.rotation.x+=(dz*Z(r)-dx*X(r))/.434
  spring.position.y=axle.position.y;spring.scale.y=(1.13-axle.position.y)/.7}
  g.beacon.visible=!!b.hauling
  g.cargo.children.forEach((q,i)=>q.visible=loadSize(b)>i*6)
@@ -554,7 +554,7 @@ const clouds=group(s),heavens=group(s)
  ['Pier',4,'Extend over water','M5 12H35V18H5ZM11 18V32M29 18V32M4 27Q9 22 15 27T26 27T37 27'],
  ['Garden',5,'Grow meals','M4 25H36L31 33H9ZM20 25V16Q6 18 8 7Q20 7 20 16Q22 5 33 6Q33 17 20 16'],
  ['Bench',8,'Work surface','M4 12H36V18H4ZM9 18V32H13V18M27 18V32H31V18M13 24H27']]
- function walkTo(b){locator=b.id;send('vehicle',{id:b.id});openPanel('')}
+ function walkTo(b){if(b.transfer!=null||b.reserved)return toast('Reserved for a crossing');locator=b.id;send('vehicle',{id:b.id});openPanel('')}
  function clickVehicle(x,y){
  if(!me||me[7])return false
  aimPoint.set(document.pointerLockElement?0:x/innerWidth*2-1,document.pointerLockElement?0:1-y/innerHeight*2)
@@ -578,9 +578,12 @@ const clouds=group(s),heavens=group(s)
  row.textContent=r.planet+' · '+world.resources[r.kind]+' · '+state+' · '+r.bin+'/16 stored · '+r.inTransit+' in transit · '+r.delivered+' delivered'
  el.append(row)}
  }
+ function vehicleRoster(){
+ return [...snap.parked,...snap.ships].filter(b=>b.crew===me[2]&&b.transfer==null&&!b.reserved)
+ }
  function openPanel(which){
  if(which)placement=null
- release();if(which)document.exitPointerLock?.();freeLook=false;dialog=which;let el=$('menu');el.refreshHauling=null;el.hidden=!which;el.dataset.page=which
+ release();if(which)document.exitPointerLock?.();freeLook=false;dialog=which;let el=$('menu');el.refreshHauling=null;el.refreshFerries=null;el.hidden=!which;el.dataset.page=which
  if(!which){focusGame();return}
  el.innerHTML='<b>RIDGEWORKS  /  '+which.toUpperCase()+'</b>'
  function btn(name,fn){let b=document.createElement('button');b.textContent=name;b.onclick=fn;el.append(b)}
@@ -588,13 +591,41 @@ const clouds=group(s),heavens=group(s)
  btn('Return · Esc',()=>openPanel(''))
  if(['tools','build'].includes(which)&&!snap)return line('Waiting for the server…')
  if(which==='tools'){toolMenu(btn,line,el);return}
+ function ferryPanel(){
+ const panel=document.createElement('section');el.append(panel)
+ let last=''
+ el.refreshFerries=()=>{
+ const c=snap.crew,trucks=snap.parked.filter(b=>b.type===6&&b.crew===c.id&&b.transfer==null)
+ const active=c.routes.filter(w=>w.ferry)
+ const key=JSON.stringify([c.routes,c.wharves,trucks.map(b=>[b.id,b.island,b.hauling,loadSize(b)])])
+ if(last===key)return
+ last=key;panel.replaceChildren()
+ const add=(text,fn)=>{
+ const item=document.createElement(fn?'button':'p');item.textContent=text
+ if(fn)item.onclick=fn
+ panel.append(item)}
+ if(!trucks.length&&!active.length)return
+ add('Rover ferry · Park empty within 9 m of camp. Pause hauling first. A controller starts automatically at the outpost.')
+ if(!c.routes.length)add('Open a sailing route from Build → Cargo routes.')
+ for(const r of c.routes){
+ const f=r.ferry,label=world.resources[world.islands[r.target].tier]+' #'+r.target
+ if(f){
+ const state=f.blocked?'Clear the landing and resume':r.off?'Paused':f.aboard?'At sea':'Waiting for pickup'
+ add('Rover '+f.id+' · '+label+' · '+state+' → '+(f.to===c.id?'Home':label))
+ if(!f.returning)add(f.aboard?'Recall rover '+f.id:'Cancel booking '+f.id,()=>{send('ferry',{id:f.id,n:r.target,cancel:true});openPanel('')})
+ }else for(const b of trucks){
+ if(b.hauling||loadSize(b)||b.island!==c.id&&b.island!==r.target)continue
+ add('Ship rover '+b.id+' → '+(b.island===c.id?label:'Home'),()=>{send('ferry',{id:b.id,n:r.target});openPanel('')})
+ }}
+ }}
  if(which==='vehicles'&&me){
  line('Board a vehicle','h2')
  line('Choose a seat to walk there. Move to cancel.')
  const range=b=>Math.hypot(me[3]-b.x,me[5]-b.z)
- for(const b of [...snap.parked,...snap.ships].filter(b=>b.crew===me[2]).sort((a,b)=>range(a)-range(b)))
+ el.roster=vehicleRoster().map(b=>b.id).join(',')
+ for(const b of vehicleRoster().sort((a,b)=>range(a)-range(b)))
  btn((b.id<0?'Cargo raft · '+b.load+' ore':hullName(b.type))+' · '+Math.ceil(range(b))+' m',()=>walkTo(b))
- const trucks=snap.parked.filter(b=>b.type===6&&b.crew===me[2])
+ const trucks=snap.parked.filter(b=>b.type===6&&b.crew===me[2]&&b.transfer==null)
  if(trucks.length){
  line('Automatic hauling','h2')
  const costs=document.createElement('p');el.append(costs)
@@ -615,6 +646,7 @@ const clouds=group(s),heavens=group(s)
  }
  el.refreshHauling()
  }
+ ferryPanel();el.refreshFerries()
  line('Trail rover','h2')
  if(snap.crew.known.includes(3)){
  let plan=trailPlan()
@@ -685,8 +717,21 @@ const clouds=group(s),heavens=group(s)
  btn(extra.kit.sail?'Lower sail':'Raise sail',()=>{send('action',{action:'sail'});openPanel('')})
  for(let a of world.islands.filter(a=>c.owned.includes(a.id)&&!c.routes.some(r=>r.target===a.id))){
  btn('Send sailboat · '+world.resources[a.tier]+' #'+a.id,()=>{send('charter',{n:a.id});openPanel('')})}
- for(let [i,r] of c.routes.entries()){
- btn((r.off?'Resume':'Pause')+' #'+r.target+' · '+r.load+' aboard · '+r.deliveries+' delivered trips',()=>{send('route',{n:i});openPanel('')})}}
+ const sailing=document.createElement('div');el.append(sailing)
+ ferryPanel()
+ const refresh=el.refreshFerries
+ let prev=''
+ el.refreshFerries=()=>{
+ refresh()
+ const state=JSON.stringify([snap.crew.routes,snap.crew.wharves])
+ if(state===prev)return
+ prev=state;sailing.replaceChildren()
+ for(const [i,r] of snap.crew.routes.entries()){
+ const b=document.createElement('button')
+ b.textContent=(r.off?'Resume':'Pause')+' '+world.resources[world.islands[r.target].tier]+' #'+r.target+' · '+(snap.crew.wharves?.[r.target]||0)+' ashore · '+r.load+' aboard · '+r.deliveries+' trips'
+ b.onclick=()=>{send('route',{n:i});openPanel('')};sailing.append(b)}
+ }
+ el.refreshFerries()}
  btn('Fish · Q',()=>{send('fish');openPanel('')});btn('Forage for food',()=>{send('forage');openPanel('')});return}
  if(which==='scenarios'){
  btn(hints?'Hide hints':'Show hints',()=>{hints=!hints;openPanel('')});line('Choose a scenario','h2')
@@ -920,7 +965,7 @@ const clouds=group(s),heavens=group(s)
  const g=row?drawRover('hull'+b.crew+'-'+b.id,b,row[3],row[4],row[5],row[6],row[11],row[12]):drawRover('hull'+b.crew+'-'+b.id,b,b.x,y,b.z,b.r)
  g.userData.vehicle=b}
  else draw('hull'+b.crew+'-'+b.id,b.type===5?11:Math.min(3,b.type),b.x,y,b.z,-b.r).userData.vehicle=b}
- if(b.crew!==crew)continue
+ if(b.crew!==crew||b.transfer!=null)continue
  if(Math.abs(b.y-y)<=2.2&&(!closest||dist(b)<dist(closest)))closest=b
  if(b.id===locator&&(!marked||dist(b)<dist(marked)))marked=b
  }
@@ -947,7 +992,12 @@ const clouds=group(s),heavens=group(s)
  for(const current of snap.ships){
  const i=current.crew+':'+current.id,row=sample(['s'+i,null,0,current.x,0,current.z,current.r,0])
  const r={...current,x:row[3],z:row[5],r:row[6]}
- draw('ship'+i,1,r.x,.29+.12*X(tide*1.4+r.x*.36),r.z,-r.r).userData.vehicle=r
+ const deckY=.29+.12*X(tide*1.4+r.x*.36)
+ draw('ship'+i,1,r.x,deckY,r.z,-r.r).userData.vehicle=r
+ if(r.deck){
+ const b=snap.deckPlans?.find(q=>q.crew===r.crew&&q.id===r.deck)
+ if(b)drawRover('deck'+i,b,r.x-X(r.r)*.61,deckY+.48,r.z+Z(r.r)*.61,r.r).scale.setScalar(.72)
+ }
  if(r.load)draw('cargo'+i,32,r.x,.71,r.z,-r.r).scale.setScalar(1.8)}
  for(let i=0;i<Math.min(24,c.jobs[1]+c.jobs[3]);i++){
  let a=world.islands[c.id],farm=c.built.find(b=>b.k===3)||a,guard=i>=c.jobs[1],q=i*2.4+snap.t*(guard?.19:.38),xx=(guard?a:farm).x+X(q)*(guard?18:2),zz=(guard?a:farm).z+Z(q)*(guard?18:2)
@@ -973,6 +1023,9 @@ const clouds=group(s),heavens=group(s)
  if(hovered)oreBox.setFromObject(hovered.m).expandByScalar(.045)
  canvas.style.cursor=hovered?'pointer':'default'
  lastUI=now+120;reportTools()
+ if(dialog==='vehicles'&&$('menu').roster!==vehicleRoster().map(b=>b.id).join(',')){
+ const scroll=$('menu').scrollTop;openPanel('vehicles');$('menu').scrollTop=scroll}
+ if(dialog==='vehicles'||dialog==='routes')$('menu').refreshFerries?.()
  if(dialog==='vehicles')$('menu').refreshHauling?.()
  if(dialog==='routes'&&$('freightReport'))showFreight(c,$('freightReport'))
  let cost=world.recipes[c.tech],need=cost?cost.map((n,i)=>Math.max(0,n-c.stock[i])):[],i=need.findIndex(n=>n>0)
