@@ -317,7 +317,7 @@ const clouds=group(s),heavens=group(s)
  for(let i=0;i<6;i++)cyl(spring,0xffc23f,0,i*.11,0,.2,.055)
  g.axles.push({axle,wheel,spring,u,w})
  }else if(k!==15){
- const color=k===1?0x15405b:k===13?0x4a5462:k===12?0x79c8d6:0xffac48
+ const color=k===8?0x31d5ff:k===16?0x39d28a:k>=17?0x8e77d9:k===1?0x15405b:k===13?0x4a5462:k===12?0x79c8d6:0xffac48
  box(frame,color,u,h*.7+.43,w,.67,.64,.68)
  if(k===1){box(frame,0xfff1cf,u,h*.7+.76,w,.76,.09,.78);box(frame,0x6fe8ff,u,h*.7+.42,w-.345,.51,.35,.04)}
  }}
@@ -640,8 +640,13 @@ const clouds=group(s),heavens=group(s)
  const label=document.createElement('p');label.id='haul'+b.id;el.append(label)
  function describe(q){return 'Rover '+q.id+' · '+(q.job||'Parked')+' · '+loadSize(q)+'/'+q.design.capacity+' · '+(q.delivered||0)+' delivered'}
  const control=document.createElement('button');el.append(control)
+ const toggle=document.createElement('button')
+ if(b.design.switchable)el.append(toggle)
  label.update=q=>{
- label.textContent=q?describe(q):'Rover '+b.id+' · In use'
+ toggle.disabled=!q||q.transfer!=null
+ toggle.textContent='Rover '+b.id+' · Switch '+(q?.switchOn?'ON':'OFF')
+ toggle.onclick=q?()=>send('switch',{id:q.id}):null
+ label.textContent=q?describe(q)+(q.design.circuit&&q.hauling?' · '+(q.powered??0)+' powered':''):'Rover '+b.id+' · In use'
  control.disabled=!q
  control.textContent=(!q?'Driver aboard':q.hauling?'Pause hauling':q.controller?'Resume hauling':'Install controller and haul')+' · Rover '+b.id
  control.onclick=q?()=>{send('haul',{id:q.id,enabled:!q.hauling});openPanel('')}:null
@@ -666,6 +671,7 @@ const clouds=group(s),heavens=group(s)
  let slots=[]
  try{slots=JSON.parse(localStorage.getItem('rw-plans'))||[]}catch{}
  for(let i=0;i<3;i++)if(slots[i])designButton(slots[i],'blueprint '+(i+1))
+ designButton(switchPlan(),'Switchback · Q toggles motors')
  line('M opens designs in the lab. K saves a blueprint slot.')
  btn('Edit in suspension lab',()=>goScenario('trail'))
  }else line('Research Workshop to build a rover.')
@@ -823,6 +829,7 @@ const clouds=group(s),heavens=group(s)
  send('action',{action:'chart'});return}
  if(k==='p'){send('action',{action:'autopilot'});return}
  if(k==='j'){send('action',{action:'anchor'});return}
+ if(k==='q'&&me?.[7]===5){send('switch');return}
  if(k==='q'&&me?.[7]!==3)send('fish')
  if(k==='l')grab();if(k==='i'){hints=!hints;toast(hints?'Hints on':'Hints off')}
  if(k==='h')send('home')
@@ -886,7 +893,7 @@ const clouds=group(s),heavens=group(s)
  let dx=+keys.has('arrowright')-keys.has('arrowleft'),dy=+keys.has('arrowdown')-keys.has('arrowup')
  if(dx||dy)look(dx*dt*390,me[7]===3?0:dy*dt*275)}
  if(now>nextInput){
- nextInput=Math.max(nextInput+1000/world.motionHz,now)
+ nextInput=Math.max(nextInput+1000/Math.min(60,world.motionHz),now)
  send('move',{yaw,keys:[...keys].filter(k=>['a','w','s','d','c'].includes(k)).join('')+(keys.has('shift')||me[7]===3&&keys.has('arrowdown')?'u':'')+(me[7]===3?(['q','e'].filter(k=>keys.has(k)).join('')+(keys.has(' ')?'b':'')+(keys.has('arrowup')?'c':'')):'')})
  }
  if(now>nextAction){nextAction=now+90
@@ -1057,7 +1064,7 @@ if(!mode&&hovered)$('info').textContent=hovered.range>(extra.kit.lens?20:12)?'Ap
  else if(mode&&extra.kit.autopilot)$('info').textContent='Autopilot · P to take the helm'
  else if(mode===5){
  const rover=snap.rovers?.find(q=>q.driver===id)
- $('info').textContent='Trail rover · '+(rover?loadSize(rover):0)+'/'+(rover?.design.capacity||24)+' · WASD drive · E load · Slow at camp to unload · F exit'}
+ $('info').textContent='Trail rover · '+(rover?loadSize(rover):0)+'/'+(rover?.design.capacity||24)+(rover?.design.circuit?' · '+(rover.powered??0)+' powered'+(rover.design.switchable?' · Q switch '+(rover.switchOn?'ON':'OFF'):''):'')+' · WASD drive · E load · Slow at camp to unload · F exit'}
  else if(mode)$('info').textContent=(mode===4?'Rocket · Space or O to launch':mode===3?'Throttle '+(extra.throttle||0)+'% · '+extra.speed+' m/s · '+Math.round(y)+' m · W/S power · A/D bank · ↓/↑ pitch · Q/E rudder · Space brake · Z center':world.tech[mode]+' · W throttle · A/D steer')+' · V view · F exit'
  if(placement)$('info').textContent=placement.name+(placement.valid?' · Click to place':' · Site blocked')+' · R rotate · Esc cancel'
  nav.children[2].dataset.ready=ready?'yes':''

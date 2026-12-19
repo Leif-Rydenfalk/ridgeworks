@@ -7,7 +7,29 @@ export function trailPlan(axles=2){
  cells.push([x,1,z,15,5,2],[x,0,z,0],[x*2,0,z,4,x>0?1:3,4,x<0])
  return cells
 }
-const partMass={0:5,1:8,4:3,12:2,13:26,15:2}
+export function switchPlan(){
+ const plan=trailPlan(3)
+ plan.push([0,2,1,16],[0,2,-1,19,0,0,false,['0,2,1']])
+ for(const row of plan)if(row[3]===4)row.push(['0,2,-1'])
+ return plan
+}
+// A gate samples the preceding tick. Feedback loops never depend on insertion order.
+export function evaluateGate(p,vals,sw,time,fallback){
+ const a=!!vals[0]
+ switch(p.k){
+ case 8:return !!p.detect
+ case 16:return !!sw
+ case 17:return time%1<.5
+ case 18:return vals.length>0&&vals.every(Boolean)
+ case 19:return vals.some(Boolean)
+ case 20:return !a
+ case 21:return vals.filter(Boolean).length%2===1
+ case 22:return vals[1]?false:a||!!p.out
+ case 23:p.buffer.push(a);return p.buffer.length>10?p.buffer.shift():false
+ default:return vals.length?vals.some(Boolean):fallback
+ }
+}
+const partMass={0:5,1:8,4:3,12:2,13:26,15:2,8:2,16:1,17:1,18:1,19:1,20:1,21:1,22:1,23:1}
 export function roverSpec(plan,feedback={},legacy=false){
  const fail=message=>{feedback.reason=message}
  if(!Array.isArray(plan)||!plan.length||plan.length>96)return fail('Use 1–96 parts.')
@@ -18,8 +40,11 @@ export function roverSpec(plan,feedback={},legacy=false){
  const [x,y,z,k,d=0,ch=0,rev=false,inputs=[]]=row
  if(![x,y,z,k,d,ch].every(Number.isSafeInteger)||Math.abs(x)>32||Math.abs(z)>32||y<0||y>48||
  typeof rev!=='boolean'||!Array.isArray(inputs))return fail('Invalid cell or part settings.')
- if(![0,1,4,12,13,15].includes(k)||inputs.length)return fail('Use Hull, Core, Glass, Weight, Wheel and Spring without wires.')
+ if(!Object.hasOwn(partMass,k))return fail('Use frame parts, wheels, springs, sensors and logic blocks.')
+ if(k===8&&(d<0||d>5))return fail('Invalid sensor direction.')
+ if(inputs.length&&(k!==4&&k<18||inputs.length>8||new Set(inputs).size!==inputs.length))return fail('Wire up to eight different signals into a wheel or gate.')
  const part=[x,y,z,k,d,ch,rev]
+ if(inputs.length)part.push(inputs.slice())
  const id=[x,y,z].join()
  if(blocks.has(id))return fail('Parts overlap.')
  blocks.set(id,part)
@@ -28,6 +53,10 @@ export function roverSpec(plan,feedback={},legacy=false){
  if(k===13)weights++
  if(k===15)springs.add(part)
  mass+=partMass[k]
+ }
+ for(const part of blocks.values())for(const id of part[7]||[]){
+ const source=blocks.get(id)?.[3]
+ if(source!==8&&!(source>=16))return fail('Connect wires from a Sensor, Switch, Clock or logic gate.')
  }
  if(!core)return fail('Add a Core.')
  if(wheels.length<4||wheels.length>8||wheels.length%2)return fail('Build two to four pairs of wheels.')
@@ -88,14 +117,14 @@ export function roverSpec(plan,feedback={},legacy=false){
  }
  if(!legacy&&(Math.abs(mz)>=(max-min)*.35||Math.abs(mx)>=support))return fail('Move the weight inside the wheelbase.')
  const count=wheels.length
- return {cells,contacts,origin:[cx,base,cz],mass,mx,mz,
+ return {circuit:cells.some(q=>q[3]===8||q[3]>=16),switchable:cells.some(q=>q[3]===16),cells,contacts,origin:[cx,base,cz],mass,mx,mz,
  rollInertia:Math.max(.4,ix/mass-mx*mx+.65),pitchInertia:Math.max(.4,iz/mass-mz*mz+.65),
  axleMean:contacts.reduce((sum,q)=>sum+q[1]*.7,0)/count,radius,capacity:count*6,wood:Math.max(4,plan.length-count*2),iron:count+2+weights*2}
 }
 export const depot=a=>({x:a.x,z:a.z-a.radius+5})
 export const loadSize=b=>b.bins.reduce((a,v)=>a+v,0)
 export function roverObstacles(p,crews){
- const near=[],extra=Math.max(0,(p.hull?.design?.radius||2)-2)
+ const near=[],sensed=[],extra=Math.max(0,(p.hull?.design?.radius||2)-2)
  for(const c of crews){
  for(const b of c.built)if(!b.lifted)add(b,2)
  for(const b of c.hulls)if(b!==p.hull&&!b.atSea)add(b,3)
@@ -104,10 +133,43 @@ export function roverObstacles(p,crews){
  reach+=extra+Math.max(0,(b.design?.radius||2)-2)
  if(Math.abs(p.y-b.y)>2.6)return
  const d=(p.x-b.x)**2+(p.z-b.z)**2
+ if(p.hull?.design?.circuit&&d<225)sensed.push([b,reach])
  if(d<(reach+1)**2)near.push({b,limit:Math.min(d,reach*reach)})
  }
  // An overlap from construction or parking must allow a driver to back out.
- return (x,z)=>near.some(({b,limit})=>(x-b.x)**2+(z-b.z)**2<limit)
+ const blocked=(x,z)=>near.some(({b,limit})=>(x-b.x)**2+(z-b.z)**2<limit)
+ blocked.detect=(x,z)=>sensed.some(([b,r])=>(x-b.x)**2+(z-b.z)**2<r*r)
+ return blocked
+}
+const circuits=new WeakMap()
+function motors(p,dt,ground,blocked,c,s){
+ const b=p.hull,design=b.design
+ let net=circuits.get(b)
+ if(!net){
+ const nodes=new Map(),wheels=[]
+ for(const [x,y,z,k,d,,,inputs=[]] of design.cells){
+ if(k===4||k===8||k>=16){
+ const node={x:(x-design.origin[0])*.7,z:(z-design.origin[2])*.7,k,d,inputs,buffer:[],out:false}
+ nodes.set([x,y,z].join(),node)
+ if(k===4)wheels.push(node)
+ }}
+ net={nodes,wheels,time:0,next:0};circuits.set(b,net)
+ }
+ net.time+=dt
+ if(net.time+1e-9>=net.next){
+ net.next+=.05
+ for(const q of net.nodes.values()){
+ if(q.k===8){
+ const u=q.x+[0,1,0,-1,0,0][q.d]*3,v=q.z+[-1,0,1,0,0,0][q.d]*3
+ const x=p.x+c*u-s*v,z=p.z+s*u+c*v
+ q.detect=q.d===5?ground(x,z)>.28:q.d!==4&&(ground(x,z)<.28||!!blocked.detect?.(x,z))
+ }
+ q.state=evaluateGate(q,q.inputs.map(id=>net.nodes.get(id).out),b.switchOn,net.time,q.k===4)
+ }
+ for(const q of net.nodes.values())q.out=q.state
+ b.powered=net.wheels.filter(q=>q.out).length
+ }
+ return net.wheels
 }
 export function driveRover(p,dt,gas,turn,ground,blocked){
  const b=p.hull,design=b.design,m=design.mass+loadSize(b)*2
@@ -115,9 +177,12 @@ export function driveRover(p,dt,gas,turn,ground,blocked){
  const mx=design.mx*share,mz=design.mz*share
  let baseline=0
  const c=Math.cos(p.bearing),s=Math.sin(p.bearing)
+ const wheels=design.circuit?motors(p,dt,ground,blocked,c,s):null
+ let wheelIndex=0,traction=0,differential=0
  let speed=p.vx*s-p.vz*c,lift=0,torque=0,bank=0,grade=0,grip=0
  const state=p.ride??={pitch:0,roll:0}
  for(const [x,z,mode] of design.contacts){
+ wheelIndex++
  const dx=x*.7,dz=z*.7
  const height=ground(p.x+c*dx-s*dz,p.z+s*dx+c*dz)
  // Fit the longitudinal slope through the axle centres. Unevenly
@@ -129,17 +194,23 @@ export function driveRover(p,dt,gas,turn,ground,blocked){
  const rate=p.vy+(dx-mx)*state.roll-(dz-mz)*state.pitch
  const force=Math.max(0,-travel*[2400,360,700,1320][mode]-rate*[190,72,104,145][mode]+Math.max(0,-.29-travel)*5400)
  lift+=force;torque-=(dz-mz)*force;bank+=(dx-mx)*force
- grip+=Math.min(1,force/(m*9.81/count))/count
+ const contact=Math.min(1,force/(m*9.81/count))/count
+ grip+=contact
+ if(!wheels||wheels[wheelIndex-1].out){
+ traction+=contact
+ differential+=contact*Math.sign(dx)
+ }
  }
  p.vy+=(lift/m-9.81)*dt;p.y+=p.vy*dt
  state.pitch+=(torque/(m*design.pitchInertia)-state.pitch*2)*dt
  state.roll+=(bank/(m*design.rollInertia)-state.roll*2)*dt
  p.pitch=Math.max(-.8,Math.min(.8,p.pitch+state.pitch*dt))
  p.roll=Math.max(-.8,Math.min(.8,p.roll+state.roll*dt))
- const drive=gas?gas*112.5*count:-Math.max(-150*count,Math.min(150*count,speed*m*6))
- speed+=dt*((drive/m-9.81*grade/baseline)*grip-speed*(.06+.05*Math.abs(speed)))
+ const drive=gas&&traction?gas*112.5*count*traction:-grip*Math.max(-150*count,Math.min(150*count,speed*m*6))
+ speed+=dt*(drive/m-9.81*grade/baseline*grip-speed*(.06+.05*Math.abs(speed)))
  const yawRate=Math.min(2.3,1.85*Math.sqrt(3/(design.rollInertia+design.pitchInertia)))
- p.spin+=(turn*yawRate-p.spin)*Math.min(1,dt*7*grip)
+ const pull=wheels&&b.powered<count?-gas*differential:0
+ p.spin+=(yawRate*(turn*traction+pull)-p.spin*grip)*Math.min(1,dt*7)
  p.bearing=(p.bearing+p.spin*dt)%(Math.PI*2)
  p.vx=Math.sin(p.bearing)*speed;p.vz=-Math.cos(p.bearing)*speed
  const x=p.x+p.vx*dt,z=p.z+p.vz*dt
@@ -152,6 +223,12 @@ const drivers=new WeakMap()
 export function setHauling(b,c,enabled){
  if(b.transfer!=null)return 'Rover reserved for a crossing'
  if(b.driver)return 'Park the rover before assigning a route'
+ // Check static interlocks without advancing the live latch or delay buffers.
+ if(enabled&&b.design?.circuit&&!b.design.cells.some(q=>[8,17,22,23].includes(q[3]))){
+ const probe={design:b.design,switchOn:b.switchOn}
+ for(let i=0;i<=b.design.cells.length;i++)motors({hull:probe},.05)
+ if(!probe.powered)return 'No wheel power · check switches and wiring'
+ }
  if(enabled&&!b.controller){
  if(c.parts.CPU<1||c.mill.boards<1)return 'Controller needs 1 CPU and 1 circuit board'
  c.parts.CPU--;c.mill.boards--;b.controller=true

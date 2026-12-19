@@ -166,6 +166,12 @@ function act(p,m){
  if(!fail&&m.action==='anchor'&&p.kit.anchor){p.kit.autopilot=false;p.kit.cruise=false;p.course=null}
  return tell(p,fail||list.find(x=>x.id===m.action)?.title||'Done')
  }
+ if(m.op==='switch'){
+ const b=m.id===undefined?(p.mode===5?p.hull:null):c.hulls.find(q=>q.type===6&&q.id===m.id&&!q.driver&&!q.atSea&&q.transfer==null)
+ if(!b?.design?.switchable)return
+ b.switchOn=!b.switchOn
+ return tell(p,b.switchOn?'Switch on':'Switch off')
+ }
  if(m.op==='move'){
  if(Number.isFinite(m.yaw))p.face=m.yaw%(Math.PI*2)
  p.keys=typeof m.keys==='string'?m.keys.slice(0,14):'';p.last=t;return}
@@ -512,7 +518,7 @@ function orbitCommand(p,m){
  return tell(p,message)}
  if(m.op==='mine'&&t>=p.next){
  const canMine=r=>r.left&&spaceD2(p,r)<(r.r+44)**2
- let r=Number.isInteger(m.node)?rocks[m.node]:rocks.find(canMine);if(r&&!canMine(r))r=null
+ let r=Number.isInteger(m.node)?rocks[m.node]:rocks.filter(canMine).sort((a,b)=>Math.sqrt(spaceD2(p,a))-a.r-Math.sqrt(spaceD2(p,b))+b.r)[0];if(r&&!canMine(r))r=null
  if(!r)return tell(p,'Approach a marked asteroid to within 44 m')
  if(p.piloting&&(!p.velocity||Math.hypot(...p.velocity)>12))return tell(p,'Slow below 12 m/s to collect ore')
  const room=p.piloting?p.plan.capacity-p.hold.length:3
@@ -537,7 +543,7 @@ function orbitCommand(p,m){
  else peers.get(q.id)?.send('{"hit":true}')
  }
 }
-const tickHz=personal?120:60, motionHz=personal?60:30
+const tickHz=personal?240:120, motionHz=personal?120:60
 let counter=0,privateAt=0,seatsChanged=false
 // Reuse each socket's delivered sector baseline. New arrivals get a full row at the next world update.
 // Worker and vessel motion share the player clock between settlement updates.
@@ -583,7 +589,7 @@ function broadcast(){
  const ranking=crews.map(c=>[c.name,c.score,c.leader,c.tech,c.trust])
  const packets=new Map(),rosters=crews.map(c=>members(c.id).map(a=>[a.id,a.name,a.work])),bases=crews.flatMap(w=>w.built)
  const sites=crews.flatMap(c=>c.sites)
- const rovers=crews.flatMap(c=>c.hulls.filter(b=>b.type===6&&b.driver).map(({driver,design,bins,island})=>({driver,design,bins,island})))
+ const rovers=crews.flatMap(c=>c.hulls.filter(b=>b.type===6&&b.driver).map(({driver,design,bins,island,powered,switchOn})=>({driver,design,bins,island,powered,switchOn})))
  const deckPlans=crews.flatMap(c=>c.hulls.filter(b=>b.atSea).map(b=>({crew:c.id,id:b.id,design:b.design,island:b.island,bins:b.bins,atSea:true})))
  const parked=crews.flatMap(c=>c.hulls.filter(b=>!b.driver&&!b.atSea).map(b=>({...b,crew:c.id})))
  const operations=crews.map(()=>[])

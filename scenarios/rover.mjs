@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {driveRover,roverObstacles,roverSpec,trailPlan} from '../rules/rover.mjs'
+import {switchPlan,driveRover,roverObstacles,roverSpec,trailPlan} from '../rules/rover.mjs'
 const make=n=>({hull:{bins:[n],design:roverSpec(trailPlan())},y:2,x:0,z:0,pitch:0,roll:0,vx:0,vy:0,vz:0,bearing:0,spin:0})
 const flat=()=>2,clear=()=>false
 const p=make(0)
@@ -16,6 +16,34 @@ function drive(load,hz){
  const rider=make(load)
  for(let i=0;i<3*hz;i++)driveRover(rider,1/hz,i>=hz?1:0,0,flat,clear)
  return rider
+}
+for(const hz of [60,120,240]){
+ const q=make(0),plan=switchPlan()
+ q.hull.design=roverSpec(plan)
+ assert.deepEqual(roverSpec(q.hull.design.cells),q.hull.design)
+ const run=(seconds,turn=0)=>{for(let i=0;i<hz*seconds;i++)driveRover(q,1/hz,1,turn,flat,clear)}
+ run(1,1)
+ assert.equal(q.hull.powered,0);assert.equal(q.spin,0);assert.equal(q.z,0)
+ const inventory={parts:{CPU:1},mill:{boards:1}}
+ assert.match(setHauling(q.hull,inventory,true),/wheel power/)
+ assert.equal(inventory.parts.CPU,1)
+ q.hull.switchOn=true;run(1)
+ assert.equal(q.hull.powered,6);assert.ok(q.z<-1)
+ q.hull.switchOn=false;run(2)
+ assert.ok(Math.abs(q.vz)<.01)
+ const wheel=plan.find(row=>row[3]===4)
+ wheel[7]=['unknown'];assert.ok(!roverSpec(plan))
+ wheel[7]=[]
+ q.hull={bins:[0],design:roverSpec(plan)}
+ run(1)
+ assert.ok(q.spin>0)
+ const sensor=switchPlan()
+ sensor.at(-2)[3]=8
+ q.hull={bins:[0],design:roverSpec(sensor)}
+ run(.5);assert.equal(q.hull.powered,0)
+ for(let i=0;i<hz;i++)driveRover(q,1/hz,1,0,flat,Object.assign(()=>false,{detect:()=>true}))
+ assert.equal(q.hull.powered,6)
+ console.log('PASS',hz,'Hz switch, braking, differential steering, wiring validation and proximity')
 }
 const empty=drive(0,120),loaded=drive(24,120)
 assert.ok(empty.z<loaded.z-3&&loaded.z<-4&&loaded.y<empty.y)

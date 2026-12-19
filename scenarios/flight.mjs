@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {C,T,mergeGeometries,base,section,built,read} from './engine.mjs'
 import {cruiseLimit} from '../rules/snapshot.mjs'
 import {systemLayout,surfaceSites,minerals} from '../rules/surface.mjs'
-import {trailPlan} from '../rules/rover.mjs'
+import {switchPlan,evaluateGate,trailPlan} from '../rules/rover.mjs'
 import {describe} from '../rules/orbital.mjs'
 const source=read('src/orbit.js')
 if(built.includes('id="game-source"'))assert.ok(built.includes(source),'stale orbit payload')
@@ -187,4 +187,4 @@ const scenario=`
 `
 const code=source.replace(' requestAnimationFrame(render)\n}',scenario+'\n}')
 assert.notEqual(code,source)
-new Function('trailPlan','T','C','mergeGeometries','assert','describe','cruiseLimit','systemLayout','surfaceSites','minerals',harness+shared+code+'\nsandbox()')(trailPlan,T,C,mergeGeometries,assert,describe,cruiseLimit,systemLayout,surfaceSites,minerals)
+new Function('switchPlan','evaluateGate','trailPlan','T','C','mergeGeometries','assert','describe','cruiseLimit','systemLayout','surfaceSites','minerals',harness+shared+code+'\nsandbox()')(switchPlan,evaluateGate,trailPlan,T,C,mergeGeometries,assert,describe,cruiseLimit,systemLayout,surfaceSites,minerals)

@@ -1,5 +1,5 @@
 // Node 22+. Separate disposable server process, actual WebSocket traffic, no browser.
-import {trailPlan} from '../rules/rover.mjs'
+import {switchPlan} from '../rules/rover.mjs'
 import {systemLayout,surfaceSites,advanceSites} from '../rules/surface.mjs'
 import {unpackMotion} from '../rules/snapshot.mjs'
 import {fork} from 'node:child_process'
@@ -113,11 +113,16 @@ try{
  mooring=motor(mate)
  console.log('PASS exclusive seat, no remote boarding, speed lock and parked boat')
  assert.ok(pilot.snap.crew.robots>0&&pilot.snap.crew.known.includes(5))
- const chassis=trailPlan(3)
+ const chassis=switchPlan()
  chassis.push([0,3,0,13])
  mate.send('rover',{plan:chassis})
  await until(()=>mode(mate)===5&&pilot.snap.rovers?.some(r=>r.driver===mate.id),'remote rover seat')
- assert.equal(pilot.snap.rovers[0].design.cells.length,25)
+ assert.equal(pilot.snap.rovers[0].design.cells.length,27)
+ await until(()=>pilot.snap.rovers[0].powered===0,'motor interlock')
+ pilot.send('switch');await pause(200)
+ assert.equal(mate.snap.rovers[0].powered,0)
+ mate.send('switch')
+ await until(()=>pilot.snap.rovers[0].powered===6,'driver enables six motors')
  const initialRover=mate.snap.people.find(p=>p[0]===mate.id)
  for(let i=0;i<6;i++){mate.send('move',{keys:'w'});await pause(140)}
  mate.send('move',{keys:''})
@@ -129,6 +134,13 @@ try{
  await until(()=>pilot.snap.crew.mill.boards>startBoards&&mate.snap.crew.mill.generation>0&&mate.snap.crew.parts.CPU>0,'live power and production')
  const truck=c=>c.snap.parked.find(b=>b.type===6)
  const routeID=truck(pilot).id
+ pilot.send('switch',{id:routeID})
+ await until(()=>truck(mate).switchOn===false,'parked switch off')
+ pilot.send('haul',{id:routeID,enabled:true})
+ await pause(200)
+ assert.ok(!truck(mate).controller)
+ mate.send('switch',{id:routeID})
+ await until(()=>truck(pilot).switchOn===true,'parked switch on')
  mate.send('ferry',{id:routeID,n:8})
  await until(()=>pilot.snap.crew.routes.some(r=>r.ferry?.id===routeID),'mate books ferry')
  pilot.send('ferry',{id:routeID,n:8,cancel:true})
@@ -175,7 +187,7 @@ try{
  const newcomer=await connect()
  await until(()=>newcomer.snap?.parked,'saved vehicles')
  assert.equal(motor(newcomer).z,mooring.z)
- assert.equal(newcomer.snap.parked.find(b=>b.type===6).design.cells.length,25)
+ assert.equal(newcomer.snap.parked.find(b=>b.type===6).design.cells.length,27)
  assert.ok(truck(newcomer).controller&&truck(newcomer).hauling)
  console.log('PASS restored boat position, modified Trail chassis and controller')
  newcomer.send('flight')

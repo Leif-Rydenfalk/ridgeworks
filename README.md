@@ -34,7 +34,7 @@ Leaf tunics stay on through the space age. Look for moving white ribbons over th
 
 Press Y aboard a motorboat or raft for an optional buoy run. Reach the first pair of flags and circle the home island clockwise. Y cancels. The best time for each boat class is stored in this browser.
 
-Private island physics and the workshop run at 120 Hz. The shared island host runs at 60 Hz. Nearby movement targets 60 updates per second in the private world and 30 in a shared world. Worker, cargo vessel and monster positions travel with player movement. Settlement updates run at 10 Hz. The camera and player vehicles sample the same two-tick buffer, including wrapped headings. Slow connections and overloaded hosts can deliver fewer updates.
+Private island movement and AI target 240 Hz. The workshop and shared island simulation run at 120 Hz. Nearby movement targets 120 updates per second in the private world and 60 in a shared world. Worker, cargo vessel and monster positions travel with player movement. Settlement updates run at 10 Hz. The camera and player vehicles sample the same two-tick buffer, including wrapped headings. Slow connections and overloaded hosts can deliver fewer updates.
 
 Boats carry momentum. A heavy motorboat pushes a lighter raft farther than the raft pushes it. Parked and anchored hulls hold their positions. Steer clear of piers and shallow water, especially with ballast. Stop alongside the pier and press F to step onto the deck.
 
@@ -57,7 +57,9 @@ In Scenarios choose Trail rover for a separate saved suspension experiment. Use 
 
 In the suspension lab, open M to try the Scout, Trail, six-wheel or eight-wheel chassis. K saves the current design to a blueprint slot. Choose Islands, then Vehicles, to build the lab design or any compatible slot on an island your crew owns. Research Workshop first. The stock Trail costs 8 wood and 6 iron. The menu prices each design by its parts.
 
-Build one connected frame with a Core, Hull, Glass or Weight. Fit two to four pairs of level wheels facing outwards, leaving at least one empty wheel position between axles. Set wheels to Forward ↑ with T and reverse the West wheels with X. Mount wheels directly on the frame or on separate axle blocks below downward guided Springs. Keep suspended blocks free from side welds. The campaign accepts up to 96 parts in a 7 × 9 footprint, six blocks tall. Wired machines remain in the workshop.
+Build one connected frame with a Core, Hull, Glass or Weight. Fit two to four pairs of level wheels facing outwards, leaving at least one empty wheel position between axles. Set wheels to Forward ↑ with T and reverse the West wheels with X. Mount wheels directly on the frame or on separate axle blocks below downward guided Springs. Keep suspended blocks free from side welds. The campaign accepts up to 96 parts in a 7 × 9 footprint, six blocks tall. Try the Switchback in M. G switches the motors in the lab. Q switches them on the island. Use B in the lab to wire switches, clocks, sensors or logic gates to wheels. Each gate or wheel reads up to eight signals from the previous 20 Hz circuit step. Power enables the driver or controller to turn those wheels. Disable one side to experiment with steering under load.
+
+Island sensors sample three metres ahead of their mounting point for structures, vehicles or water. Down checks for ground, up sees open sky. Lab sensors detect nearby moving parts and enemies. Switches retain their setting when parked. Clocks and gate memory restart when the host restarts.
 
 Use WASD to drive. Each wheel adds six cargo spaces. Hold E or click a deposit within 4.5 m to load up to 12 units per visit. Slow below 2 m/s within 5 m of camp to unload. F parks the rover with its cargo for another driver. The server samples terrain at each wheel and uses the mass distribution, spring settings, wheelbase and load to calculate motion. The workshop retains the full rigid-body assembly for local experiments.
 

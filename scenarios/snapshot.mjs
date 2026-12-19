@@ -54,7 +54,7 @@ assert.equal(empty.people.length,16)
 console.log('PASS independent distant updates, roster overlap and empty sectors')
 
 import {motionBuffer} from '../rules/snapshot.mjs'
-for(const hz of [30,60]){
+for(const hz of [30,60,120]){
  const history=motionBuffer(hz)
  let latest,previous,worst=0
  for(let frame=0,i=0;frame<360;frame++){

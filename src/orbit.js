@@ -2,7 +2,7 @@ function sandbox(){
 let orbitalWS=null,spaceID=0,orbitActive=false,spaceOre=0,lastMsg=0,remoteShips=new Map(),oreBodies=[]
 const designs=new Map()
 let publication=0,published=null,sharedYard=null,freightNode=0,clockTarget=null,myCrew=0
-let payload=0,capacity=4,dryMass=0,mineAt=0
+let payload=0,capacity=4,dryMass=0,mineAt=0,miningStatus=''
 function setLoad(units){
  payload=units
  if(!ship?.mass||!dryMass)return
@@ -97,7 +97,7 @@ function connectedSpace(){
  if(JSON.stringify(sharedYard?.haulers)!==JSON.stringify(d.yard?.haulers))refresh=true
  orbitActive=true;spaceOre=d.crystal;sharedYard=d.yard;clockTarget=d.t
 
- oreBodies.forEach((r,i)=>{r.g.visible=d.remaining[i]>0;r.b.collisionFilterMask=r.g.visible?-1:0})
+ oreBodies.forEach((r,i)=>{r.left=d.remaining[i];r.g.visible=r.left>0;r.b.collisionFilterMask=r.g.visible?-1:0})
  let active=new Set()
  for(let [n,c,x,y,z,heading,hp,q,version,role,load,built,fire,pitch] of d.fleet){
  if(n===spaceID){myCrew=c;continue}
@@ -148,11 +148,14 @@ function mineSpace(e){
  let hit=ray.intersectObjects(oreBodies.filter(a=>a.g.visible).map(a=>a.g),true)[0]
  if(!hit)return false
  let node=oreBodies.findIndex(a=>a.g===hit.object.parent)
- spaceSend({op:'mine',node});return true}
+ if(node<0)return false
+ sendPosition(piloting?core.m.position:eye)
+ spaceSend({op:'mine',node});mineAt=performance.now()+750;return true}
  function orbitalFrame(t,center){
  if(!orbitalWS||!orbitActive||t-lastMsg<1000/30)return
  lastMsg=t
  sendPosition(center)
+ miningStatus=''
  const {best,d:range}=closestVein(center)
  if(range<75){
  const guide=$('ore-guide'),point=tv(best.body.b.position).add(best.g.position).addScaledVector(up,3.8).project(cam)
@@ -160,15 +163,19 @@ function mineSpace(e){
  guide.hidden=point.z>1||Math.abs(point.x)>.95||Math.abs(point.y)>.9
  guide.style.left=(1+point.x)*50+'%';guide.style.top=(1-point.y)*50+'%'
  guide.textContent=name
- $('panel').innerHTML+='<br>'+name+' · '+best.left+' left<br>'+(best.owner>=0?'Drill · '+best.bin+'/16 stored · K routes':piloting?'F · Exit to mine':range>7?'Approach within 7 m':'Y mine · U drill (2 steel + CPU)')
+ miningStatus='<br>'+name+' · '+best.left+' left<br>'+(best.owner>=0?'Drill · '+best.bin+'/16 stored · K routes':piloting?'F · Exit to mine':range>7?'Approach within 7 m':'Y mine · U drill (2 steel + CPU)')
  return}
  $('ore-guide').textContent='◆ Crystal'
- if(keys.has('y')&&t>=mineAt&&payload<capacity){spaceSend({op:'mine'});mineAt=t+750}
  let closest=oreBodies.filter(a=>a.g.visible).sort((a,b)=>a.g.position.distanceTo(center)-b.g.position.distanceTo(center))[0]
  $('ore-guide').hidden=!closest
  if(closest){
  let p=closest.g.position.clone().project(cam),d=closest.g.position.distanceTo(center)-closest.r.r
- $('panel').innerHTML+='<br>'+[...remoteShips.keys()].filter(n=>n>0).length+' other pilots · '+spaceOre+' crystal<br>Y · Mine　'+Math.max(0,d).toFixed(0)+' m'
+ miningStatus='<br>'+[...remoteShips.keys()].filter(n=>n>0).length+' other pilots · '+spaceOre+' crystal'
+ const speed=piloting?ship.velocity.length():0
+ const cue=piloting&&payload>=capacity?'Full · T → Juniper':d>=44?'Approach within 44 m':speed>12?'Slow to 12 m/s':'Click or hold Y to mine'
+ miningStatus+='<br>Crystal '+(oreBodies.indexOf(closest)+1)+' · '+closest.left+' left · '+Math.max(0,d).toFixed(0)+' m<br>'+cue
+ if(keys.has('y')&&t>=mineAt&&d<44&&speed<=12&&(!piloting||payload<capacity)){
+ spaceSend({op:'mine',node:oreBodies.indexOf(closest)});mineAt=t+750}
  let el=$('ore-guide')
  el.hidden=Math.abs(p.x)>.9||Math.abs(p.y)>.78||p.z>1||d<1
  el.style.left=(1+p.x)*50+'%';el.style.top=(1-p.y)*50+'%'}
@@ -518,20 +525,7 @@ function wireView(){
 }
 function logic(){
  for(let p of map.values()){
- let vals=(p.inputs||[]).map(id=>!!map.get(id)?.out),a=vals[0]||false
- let any=vals.some(Boolean),all=vals.length>0&&vals.every(Boolean)
- switch(p.k){
- case 8:p.state=p.detect;break
- case 16:p.state=sw;break
- case 17:p.state=simTime%1<.5;break
- case 18:p.state=all;break
- case 19:p.state=any;break
- case 20:p.state=!a;break
- case 21:p.state=vals.filter(Boolean).length%2===1;break
- case 22:p.state=vals[1]?false:a?true:p.out;break
- case 23:p.buffer.push(a);p.state=p.buffer.length>10?p.buffer.shift():false;break
- default:p.state=vals.length?any:enabled(p)
- }
+ p.state=evaluateGate(p,p.inputs.map(id=>!!map.get(id)?.out),sw,simTime,enabled(p))
  }
  for(let p of map.values())p.out=!!p.state
 }
@@ -651,8 +645,8 @@ function battle(dt){
  for(let x=-4;x<=3;x++)put(x,0,0,6,1)
  put(-4,0,1,5);put(-4,1,1,7,0);put(2,1,1,8,0)
  put(4,0,1,5);put(4,1,1,9,0,2,false,['2,1,1'])
- }else if(n>=5&&n<=7){
- for(const row of trailPlan(n-3))put(...row)
+ }else if(n>=5&&n<=8){
+ for(const row of n===8?switchPlan():trailPlan(n-3))put(...row)
  }else if(n===3){
  put(0,0,0,5);put(0,1,0,3,4);for(let x=-3;x<=3;x++)put(x,2,0,x===3?13:0)
  }
@@ -885,13 +879,15 @@ const xyz=p=>vec(p.x,p.y+.5,p.z),axis=p=>axes[p.d],neighbor=(p,v)=>map.get([p.x+
  for(let p of map.values())if(p.k===8){
  let r=pos(p).addScaledVector(direction(p),1.15)
  p.detect=movable.some(b=>b!==p.b&&r.distanceTo(b.position)<1.08)||invaders.some(a=>a.m.position.distanceTo(r)<12);if(p.detect)seen=true}
- if(simTime>=netTime){logic();netTime=simTime+.05}
+ if(simTime+1e-9>=netTime){logic();netTime+=.05}
  for(let p of map.values()){
- let active=p.inputs.length?p.out:enabled(p)
+ const interlock=p.k===4&&p.inputs.length&&p.ch===4
+ let active=interlock?enabled(p):p.inputs.length?p.out:enabled(p)
  if(p.joint&&p.k!==14){
  let speed=p.k===4?12:2.6
  if(p.k===4&&keys.has('arrowdown')){active=true;speed=-speed}
  if(p.k===4&&(keys.has('arrowleft')||keys.has('arrowright'))){active=true;speed=(keys.has('arrowleft')?1:-1)*axis(p).x*8}
+ if(interlock&&!p.out)active=false
  let desired=active?(p.rev?-1:1)*speed:0
  if(p.k===4){
  // Limit motor acceleration so the tyres grip before reaching full speed.
@@ -1036,7 +1032,7 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  function toggleJet(){if(piloting)return pilot();jet=!jet;ui();toast(jet?'Jetpack • Space lifts, Shift boosts':'Walking')}
  $('manual').onclick=$('back').onclick=guide;$('bird').onclick=changeView;$('launch').onclick=()=>running?stop():start();$('buildmode').onclick=toggleJet
  $('valley').onclick=()=>{location.hash='valley';location.reload()}
- for(let [i,name] of ['Starling ship','Scout rover','Sorting line','Rotary arm','Empty pad','Trail rover','Six-wheel hauler','Eight-wheel hauler'].entries()){
+ for(let [i,name] of ['Starling ship','Scout rover','Sorting line','Rotary arm','Empty pad','Trail rover','Six-wheel hauler','Eight-wheel hauler','Switchback · wired hauler'].entries()){
  let b=document.createElement('button');b.textContent=name;b.onclick=()=>{if(running)stop();record();example(i);homeView();hideGhost();guide();ui()};$('designs').append(b)}
  const aimRay=new T.Raycaster(),padPlane=new T.Plane(up,0)
  let arrow=new T.ArrowHelper(front,vec(),1.05,0xffb432,.22,.17);s.add(arrow)
@@ -1121,7 +1117,9 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  if(k==='y'||k==='u'){
  const {best,d}=closestVein(piloting?core.m.position:eye)
  if(d<50)useVein(best.i,k==='u')
- else if(k==='y'){spaceSend({op:'mine'});mineAt=performance.now()+750}}
+ else if(k==='y'){
+ sendPosition(piloting?core.m.position:eye)
+ spaceSend({op:'mine'});mineAt=performance.now()+750}}
  if(k==='v')changeView()
  if(k==='j')toggleJet()
  if(k==='f')pilot()
@@ -1208,7 +1206,7 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  if(slides.length){
  const compression=Math.max(0,...slides.map(j=>1-j.travel))
  $('panel').innerHTML+='<br>Max compression '+Math.round(compression*100)+' cm'+(compression>=.415?' · BOTTOMED OUT':'')
- $('desc').textContent='Arrow keys drive and steer wheels. Enter resets. Add weight to test the suspension.'}}
+ $('desc').textContent=[...map.values()].some(p=>p.k===16)?'G · Switch '+(sw?'ON':'OFF')+' · Arrows drive · Enter resets':'Arrow keys drive and steer wheels. Enter resets. Add weight to test the suspension.'}}
  if(!running&&scenario==='trail'){
  const feedback={},spec=roverSpec([...map.values()].map(p=>[p.x,p.y,p.z,p.k,p.d,p.ch,p.rev,p.inputs]),feedback)
  $('goal').textContent=spec?spec.contacts.length+' wheels · '+spec.mass+' kg':'Campaign design'
@@ -1224,6 +1222,7 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  if(running){$('panel').innerHTML+='<br>Hull '+Math.ceil(life)+'%　Kills '+score+(raid?'<br>Raid active':'');$('bar').style.width=life+'%';$('bar').style.background=life<35?'#ff504c':'#52ffce'}
  else{$('bar').style.background='';if(wiring)$('desc').textContent=wireFrom?'Click the destination part. Repeat a connection to remove it.':'Click a source, then a destination. B returns to building.'}
  let summary='Ore '+stock+'　Food '+food+'　Hunger '+Math.round(100-hunger)+'%'
+ if(orbitActive)$('panel').innerHTML+=miningStatus
  if(scenario==='launch'&&!orbitActive)$('panel').innerHTML+='<br>Orbital link offline · waiting for crew'
  else if(sharedYard){
  let y=sharedYard
