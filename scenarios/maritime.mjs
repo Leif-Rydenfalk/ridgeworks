@@ -52,3 +52,27 @@ assert.equal(c.sites.length,0)
 assert.equal(c.built.length,0)
 assert.equal(c.stock[0],9)
 console.log('PASS worker sails to assigned mine and returns ore, ownership change refunds project')
+for(const reassign of [false,true]){
+ const crew={id:0,jobs:[1,0,0,0],robots:0,food:5,built:[],tools:[],stock:[0,0,0,0,0],known:[1],treaties:[]}
+ prepare(crew)
+ const field=structuredClone(islands)
+ field[0].owner=0
+ crew.harvests.push({island:1,node:0})
+ let clock=0
+ const advance=()=>labor(crew,.05,clock+=.05,field,a=>({x:a.x,z:a.z}),()=>1)
+ while(clock<200&&!(crew.hands[0]?.boat&&crew.hands[0].load))advance()
+ const w=crew.hands[0]
+ assert.ok(w.boat&&w.load===5)
+ if(reassign)crew.jobs=[0,1,0,0]
+ crew.food=0;w.fed=0
+ advance()
+ assert.equal(crew.stock[1],0)
+ assert.equal(w.load,5)
+ while(clock<400&&!crew.stock[1])advance()
+ assert.equal(crew.stock[1],5)
+ assert.ok(Math.hypot(w.x,w.z+16)<.61)
+ advance()
+ if(reassign)assert.equal(crew.hands.length,0)
+ else assert.equal(w.task,'Hungry')
+}
+console.log('PASS hungry and reassigned sailors land their cargo before stopping')

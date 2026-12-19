@@ -5,7 +5,7 @@ const {resolve,join}=require('node:path')
 const {mkdtempSync}=require('node:fs')
 const assert=require('node:assert/strict')
 const dir=mkdtempSync('/tmp/ridge-board-')
-const host=fork(resolve('host.mjs'),[],{cwd:dir,env:{...process.env,RIDGE_SCENARIO:process.env.RIDGE_RESUME?'islands':'midgame',RIDGE_PORT:'0',RIDGE_SAVE:join(dir,'test.json')}})
+const host=fork(resolve('host.mjs'),[],{cwd:dir,env:{...process.env,RIDGE_SCENARIO:process.env.RIDGE_RESUME||process.env.RIDGE_WORKERS?'islands':'midgame',RIDGE_PORT:'0',RIDGE_SAVE:join(dir,'test.json')}})
 async function main(){
  const [{port}]=await once(host,'message')
  const browser=await chromium.launch({executablePath:process.env.CHROME||'/usr/bin/google-chrome',args:['--enable-unsafe-swiftshader']})
@@ -17,6 +17,39 @@ async function main(){
  const press=k=>page.keyboard.press(k)
  try{
  console.log('Evidence',dir)
+ if(process.env.RIDGE_WORKERS){
+ page.setDefaultTimeout(65000)
+ await page.goto('http://127.0.0.1:'+port)
+ await page.locator('#rise').click()
+ await page.waitForFunction(()=>document.querySelector('#phase')?.textContent==='KESTREL')
+ await press('q')
+ await page.locator('#stock').filter({hasText:/Meals [1-9]/}).waitFor()
+ await press('r')
+ const board=page.locator('#project')
+ await board.getByText('Plan Motorboat',{exact:true}).click()
+ await board.getByText('Automate project',{exact:true}).click()
+ await board.filter({hasText:'Recruit a helper'}).waitFor()
+ await page.getByRole('button',{name:/Wake a helper/}).click()
+ const complete=page.locator('#project').getByText(/Motorboat · Gather 6 iron/)
+ for(let i=0;i<14;i++){
+ await press('q')
+ await page.waitForTimeout(3000)
+ await press('r')
+ if(await complete.isVisible())break
+ await press('Escape')
+ }
+ await complete.waitFor()
+ await board.filter({hasText:/Claim a[n]? iron island/}).waitFor()
+ await shot('mine-access')
+ await board.getByText('Stop automatic work',{exact:true}).click()
+ await board.getByText('Automate project',{exact:true}).waitFor()
+ await page.getByRole('button',{name:/Find Sailing raft/}).click()
+ await info(/Sailing raft · W throttle/)
+ await shot('worker-raft')
+ assert.deepEqual(errors,[])
+ console.log('PASS browser fed helper gathers, builds raft, requests iron access and hands over helm')
+ return
+ }
  if(process.env.RIDGE_RESUME){
  page.setDefaultTimeout(60000)
  await page.goto('http://127.0.0.1:'+port)

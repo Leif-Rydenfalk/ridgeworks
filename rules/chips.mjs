@@ -38,7 +38,7 @@ export function projectPlan(world,c,target=c.project||world.tech.findIndex((_,i)
  immediate[1]+=forge;immediate[5]=forge
  }
  const resource=immediate.findIndex((n,k)=>n>have[k])
- return {target,next,steps,waiting,totals,have,missing,steel,smelt,resource,short:resource<0?0:immediate[resource]-have[resource]}
+ return {target,next,steps,waiting,totals,have,missing,steel,smelt,immediate,resource,short:resource<0?0:immediate[resource]-have[resource]}
 }
 export function prepareChips(c){
  c.parts??={quartz:0}

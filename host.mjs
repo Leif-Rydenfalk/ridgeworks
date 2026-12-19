@@ -1,9 +1,9 @@
 // Ridgeworks shared archipelago
 import {list,moveKit,runPlant,govern,equip,prepare,use,privateState} from './rules/index.mjs'
-import {stages,fabricate,steelCost} from './rules/chips.mjs'
+import {stages,fabricate,steelCost,projectPlan} from './rules/chips.mjs'
 import {packFleet,packOrbit,readControls,cruiseLimit,packMotion,motionPatch,withDistant} from './rules/snapshot.mjs'
 import {makePatrols,advancePatrols,patrolHit,reroute,contacts,freshYard,describe,commission,advanceYards,aimTarget} from './rules/orbital.mjs'
-import {flow,sailing,order,labor,charter,freight,helm,berth,shipment} from './rules/maritime.mjs'
+import {flow,sailing,order,labor,supplyProject,stopProject,charter,freight,helm,berth,shipment} from './rules/maritime.mjs'
 import {cutsPier,deckHeight,landing,harborContacts,payloadKg,sinkage} from './rules/harbor.mjs'
 import {parking,bookFerry,recall} from './rules/ferry.mjs'
 import {reaperPlan,cutDeposit,haul,setHauling,loadRover,unloadRover,trailPlan,roverSpec,roverObstacles,driveRover,depot,loadSize} from './rules/rover.mjs'
@@ -349,10 +349,16 @@ function act(p,m){
  if(m.op==='tool'&&[0,1,2].includes(arg)&&!c.tools.includes(arg)){
  if(c.stock[0]<2)return tell(p,'Needs two wood')
  c.stock[0]-=2;c.tools.push(arg);tell(p,'Crafted '+['axe','net','spear'][arg]);return}
+ if(m.op==='autoBuild'){
+ if(c.leader!==p.id||arg!==c.project||typeof m.enabled!=='boolean')return
+ if(!m.enabled){stopProject(c);return tell(p,'Crew released · paid jobs continue')}
+ if(!arg||c.known.includes(arg))return
+ c.autoBuild=true;c.dispatch='Checking supplies'
+ return}
  if(m.op==='project'){
  if(c.leader!==p.id)return tell(p,'Only the elected leader can change the shared project')
  if(!tech[arg])return
- c.project=arg
+ stopProject(c);c.project=arg
  for(const member of members(c.id))tell(member,arg?'Tribe project · '+tech[arg]+' · R for supplies':'Tribe project cleared')
  return}
  if(m.op==='research'){
@@ -367,12 +373,8 @@ function act(p,m){
  if(!m.delegate&&!launchHull(c,tier,islands[c.id],beachHeight,crews))return tell(p,'Clear a space at the home shore')
  }
  if(m.delegate){
- let home=islands[c.id],q={x:home.x+2,z:home.z-home.radius+10,source:c.id,r:0,tech:tier,paid:cost,steel}
- q.y=beachHeight(home,q.x,q.z)
- let error=order(c,q,true)
- if(error)return tell(p,error)}
+ return tell(p,queueTech(c,tier)||'Crew crafting '+tech[tier])}
  c.mill.steel-=steel;cost.forEach((n,i)=>c.stock[i]-=n)
- if(m.delegate)return tell(p,'Crew crafting '+tech[tier])
  c.tech=Math.max(tier,c.tech);if(!c.known.includes(tier))c.known.push(tier);p.work+=8;tell(p,'Crafted '+tech[tier]);return}
  if(m.op==='vehicle'){
  if(p.carry)return tell(p,'Place the machine with U before boarding')
@@ -414,6 +416,38 @@ function act(p,m){
  if(i>0){c.stock[0]-=3;other.stock[0]+=3;c.stock[i]+=2;other.stock[i]-=2}
  else tell(p,'Partner has no spare ore')}
 }
+function queueTech(c,tier){
+ const home=islands[c.id],cost=recipes[tier-1],steel=steelCost[tier]
+ if(c.sites.some(b=>b.tech===tier))return 'Already queued'
+ if(c.hulls.filter(b=>b.type===tier).length>=5)return 'Five of this design already built'
+ if(c.mill.steel<steel||cost.some((n,i)=>n>c.stock[i]))return 'Waiting for supplies'
+ const q={x:home.x+2,z:home.z-home.radius+10,source:c.id,r:0,tech:tier,paid:cost,steel}
+ q.y=beachHeight(home,q.x,q.z)
+ const error=order(c,q,true)
+ if(error)return error
+ c.mill.steel-=steel;cost.forEach((n,i)=>c.stock[i]-=n)
+}
+function dispatch(c){
+ const plan=projectPlan({tech,recipes,prereq},c)
+ if(!plan.next||!c.project){
+ stopProject(c)
+ for(const member of members(c.id))tell(member,'Crew finished '+tech[c.project])
+ return
+ }
+ c.dispatch=supplyProject(c,plan,islands,t)
+ if(plan.waiting||plan.resource>=0||c.sites.length||c.harvests.length||c.gov.strike>t)return
+ const home=islands[c.id]
+ const worker=c.hands.find(w=>!w.load&&!w.trip&&w.source===c.id&&(w.bot||c.food||w.fed>t))
+ if(!worker)return
+ if(c.mill.steel<steelCost[plan.next]){
+ c.dispatch='Forging steel at camp'
+ if(Math.hypot(worker.x-home.x,worker.z-home.z+home.radius-8)>2)return
+ c.stock[1]--;if(c.mill.coal)c.mill.coal--;else c.mill.fuel--
+ c.mill.steel++
+ return
+ }
+ c.dispatch=queueTech(c,plan.next)||'Building '+tech[plan.next]
+}
 function economy(){
  for(let c of crews){
  let people=c.jobs.reduce((n,m)=>n+m),use=Math.ceil(people/5)
@@ -452,7 +486,9 @@ function spaceBattle(dt){
  advanceYards(yards,crews,targetsForFleet,t,dt,targets.length?patrols:[])
 }
 function step(dt){
- let old=t;t+=dt;advanceSites(sitesOnPlanets,worlds,t);spaceBattle(dt);for(let c of crews){if(c.routes.length)freight(c,dt,islands,beachHeight,crews);if(c.hands.length||c.jobs[0]+c.jobs[2]+c.robots)labor(c,dt,t,islands,gatherAt,beachHeight,crews)}if(Math.floor(t/6)!==Math.floor(old/6))economy()
+ let old=t;t+=dt;advanceSites(sitesOnPlanets,worlds,t);spaceBattle(dt);for(let c of crews){if(c.routes.length)freight(c,dt,islands,beachHeight,crews);if(c.hands.length||c.jobs[0]+c.jobs[2]+c.robots)labor(c,dt,t,islands,gatherAt,beachHeight,crews)
+ if(c.autoBuild&&Math.floor(t)!==Math.floor(old))dispatch(c)
+ }if(Math.floor(t/6)!==Math.floor(old/6))economy()
  for(let p of players.values()){
  if(!p.awake||p.space)continue
  if(t-p.last>=.6)p.keys=''
@@ -1016,6 +1052,25 @@ if(process.argv.includes('--test')){
  check(enemy.shield>88,'docked shield recharge')
  enemy.docked=false;enemy.shield=88
  c.treaties.push(2);p.next=t;orbitCommand(p,{op:'salvo',dx:0,dy:0,dz:-1});check(enemy.shield===88,'allied protection');leave(enemy);p.next=t
+ const captain=player(6),team=crews[6]
+ act(captain,{op:'wake'})
+ team.robots=5
+ act(captain,{op:'project',n:5})
+ act(captain,{op:'autoBuild',enabled:true,n:5})
+ const workUntil=(seconds,done)=>{
+ for(let i=0;i<seconds*20&&!done();i++)step(.05)
+ if(!done())console.log(team.known,team.dispatch,team.stock,team.hands.map(w=>[w.task,w.source,w.load,w.supply]))
+ return done()
+ }
+ check(workUntil(100,()=>team.known.includes(1)),'crew gathers timber and launches first raft')
+ check(workUntil(50,()=>team.dispatch?.includes('Claim'))&&!team.stock[1],'unclaimed mine blocks automatic orders')
+ for(const i of [9,25,49,81])islands[i].owner=6
+ check(workUntil(300,()=>team.hands.some(w=>w.boat&&w.load&&w.kind===1)),'physical iron return trip')
+ const state=JSON.parse(JSON.stringify(team))
+ Object.assign(team,state)
+ check(workUntil(1800,()=>team.known.includes(5)&&!team.autoBuild),'saved workers sail, forge and finish rocket project')
+ check(team.hulls.map(b=>b.type).join(',')==='1,4,5'&&team.completed===4,'raft, workshop, plane and rocket paid once')
+ leave(captain)
  for(let i=0;i<500;i++)player(i%8)
  orbitCommand(p,{op:'flight'});Object.assign(p,pos(rocks[0].x,rocks[0].z),{y:rocks[0].y});let v=c.stock[4];orbitCommand(p,{op:'mine'});check(c.stock[4]>v,'space mining')
  for(let p of players.values()){p.awake=true;p.patches=!!(p.id%2);peers.set(p.id,{bufferedAmount:0,send:()=>{},sendFrame:()=>true})}

@@ -608,7 +608,7 @@ const clouds=group(s),heavens=group(s)
  const {next,steps,totals,missing,have,waiting,resource}=plan
  const title=c.project?'Tribe project':'Suggested next build'
  const action=!next?'Complete':waiting?'Under construction':resource>=0?'Gather '+plan.short+' '+names[resource]:steelCost[next]>c.mill.steel?'Forge '+(steelCost[next]-c.mill.steel)+' steel':'Ready to build'
- const signature=JSON.stringify([c.id,c.leader,c.project,steps,have,plan.smelt,waiting,delegate])
+ const signature=JSON.stringify([c.id,c.leader,c.project,c.autoBuild,c.dispatch,steps,have,plan.smelt,waiting,delegate])
  if(box.dataset.signature===signature)return
  box.dataset.signature=signature
  box.replaceChildren()
@@ -628,8 +628,13 @@ const clouds=group(s),heavens=group(s)
  bars.append(row)
  })
  if(plan.steel)label(plan.steel+' steel needed · '+c.mill.steel+' stored'+(plan.smelt?' · totals include '+plan.smelt+' iron and '+plan.smelt+' coal or charcoal for forging':''))
+ if(c.autoBuild)label('Crew · '+c.dispatch)
+ if(c.project&&c.leader===id){
+ button(c.autoBuild?'Stop automatic work':'Automate project',()=>send('autoBuild',{n:c.project,enabled:!c.autoBuild}))
+ label(c.autoBuild?'Paid jobs and cargo already on the way will finish.':'Workers gather, forge and build with shared stock. Claim ore islands or secure treaties first.')
+ }
  if(resource>=0)button('Find '+names[resource],()=>{hints=true;openPanel('');toast('Follow the diamond · I hides hints')})
- if(!waiting&&resource<0){
+ if(!c.autoBuild&&!waiting&&resource<0){
  if(c.mill.steel<steelCost[next])button('Forge 1 steel',()=>send('refine',{n:6}))
  else button((delegate?'Assign ':'Build ')+world.tech[next],()=>{send('research',{n:next,delegate});openPanel('')})
  }}

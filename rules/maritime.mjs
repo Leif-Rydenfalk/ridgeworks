@@ -47,18 +47,72 @@ function commute(w,target,dt,speed,islands){
  w.source=trip.target;delete w.trip;w.boat=false}
  return false
 }
+export function stopProject(c){
+ delete c.autoBuild
+ delete c.dispatch
+ for(const w of c.hands)delete w.supply
+}
+// Assign actual deposits. Reservations prevent duplicate journeys, never credit stock.
+export function supplyProject(c,plan,islands,t){
+ const need=plan.immediate.map((n,i)=>Math.max(0,n-plan.have[i]))
+ const reserved=new Set(c.harvests.map(q=>q.island+':'+q.node))
+ const claim=q=>q.island+':'+q.node
+ const allowed=a=>a.owner===c.id||c.treaties.includes(a.owner)
+ const active=w=>w.bot||c.food>0||w.fed>t
+ const available=c.hands.filter((w,i)=>i<c.robots+c.jobs[2]+c.jobs[0]&&active(w))
+ for(const w of c.routes)if(!w.off&&!w.driver&&w.load)need[islands[w.target].tier]-=w.load
+ for(const w of c.hands){
+ if(w.load&&w.kind<6)need[w.kind]-=w.load
+ if(!w.supply)continue
+ const q=w.supply,a=islands[q.island]
+ if(!active(w)||need[q.kind]<=0||!allowed(a)||a.empty[q.node]>t||reserved.has(claim(q))||(q.node<18&&!a.ore)){
+ delete w.supply;continue}
+ reserved.add(claim(q));need[q.kind]-=q.qty
+ }
+ if(!available.length)return c.hands.some(w=>w.load)?'Finishing cargo delivery':c.hands.length?'Bring food to the crew':'Recruit a helper or build a robot'
+ if(c.gov.strike>t)return 'Workers on strike'
+ if(plan.waiting)return 'Building at home'
+ if(c.sites.length)return 'Finishing construction'
+ if(c.harvests.length)return 'Finishing marked deposits'
+ const home=islands[c.id]
+ const fields=islands.filter(a=>allowed(a)&&(a.id===c.id||a.tier&&c.known.includes(1)))
+ fields.sort((a,b)=>Math.hypot(a.x-home.x,a.z-home.z)-Math.hypot(b.x-home.x,b.z-home.z))
+ const names=['timber','iron','copper','titanium','crystal','coal']
+ let blocked
+ for(const w of available){
+ if(w.load||w.supply||w.trip)continue
+ search:for(let kind=0;kind<need.length;kind++){
+ if(need[kind]<=0)continue
+ for(const a of fields){
+ if(kind===5?a!==home:kind!==a.tier||!a.ore)continue
+ for(let node=kind===5?18:0;node<(kind===5?53:18);node+=kind===5?8:1){
+ if(a.empty[node]>t||reserved.has(a.id+':'+node))continue
+ const qty=Math.min(need[kind],kind===5?4:Math.min(5,a.ore))
+ w.supply={kind,island:a.id,node,qty}
+ delete w.node
+ reserved.add(claim(w.supply));need[kind]-=qty
+ break search
+ }}
+ blocked??=fields.some(a=>a.tier===kind)||kind===5?'Waiting for '+names[kind]+' to replenish':'Claim '+(kind===1?'an ':'a ')+names[kind]+' island or negotiate a treaty'
+ }}
+ const trips=c.hands.filter(w=>w.supply||w.load)
+ if(!trips.length)return blocked||'Waiting for delivery'
+ const cargo=[...new Set(trips.map(w=>names[w.supply?.kind??w.kind]||'quartz'))].join(', ')
+ return trips.length+' hauling '+cargo+(blocked?' · '+blocked:'')
+}
 export function labor(c,dt,t,islands,gatherAt,height,crews=[c]){
  const home=islands[c.id],camp={x:home.x,z:home.z-home.radius+8}
  const count=c.robots+c.jobs[2]+c.jobs[0]
  const reserved=new Set(c.hands.map(w=>w.node))
  while(c.hands.length<count)c.hands.push({...camp,r:0})
- while(c.hands.length>count){let w=c.hands.pop();if(w.load){if(w.kind===6)c.parts.quartz+=w.load;else if(w.kind===5)c.mill.coal+=w.load;else c.stock[w.kind??0]+=w.load}}
+ // A change of profession takes effect after the last shipment reaches camp.
+ for(let i=c.hands.length-1;i>=count;i--)if(!c.hands[i].load)c.hands.splice(i,1)
  for(let [i,w] of c.hands.entries()){
  w.source??=c.id;w.bot=i<c.robots
  let speed=(w.bot?7:4.4)*(c.gov.long?1.45:1)
  w.y=Math.max(.15,height(islands[w.source??c.id],w.x,w.z))
  if(c.food)w.fed=t+22
- if(!w.bot&&!c.food&&!(w.fed>t)){w.task='Hungry';continue}
+ if(!w.load&&!w.bot&&!c.food&&!(w.fed>t)){w.task='Hungry';continue}
  if(w.load){
  if(!commute(w,c.id,dt,speed,islands))continue
  w.task='Haul'
@@ -90,19 +144,22 @@ export function labor(c,dt,t,islands,gatherAt,height,crews=[c]){
  c.completed++}
  continue}
  if(c.gov.strike>t){w.task='On strike';continue}
- let assignment=c.harvests?.[i]
+ const manual=c.harvests?.[i]
+ let assignment=manual||w.supply
  if(assignment){
  let a=islands[assignment.island],node=assignment.node
- if(a.empty[node]>t||(a.owner>=0&&a.owner!==c.id&&!c.treaties.includes(a.owner))||(!a.ore&&node<18)){c.harvests.splice(i,1);continue}
+ const clear=()=>{if(manual)c.harvests.splice(i,1);else delete w.supply}
+ if(a.empty[node]>t||((!manual||a.owner>=0)&&a.owner!==c.id&&!c.treaties.includes(a.owner))||(!a.ore&&node<18)){clear();continue}
  if(!commute(w,a.id,dt,speed,islands))continue
  w.task='Mine';w.boat=false
  if(!travel(w,gatherAt(a,node),dt,speed))continue
  w.kind=node<18?a.tier:(node-18)%8===4?6:(node-18)%4===0?5:0
- w.load=node<18?Math.min(a.ore,5):4
+ w.load=Math.min(assignment.qty??5,node<18?Math.min(a.ore,5):4)
  if(node<18)a.ore-=w.load
- a.empty[node]=t+(node<18?42:70);c.harvests.splice(i,1);continue}
+ a.empty[node]=t+(node<18?42:70);clear();continue}
  if(!commute(w,c.id,dt,speed,islands))continue
  w.boat=false
+ if(c.autoBuild){w.task='Stand by';delete w.node;travel(w,camp,dt,speed);continue}
  if(w.node==null||home.empty[w.node]>t){
  w.node=Array.from({length:16},(_,j)=>j+2).find(j=>!(home.empty[j]>t)&&!reserved.has(j))
  reserved.add(w.node)}
