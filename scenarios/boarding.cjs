@@ -17,6 +17,29 @@ async function main(){
  const press=k=>page.keyboard.press(k)
  try{
  console.log('Evidence',dir)
+ if(process.env.RIDGE_CONTROLS){
+ page.setDefaultTimeout(60000)
+ await page.addInitScript(()=>{
+ window.inputs=[]
+ const send=WebSocket.prototype.send
+ WebSocket.prototype.send=function(data){
+ if(data instanceof Uint8Array&&data.length===4)window.inputs.push([...data])
+ return send.call(this,data)
+ }
+ })
+ await page.goto('http://127.0.0.1:'+port)
+ await page.locator('#info').filter({hasText:'Board Motorboat'}).waitFor()
+ await page.keyboard.down('w')
+ await page.waitForFunction(()=>window.inputs.filter(p=>p[0]===1).length>=2)
+ await page.mouse.move(410,320);await page.mouse.down();await page.mouse.move(530,340);await page.mouse.up()
+ await page.waitForFunction(()=>new Set(window.inputs.filter(p=>p[0]===1).map(p=>p[2]+256*p[3])).size>=2)
+ await page.keyboard.up('w')
+ await page.waitForFunction(()=>window.inputs.at(-1)?.[0]===0)
+ await shot('controls')
+ assert.deepEqual(errors,[])
+ console.log('PASS browser movement heartbeat, turn while held and release')
+ return
+ }
  if(process.env.RIDGE_PATROL){
  page.setDefaultTimeout(90000)
  await page.goto('http://127.0.0.1:'+port+'/#launch')

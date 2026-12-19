@@ -1,5 +1,22 @@
 import assert from 'node:assert/strict'
-import {withDistant,motionPatch,packMotion,unpackMotion} from '../rules/snapshot.mjs'
+import {readControls,packControls,controlStream,withDistant,motionPatch,packMotion,unpackMotion} from '../rules/snapshot.mjs'
+for(let bits=0;bits<512;bits++){
+ const keys=[...'wasdcuqeb'].filter((_,i)=>bits&(1<<i)).join('')
+ const yaw=(bits-256)*.135
+ const value=readControls(packControls(keys,yaw))
+ assert.equal(value.keys,keys)
+ assert.ok(Math.abs(value.yaw-yaw%(2*Math.PI))<=.000101)
+}
+for(const bytes of [[255,255,0,0],[0,0,255,127],[1],[1,2,3,4,5]])assert.equal(readControls(bytes),undefined)
+const input=controlStream()
+assert.ok(input('wd',0,0))
+assert.ok(!input('dw',0,100))
+assert.ok(input('wd',0,200))
+assert.ok(input('w',0,201))
+assert.ok(input('w',.4,202))
+assert.ok(input('',.4,203))
+assert.ok(input('',.4,204,true))
+console.log('PASS all 512 control combinations, heading wrap, immediate changes, heartbeat and forced release')
 const rows=Array.from({length:512},(_,i)=>[65536+i,'Crew '+i,i%8,810-i*3,i%64,-810+i*3,Math.sin(i)*6.28,i%4,99.4,5,!!(i%2),-.3,.65,-5.23])
 const names=Object.fromEntries(rows.map(a=>[a[0],a[1]]))
 const receive=(a,state,prior)=>unpackMotion(packMotion(a,JSON.stringify(state)).buffer,prior)

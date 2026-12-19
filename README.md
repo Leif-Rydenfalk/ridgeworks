@@ -34,6 +34,8 @@ Leaf tunics stay on through the space age. Look for moving white ribbons over th
 
 Press Y aboard a motorboat or raft for an optional buoy run. Reach the first pair of flags and circle the home island clockwise. Y cancels. The best time for each boat class is stored in this browser.
 
+Island controls send four bytes when keys or heading change. Unchanged input refreshes every 200 ms and expires on the host after 600 ms without updates. Older clients can still send text commands.
+
 Private island movement and AI target 240 Hz. The workshop and shared island simulation run at 120 Hz. Nearby movement targets 120 updates per second in the private world and 60 in a shared world. Worker, cargo vessel and monster positions travel with player movement. Settlement updates run at 10 Hz. The camera and player vehicles sample the same two-tick buffer, including wrapped headings. When an update arrives late, the view can continue recent motion for up to 50 ms before holding position. This affects the display only. Slow connections and overloaded hosts can deliver fewer updates.
 
 Boats carry momentum. A heavy motorboat pushes a lighter raft farther than the raft pushes it. Parked and anchored hulls hold their positions. Steer clear of piers and shallow water, especially with ballast. Stop alongside the pier and press F to step onto the deck.
@@ -113,7 +115,7 @@ Other pilots see the orientation and layout of a ship with up to 384 welded bloc
 
 ## Verification
 
-To measure a moving crowd on a disposable local host, run `RIDGE_PROFILE=1 RIDGE_TEST_PLAYERS=128 RIDGE_STEPS=120 RIDGE_SPREAD=1 node scenarios/multiplayer.mjs --load` after building. Set `RIDGE_INPUT_HZ=60` for browser-rate movement input. The report includes the slowest client's update rate, time between frames, bandwidth and server timing. These measurements include the local client workload and exclude rendering and internet latency.
+To measure a moving crowd on a disposable local host, run `RIDGE_PROFILE=1 RIDGE_TEST_PLAYERS=128 RIDGE_STEPS=120 RIDGE_SPREAD=1 node scenarios/multiplayer.mjs --load` after building. Set `RIDGE_INPUT_HZ=60` for browser-rate movement input. Use `RIDGE_CLIENT_THREADS=3` to split clients across three threads for the same timed interval. The test checks movement, turning and crew isolation and fails if any group sends fewer than 80% of the requested commands per second. Set `RIDGE_JSON_INPUT=1` to compare against text commands without changing the snapshot format. The report includes the slowest client's update rate, time between frames, bandwidth and server timing. These measurements include the local client workload and exclude rendering and internet latency.
 
 RIDGE_PATROL=1 npm run test:boarding flies to Lumen and tests the shared patrol encounter in a browser.
 

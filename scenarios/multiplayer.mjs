@@ -1,7 +1,8 @@
 // Node 22+. Separate disposable server process, actual WebSocket traffic, no browser.
 import {switchPlan} from '../rules/rover.mjs'
 import {systemLayout,surfaceSites,advanceSites} from '../rules/surface.mjs'
-import {unpackMotion} from '../rules/snapshot.mjs'
+import {packControls,unpackMotion} from '../rules/snapshot.mjs'
+import {Worker,workerData,parentPort} from 'node:worker_threads'
 import {fork} from 'node:child_process'
 import {once} from 'node:events'
 import {mkdtempSync} from 'node:fs'
@@ -35,7 +36,7 @@ async function connect(legacy=!!process.env.RIDGE_LEGACY){
  ws.binaryType='arraybuffer';clients.push(c)
  ws.onmessage=({data})=>{
  const d=typeof data==='string'?JSON.parse(data):unpackMotion(data,c.snap)
- if(d.id){c.id=d.id;c.rocks=d.rocks;c.motionHz=d.motionHz}
+ if(d.id){c.id=d.id;c.rocks=d.rocks;c.motionHz=d.motionHz;c.controls=d.controls}
  if(d.private)c.inventory=(c.inventory||0)+1
  if(Number.isInteger(d.route))c.route=d.route
  if(d.correct)c.correction=d.correct
@@ -46,6 +47,14 @@ async function connect(legacy=!!process.env.RIDGE_LEGACY){
  if(d.people||d.fleet){
  if(d.people&&!c.snap)c.initial=d
  let now=performance.now()
+ if(c.start&&d.people){
+ const pose=d.people.find(row=>row[0]===c.id),yaw=pose?.[6]
+ if(pose)c.travel2=Math.max(c.travel2,(pose[3]-c.start[3])**2+(pose[5]-c.start[5])**2)
+ if(Number.isFinite(yaw)){
+ const delta=yaw-c.lastYaw
+ c.rotation+=Math.abs(Math.atan2(Math.sin(delta),Math.cos(delta)));c.lastYaw=yaw
+ }}
+
  if(c.time)c.gaps.push(now-c.time)
  if(d.people&&d.crew===c.snap?.crew)c.deltas++
  c.time=now;c.snap=d;c.frames++;c.bytes+=Buffer.byteLength(data)
@@ -55,7 +64,7 @@ async function connect(legacy=!!process.env.RIDGE_LEGACY){
  return c
 }
 try{
- if(!process.argv.includes('--load')){
+ if(!parentPort&&!process.argv.includes('--load')){
  await start()
  const [a,b]=await Promise.all([connect(),connect()])
  await until(()=>a.snap?.people.length===2&&b.snap?.people.length===2,'two sleepers')
@@ -71,7 +80,8 @@ try{
  await until(()=>b.snap.crew.stock[0]===6,'second node')
  b.send('place',{n:2})
  await until(()=>a.snap.built.length===1,'shared pier')
- b.send('move',{keys:'w',yaw:Math.PI/2})
+ assert.equal(b.controls,1)
+ b.ws.send(packControls('w',Math.PI/2))
  await until(()=>a.snap.people.some(p=>p[0]===b.id&&p[3]>.4&&p[6]>1.5),'move and rotate')
  b.ws.close()
  await until(()=>a.snap.crew.leader===a.id&&a.snap.people.length===1,'leader handover')
@@ -286,48 +296,97 @@ try{
  assert.ok(!foe(scout))
  console.log('PASS shared patrol lock, two-pilot damage, defeat and save recovery')
  await stop()}
+ if(parentPort){
+ origin=workerData.origin
+ const result=await crowd(workerData.count,workerData.offset)
+ parentPort.postMessage(result)
+ await once(parentPort,'message')
+ }else{
  await start()
- const count=Number(process.env.RIDGE_TEST_PLAYERS||32)
+ const count=Number(process.env.RIDGE_TEST_PLAYERS||32),threads=Number(process.env.RIDGE_CLIENT_THREADS||1)
  assert.ok(Number.isInteger(count)&&count>=2&&count<=512)
+ assert.ok(Number.isInteger(threads)&&threads>=1&&threads<=Math.min(count,16))
+ if(threads===1)report([await crowd(count,0)],count)
+ else{
+ // Keep every client connected through the slowest worker's last sample.
+ const workers=Array.from({length:threads},(_,i)=>{
+ const offset=Math.floor(count*i/threads)
+ return new Worker(new URL(import.meta.url),{workerData:{origin,offset,count:Math.floor(count*(i+1)/threads)-offset}})
+ })
+ try{
+ const teams=new Map((await Promise.all(workers.map(async w=>(await once(w,'message'))[0]))).flat())
+ assert.equal(teams.size,count)
+ const results=workers.map(async w=>(await once(w,'message'))[0])
+ const begin=performance.now()+150
+ for(const w of workers)w.postMessage({teams,begin})
+ report(await Promise.all(results),count)
+ }finally{
+ await Promise.all(workers.map(w=>w.terminate()))
+ }
+ }
+ }
+}finally{await stop()}
+
+async function crowd(count,offset){
  for(let i=0;i<count;i+=16)await Promise.all(Array.from({length:Math.min(16,count-i)},async(_,j)=>{
- const c=await connect();c.team=(i+j)%8;c.send('join',{n:c.team});c.send('wake')
+ const c=await connect();c.team=(offset+i+j)%8;c.send('join',{n:c.team});c.send('wake')
  }))
  await until(()=>clients.every(c=>c.snap?.crew.id===c.team&&c.snap.people.some(p=>p[0]===c.id&&p[10])),'awake on assigned island')
+ let startTime,teams=new Map(clients.map(c=>[c.id,c.team]))
+ if(parentPort){
+ parentPort.postMessage([...teams])
+ const [sync]=await once(parentPort,'message')
+ teams=sync.teams
+ startTime=sync.begin;await pause(Math.max(0,startTime-performance.now()))
+ }
  const self=c=>c.snap.people.find(p=>p[0]===c.id)
  for(let c of clients){
- c.frames=c.bytes=c.deltas=c.inventory=0;c.gaps=[];c.time=0;c.start=self(c)
+ c.frames=c.bytes=c.deltas=c.inventory=0;c.gaps=[];c.time=0;c.start=self(c);c.travel2=0;c.lastYaw=c.start[6];c.rotation=0
  }
- const begin=performance.now(),iterations=Number(process.env.RIDGE_STEPS||30)
+ const begin=startTime??performance.now(),iterations=Number(process.env.RIDGE_STEPS||30)
  assert.ok(Number.isInteger(iterations)&&iterations>=30)
  const rate=Number(process.env.RIDGE_INPUT_HZ||10)
  assert.ok(Number.isInteger(rate)&&rate>=10&&rate<=60)
- const commands=Math.round(iterations*rate/10)
- let deadline=begin
- for(let i=0;i<commands;i++){
- for(let c of clients)c.send('move',{keys:'w',yaw:i*.5/rate+(process.env.RIDGE_SPREAD?c.id%30*.14:0)})
- if(rate===10)await pause(100)
- else{
- deadline=Math.max(performance.now(),deadline+1000/rate)
- await pause(Math.max(1,deadline-performance.now()))
+ const finish=begin+iterations*100
+ let deadline=begin,commands=0
+ while(performance.now()<finish){
+ const seconds=(performance.now()-begin)/1000
+ commands++
+ for(let c of clients){
+ const yaw=seconds*.5+(process.env.RIDGE_SPREAD?c.id%30*.14:0)
+ if(c.controls&&!process.env.RIDGE_LEGACY&&!process.env.RIDGE_JSON_INPUT)c.ws.send(packControls('w',yaw))
+ else c.send('move',{keys:'w',yaw})
  }
- if(i===Math.floor(commands/2))for(const c of clients)c.mid=self(c)
+ deadline=Math.max(performance.now(),deadline+1000/rate)
+ await pause(Math.max(1,Math.min(deadline,finish)-performance.now()))
+ if(!clients[0].mid&&performance.now()>=(begin+finish)/2)for(const c of clients){c.mid=self(c);c.rotation=0}
  }
  const elapsed=(performance.now()-begin)/1000
  const gaps=clients.flatMap(c=>c.gaps).sort((a,b)=>a-b)
  const slowest=Math.min(...clients.map(c=>c.frames))
  for(const c of clients){
  const end=self(c)
- assert.ok(Math.hypot(c.mid[3]-c.start[3],c.mid[5]-c.start[5])>1||
- Math.hypot(end[3]-c.mid[3],end[5]-c.mid[5])>1,'player moved')
- assert.ok(Number.isFinite(end[6])&&Math.abs(c.mid[6]-end[6])>.1,'player turned during second half')
+ assert.ok(c.travel2>1,'player moved')
+ assert.ok(Number.isFinite(end[6])&&c.rotation>.1,'player turned during second half')
  }
  assert.ok(clients.every(c=>c.deltas>0&&c.snap.crew.id===c.team&&c.snap.local.length),'delta baselines retained')
  for(const c of clients){
  assert.ok(c.inventory>=2,'private inventory continues updating')
- assert.ok(c.snap.members.every(([id])=>clients.some(q=>q.team===c.team&&q.id===id)),'crew roster isolated')
+ assert.ok(c.snap.members.every(([id])=>teams.get(id)===c.team),'crew roster isolated')
  assert.equal(new Set(c.snap.people.map(p=>p[0])).size,c.snap.people.length,'no duplicate near and distant rows')
  }
  assert.ok(slowest/elapsed>=10&&clients.every(c=>c.ws.readyState===1),'sustained at least ten updates/s per client')
- console.log('Movement commands per client per second',(commands/elapsed).toFixed(1),'requested',rate)
- console.log('PASS',count,'loopback sockets,',elapsed.toFixed(2),'s, minimum snapshots',slowest,'minimum updates/s',(slowest/elapsed).toFixed(1),'target',clients[0].motionHz,'p95 gap',Math.round(gaps[Math.floor(gaps.length*.95)]),'ms, p99',Math.round(gaps[Math.floor(gaps.length*.99)]),'ms, total snapshot KiB/s',Math.round(clients.reduce((n,c)=>n+c.bytes,0)/elapsed/1024))
-}finally{await stop()}
+ return {elapsed,commands,rate,slowest,gaps,target:clients[0].motionHz,bytes:clients.reduce((n,c)=>n+c.bytes,0)}
+}
+function report(results,count){
+ const {rate,target}=results[0]
+ const sent=Math.min(...results.map(r=>r.commands/r.elapsed))
+ const elapsed=Math.max(...results.map(r=>r.elapsed)),slowest=Math.min(...results.map(r=>r.slowest))
+ const hz=Math.min(...results.map(r=>r.slowest/r.elapsed))
+ const gaps=results.flatMap(r=>r.gaps).sort((a,b)=>a-b)
+ const bandwidth=results.reduce((sum,r)=>sum+r.bytes/r.elapsed,0)
+ console.log('Client threads',results.length)
+ console.log('Minimum movement commands per client per second',sent.toFixed(1),'requested',rate)
+ assert.ok(sent>=rate*.8,'load driver fell below 80% of requested command rate')
+ console.log('PASS',count,'loopback sockets,',elapsed.toFixed(2),'s, minimum snapshots',slowest,'minimum updates/s',hz.toFixed(1),'target',target,'p95 gap',Math.round(gaps[Math.floor(gaps.length*.95)]),'ms, p99',Math.round(gaps[Math.floor(gaps.length*.99)]),'ms, total snapshot KiB/s',Math.round(bandwidth/1024))
+}

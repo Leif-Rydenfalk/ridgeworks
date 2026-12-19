@@ -48,6 +48,16 @@ export class WSConn extends EventEmitter {
       if (!masked) throw new Error('client frames must be masked');
       if (len > this.maxPayload) throw new Error('payload too large');
       if (this.buf.length < o + 4 + len) return;
+      // Complete binary input frames need no fragment list or second copy.
+      // Allocate an independent payload so listeners can retain it after parsing.
+      if (fin && op === OP.bin && !this.frag) {
+        const data = new Uint8Array(len);
+        for (let i = 0; i < len; i++) data[i] = this.buf[o + 4 + i] ^ this.buf[o + (i & 3)];
+        this.buf = this.buf.subarray(o + 4 + len);
+        this.msgsIn++;
+        this.emit('message', data, true);
+        continue;
+      }
       const mask = this.buf.subarray(o, o + 4); o += 4;
       const data = Buffer.from(this.buf.subarray(o, o + len));
       for (let i = 0; i < len; i++) data[i] ^= mask[i & 3];

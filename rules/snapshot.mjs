@@ -1,4 +1,33 @@
 export const cruiseLimit=320
+
+// Reliable sockets carry the complete held-key state and heading in four bytes.
+// The heartbeat renews the host's 600 ms input lease even on a straight course.
+const controlKeys='wasdcuqeb'
+const combinations=Array.from({length:512},(_,bits)=>[...controlKeys].filter((_,i)=>bits&(1<<i)).join(''))
+export function packControls(keys,yaw){
+ let bits=0
+ for(const k of keys){
+ const index=controlKeys.indexOf(k)
+ if(index>=0)bits|=1<<index
+ }
+ const turn=Math.round((yaw%(2*Math.PI))*5000)
+ return Uint8Array.of(bits,bits>>8,turn,turn>>8)
+}
+export function readControls(bytes){
+ if(bytes.length!==4||bytes[1]>1)return
+ const turn=(bytes[2]|bytes[3]<<8)<<16>>16
+ if(Math.abs(turn)>31416)return
+ return {op:'move',keys:combinations[bytes[0]|bytes[1]<<8],yaw:turn/5000}
+}
+export function controlStream(){
+ let previous,renew=0
+ return (keys,yaw,now,force=false)=>{
+ const packet=packControls(keys,yaw)
+ if(!force&&previous&&now<renew&&previous.every((byte,i)=>byte===packet[i]))return
+ previous=packet;renew=now+200
+ return packet
+ }
+}
 // Land packets contain a fixed-width list of close players and a UTF-8 patch.
 // Distant players, labels and slow settlement state reuse the last received baseline.
 const stride=26, writer=new TextEncoder(),reader=new TextDecoder()

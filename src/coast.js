@@ -398,6 +398,13 @@ const clouds=group(s),heavens=group(s)
  }
  let hints=false,snapshotAt=0,historyBuffer,lastBearing,locator=0,nextAction=0,awake=false,waitingLook=false,freeLook=false,prevPoint=null,ws,id,world,snap,me,first=true,dragging=null,yaw=.88,pitch=-.14,zoom=16,near,dialog='',nextInput=0,lastUI=0,cameraPos=new V(),last=0
  const actions=['Gather','Craft','Board','Throw','Eat','Orbit'],ops=['gather','research','vehicle','shoot','eat','orbit'],hot=['e','r','f',' ','n','o']
+ let nextControls=controlStream()
+ function moveInput(keys,now,force=false){
+ if(ws?.readyState!==1)return
+ if(world?.controls!==1)return send('move',{keys,yaw})
+ const packet=nextControls(keys,yaw,now,force)
+ if(packet)ws.send(packet)
+ }
  function send(op,v={}){if(ws?.readyState===1)ws.send(JSON.stringify({op,...v}))}
  const head=document.querySelector('header'),nav=document.querySelector('nav')
  head.innerHTML='<h1>'+head.querySelector('h1').innerHTML+'</h1><button id="council">Tribe</button><button id="sc">Scenarios</button><button id="view">V · View</button><button id="wide">⛶</button>'
@@ -461,7 +468,7 @@ const clouds=group(s),heavens=group(s)
  document.addEventListener('mousemove',e=>{if(document.pointerLockElement===canvas&&!dialog&&awake)look(e.movementX,e.movementY)})
  $('keys').innerHTML='<kbd>WASD</kbd> Move <kbd>Mouse / trackpad</kbd> Look <kbd>Esc</kbd> Cursor <kbd>E</kbd> Gather <kbd>B</kbd> Build <kbd>M</kbd> Scenarios'
  
- function release(){keys.clear();dragging=null;send('move',{keys:'',yaw})}
+ function release(){keys.clear();dragging=null;moveInput('',performance.now(),true)}
  let extra={kit:{},speed:0,energy:100,water:0,rations:0,shield:0},tab='Fieldcraft'
  const workButton=document.createElement('button')
  workButton.textContent='Tools';workButton.title='Expedition tools · X';workButton.onclick=()=>openPanel('tools');head.insertBefore(workButton,$('council'))
@@ -883,7 +890,7 @@ const clouds=group(s),heavens=group(s)
  ws.binaryType='arraybuffer'
  ws.onmessage=e=>{
  let d=typeof e.data==='string'?JSON.parse(e.data):unpackMotion(e.data,snap)
- if(d.islands){world=d;id=d.id;historyBuffer=motionBuffer(d.motionHz||10);if(d.personal){wake(false);yaw=1.8;pitch=-.42;$('phase').textContent='PRIVATE · MIDGAME';} if(awake)send('wake');let group=sessionStorage.getItem('crew');if(group&&!world.personal)send('join',{n:+group});return}
+ if(d.islands){nextControls=controlStream();world=d;id=d.id;historyBuffer=motionBuffer(d.motionHz||10);if(d.personal){wake(false);yaw=1.8;pitch=-.42;$('phase').textContent='PRIVATE · MIDGAME';} if(awake)send('wake');let group=sessionStorage.getItem('crew');if(group&&!world.personal)send('join',{n:+group});return}
  if(d.private){extra=d.private;return}
  if(d.notice)return toast(d.notice)
  if(d.launch){goScenario('launch');return}
@@ -932,7 +939,7 @@ const clouds=group(s),heavens=group(s)
  if(dx||dy)look(dx*dt*390,me[7]===3?0:dy*dt*275)}
  if(now>nextInput){
  nextInput=Math.max(nextInput+1000/Math.min(60,world.motionHz),now)
- send('move',{yaw,keys:[...keys].filter(k=>['a','w','s','d','c'].includes(k)).join('')+(keys.has('shift')||me[7]===3&&keys.has('arrowdown')?'u':'')+(me[7]===3?(['q','e'].filter(k=>keys.has(k)).join('')+(keys.has(' ')?'b':'')+(keys.has('arrowup')?'c':'')):'')})
+ moveInput([...keys].filter(k=>['a','w','s','d','c'].includes(k)).join('')+(keys.has('shift')||me[7]===3&&keys.has('arrowdown')?'u':'')+(me[7]===3?(['q','e'].filter(k=>keys.has(k)).join('')+(keys.has(' ')?'b':'')+(keys.has('arrowup')?'c':'')):''),now)
  }
  if(now>nextAction){nextAction=now+90
  if(keys.has('e')&&(me[7]===5||!me[7]&&!clickMine()))send('gather');if(me[7]<3&&keys.has(' '))send('shoot')}

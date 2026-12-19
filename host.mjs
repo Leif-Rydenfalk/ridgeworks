@@ -1,7 +1,7 @@
 // Ridgeworks shared archipelago
 import {list,moveKit,runPlant,govern,equip,prepare,use,privateState} from './rules/index.mjs'
 import {stages,fabricate} from './rules/chips.mjs'
-import {cruiseLimit,packMotion,motionPatch,withDistant} from './rules/snapshot.mjs'
+import {readControls,cruiseLimit,packMotion,motionPatch,withDistant} from './rules/snapshot.mjs'
 import {makePatrols,advancePatrols,patrolHit,reroute,contacts,freshYard,describe,commission,advanceYards,aimTarget} from './rules/orbital.mjs'
 import {flow,sailing,order,labor,charter,freight,helm,berth} from './rules/maritime.mjs'
 import {cutsPier,deckHeight,landing,harborContacts} from './rules/harbor.mjs'
@@ -921,10 +921,14 @@ const server=http.createServer((req,res)=>{
 attachWebSocket(server,{maxPayload:12288,onConnection(sock,req){
  if((req.headers.origin!==(process.env.RIDGE_ORIGIN||'http://'+host+':'+port)&&!(host==='127.0.0.1'&&!process.env.RIDGE_ORIGIN&&req.headers.origin==='http://localhost:'+port))||players.size>=512){sock.close(1008);return}
  let p=player(0);p.patches=new URL(req.url,'http://x').searchParams.has('patch');peers.set(p.id,sock)
- sock.send(JSON.stringify({id:p.id,islands,resources,tech,recipes,rocks,personal,motionHz,reach,prereq,stages,actions:list}))
+ sock.send(JSON.stringify({id:p.id,islands,resources,tech,recipes,rocks,personal,motionHz,controls:1,reach,prereq,stages,actions:list}))
  let n=0
- sock.on('message',data=>{
+ sock.on('message',(data,binary)=>{
  if(++n>96)return
+ if(binary){
+ if(!p.space){const m=readControls(data);if(m)act(p,m)}
+ return
+ }
  try{let m=JSON.parse(data);if(m.op==='flight'||p.space){if(!p.space)remember(p);orbitCommand(p,m)}else if(m.op==='orbit'&&p.mode===4&&crews[p.crew].tech>=5){sock.send('{"launch":true}')}else act(p,m)}catch{}
  })
  sock.on('close',()=>{leave(p);if(!players.size)checkpoint()})
