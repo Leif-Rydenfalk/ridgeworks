@@ -530,6 +530,14 @@ const clouds=group(s),heavens=group(s)
  if(!placement.valid)return toast('Choose a clear patch nearby')
  send('place',{n:placement.n,turn:placement.turn,yaw:placement.yaw,delegate})
  }
+ function showFreight(c,el){
+ el.replaceChildren()
+ for(const r of c.operations||[]){
+ const row=document.createElement('p')
+ const state=!r.ships?'Needs hauler':r.bin>=16?'Storage full':!r.left?'Regrowing':r.ships+' haulers'
+ row.textContent=r.planet+' · '+world.resources[r.kind]+' · '+state+' · '+r.bin+'/16 stored · '+r.inTransit+' in transit · '+r.delivered+' delivered'
+ el.append(row)}
+ }
  function openPanel(which){
  if(which)placement=null
  release();if(which)document.exitPointerLock?.();freeLook=false;dialog=which;let el=$('menu');el.hidden=!which;el.dataset.page=which
@@ -581,7 +589,7 @@ const clouds=group(s),heavens=group(s)
  if(!snap.crew.jobs[0]&&!snap.crew.jobs[2]&&!snap.crew.robots)btn('Wake a helper · bring food',()=>{send('helper');openPanel('')})
  else btn(delegate?'Crew building · switch to hand':'Hand building · assign to crew',()=>{delegate=!delegate;openPanel('build')})
  btn('Vehicles & research',()=>openPanel('craft'))
- btn('Sailing routes',()=>openPanel('routes'))
+ btn('Cargo routes',()=>openPanel('routes'))
  line('Production','h2')
  btn('Rock to CPU',()=>{tab='Chip factory';openPanel('tools')})
  btn('Lift or place a machine · U',()=>{send('lift');openPanel('')})
@@ -589,6 +597,13 @@ const clouds=group(s),heavens=group(s)
  return}
  if(which==='routes'){
  let c=snap.crew
+ if(c.known.includes(5)){
+ line('Planetary freight','h2')
+ if(!c.operations?.length)line('Fly to a planet and step outside. U installs a drill near a vein. Pilot your ship and open K to send a hauler.')
+ else{
+ const report=document.createElement('div');report.id='freightReport';el.append(report)
+ showFreight(c,report)}
+ }
  if(c.known.includes(1)){
  line('Sailing routes','h2')
  line('Build on an ore island to claim it. Each cargo boat costs six wood and delivers up to eight ore per trip.')
@@ -825,6 +840,7 @@ const clouds=group(s),heavens=group(s)
  if(hovered)oreBox.setFromObject(hovered.m).expandByScalar(.045)
  canvas.style.cursor=hovered?'pointer':'default'
  lastUI=now+120;reportTools()
+ if(dialog==='routes'&&$('freightReport'))showFreight(c,$('freightReport'))
  let cost=world.recipes[c.tech],need=cost?cost.map((n,i)=>Math.max(0,n-c.stock[i])):[],i=need.findIndex(n=>n>0)
  let dest=world.islands.filter(a=>a.tier===i&&a.ore>0&&(a.owner<0||a.owner===crew||c.treaties.includes(a.owner))).sort((a,b)=>dist(a)-dist(b))[0]
  document.querySelector('aside').hidden=!hints

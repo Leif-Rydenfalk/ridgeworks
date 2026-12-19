@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import {C,T,mergeGeometries,base,section,built,read} from './engine.mjs'
 import {cruiseLimit} from '../rules/snapshot.mjs'
+import {systemLayout,surfaceSites,minerals} from '../rules/surface.mjs'
 import {describe} from '../rules/orbital.mjs'
 const source=read('src/orbit.js')
 if(built.includes('id="game-source"'))assert.ok(built.includes(source),'stale orbit payload')
@@ -88,6 +89,23 @@ const scenario=`
  const gap=tv(ship.position).distanceTo(destination.b.position)-destination.r
  assert.ok(!trip&&Math.abs(gap-(destination.crystal?15:6))<3,destination.name+' gap '+gap+' stage '+trip?.stage)
  console.log('PASS guided arrival',destination.name,gap.toFixed(1),'m')
+ if(destination===terra){
+ pilot();assert.ok(hold&&!overhead&&jet)
+ keys.add('w');run(55);keys.clear();run(60)
+ assert.ok(closestVein(eye).d<7,'jetpack reaches deposit')
+ assert.ok(tv(ship.position).sub(tv(terra.b.position)).distanceTo(hold.offset)<1,'unpiloted station keeping')
+ orbitActive=true
+ onkeydown({key:'y'});onkeyup({key:'y'})
+ assert.equal(messages.at(-1).op,'surface')
+ onkeydown({key:'u'});onkeyup({key:'u'})
+ assert.equal(messages.at(-1).op,'drill')
+ pilot();assert.ok(piloting&&!hold)
+ orderShip('cargo')
+ assert.deepEqual(messages.slice(-3).map(m=>m.op),['hull','pose','commission'])
+ assert.ok(messages.at(-2).pilot)
+ orbitActive=false
+ console.log('PASS surface EVA, ore selection, hover and reboarding')
+ }
  }
  location.host='test.invalid'
  connectedSpace()
@@ -110,4 +128,4 @@ const scenario=`
 `
 const code=source.replace(' requestAnimationFrame(render)\n}',scenario+'\n}')
 assert.notEqual(code,source)
-new Function('T','C','mergeGeometries','assert','describe','cruiseLimit',harness+shared+code+'\nsandbox()')(T,C,mergeGeometries,assert,describe,cruiseLimit)
+new Function('T','C','mergeGeometries','assert','describe','cruiseLimit','systemLayout','surfaceSites','minerals',harness+shared+code+'\nsandbox()')(T,C,mergeGeometries,assert,describe,cruiseLimit,systemLayout,surfaceSites,minerals)

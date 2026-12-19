@@ -1,4 +1,5 @@
 // Node 22+. Separate disposable server process, actual WebSocket traffic, no browser.
+import {systemLayout,surfaceSites,advanceSites} from '../rules/surface.mjs'
 import {unpackMotion} from '../rules/snapshot.mjs'
 import {fork} from 'node:child_process'
 import {once} from 'node:events'
@@ -34,6 +35,7 @@ async function connect(){
  ws.onmessage=({data})=>{
  const d=typeof data==='string'?JSON.parse(data):unpackMotion(data,c.snap)
  if(d.id)c.id=d.id
+ if(Number.isInteger(d.route))c.route=d.route
  if(d.correct)c.correction=d.correct
  if(d.impulse)c.impulse=d.impulse
  if(d.design){c.designs??=new Map();c.designs.set(d.design,d)}
@@ -149,6 +151,32 @@ try{
  await until(()=>newcomer.snap?.yard?.count===1&&newcomer.designs?.has(copy[0]),'restore active convoy')
  assert.deepEqual(newcomer.designs.get(copy[0]).cells,cells)
  console.log('PASS pilots exchange oriented hulls, build a copy, edit, disconnect and rejoin a saved convoy')
+ const surveyor=await connect()
+ surveyor.send('flight')
+ await until(()=>surveyor.snap?.surface?.length===33,'surface sharing')
+ const worlds=systemLayout(),sites=surfaceSites(worlds)
+ advanceSites(sites,worlds,surveyor.snap.t)
+ const vein=sites[0]
+ const foot={x:vein.x,y:vein.y+2,z:vein.z,face:0,pilot:false}
+ const iron=surveyor.snap.yard.iron
+ surveyor.send('pose',foot)
+ surveyor.send('surface',{node:0})
+ await until(()=>newcomer.snap.surface[0][0]===45&&newcomer.snap.yard.iron===iron+3,'shared iron extraction')
+ const steel=surveyor.snap.yard.steel,cpu=surveyor.snap.yard.cpu
+ for(const miner of [surveyor,newcomer]){
+ miner.send('pose',foot)
+ miner.send('drill',{node:0})
+ }
+ await until(()=>clients.every(a=>a.snap.surface[0][1]===0),'crew drill')
+ assert.equal(surveyor.route,40)
+ assert.equal(newcomer.snap.yard.steel,steel-2)
+ assert.equal(newcomer.snap.yard.cpu,cpu-1)
+ await stop();await start('midgame')
+ const returning=await connect()
+ returning.send('flight')
+ await until(()=>returning.snap?.surface?.[0]?.[2]>0,'restored working drill')
+ assert.deepEqual(returning.snap.surface[0],[44,0,1])
+ console.log('PASS shared vein, concurrent drill order billed once, saved production')
  await stop();await start()
  const count=Number(process.env.RIDGE_TEST_PLAYERS||32)
  assert.ok(Number.isInteger(count)&&count>=2&&count<=512)

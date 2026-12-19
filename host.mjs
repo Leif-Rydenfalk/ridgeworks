@@ -2,10 +2,11 @@
 import {list,moveKit,runPlant,govern,equip,prepare,use,privateState} from './rules/index.mjs'
 import {stages,fabricate} from './rules/chips.mjs'
 import {cruiseLimit,packMotion} from './rules/snapshot.mjs'
-import {contacts,freshYard,describe,commission,advanceYards,aimTarget} from './rules/orbital.mjs'
+import {reroute,contacts,freshYard,describe,commission,advanceYards,aimTarget} from './rules/orbital.mjs'
 import {flow,sailing,order,labor,charter,freight,helm,berth} from './rules/maritime.mjs'
 import {cutsPier,deckHeight,landing,harborContacts} from './rules/harbor.mjs'
 import {hullTypes,reach,launchHull,board,trackHull,park} from './rules/vehicles.mjs'
+import {systemLayout,surfaceSites,advanceSites,extract} from './rules/surface.mjs'
 import {integrate,fly} from './rules/motion.mjs'
 import http from 'node:http'
 import {readFileSync,writeFileSync,renameSync,existsSync} from 'node:fs'
@@ -32,6 +33,7 @@ const tech=['Camp','Sailing raft','Motorboat','Workshop','Plane','Rocket']
 const prereq=[[],[1],[1],[3],[3,4]]
 const recipes=[[8],[4,6],[6,4,6],[4,6,4,5],[4,10,6,6,5]]
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z),clamp=(x,l,h)=>Math.min(h,Math.max(l,x))
+const worlds=systemLayout(),sitesOnPlanets=surfaceSites(worlds)
 let t=0,serial=0,personalKit=null,priorRocks=[]
 const pos=(x,z)=>({x,z})
 for(let ring=0;ring<5;ring++)for(let i=0;i<8*(1+ring);i++){
@@ -53,7 +55,9 @@ function midgame(){
 if(personal&&(!existsSync(save)||process.argv.includes('--test')))midgame()
 if(process.argv.includes('--test'))save=''
 if(save&&existsSync(save)){
- let d=JSON.parse(readFileSync(save,'utf8'));t=d.t;personalKit=d.personalKit||null;priorRocks=d.rocks||[];yards=d.yards??yards
+ let d=JSON.parse(readFileSync(save,'utf8'));t=d.t;personalKit=d.personalKit||null;priorRocks=d.rocks||[]
+ for(const [i,r] of (d.surface||[]).entries())if(sitesOnPlanets[i])Object.assign(sitesOnPlanets[i],r)
+ yards=d.yards??yards
  for(let c of d.crews){
  for(let b of c.built)if(b.lifted){b.off=!!b.wasOff;delete b.lifted;delete b.wasOff}
  Object.assign(crews[c.id],c,{leader:0,votes:{}})}
@@ -104,7 +108,7 @@ function remember(p){
 function checkpoint(){
  if(!save)return
  if(personal)remember([...players.values()].find(p=>!p.space))
- writeFileSync(save+'.new',JSON.stringify({t,crews,islands,personalKit,rocks,yards}))
+ writeFileSync(save+'.new',JSON.stringify({t,crews,islands,personalKit,rocks,yards,surface:sitesOnPlanets}))
  renameSync(save+'.new',save)
 }
 const nearestCache=new WeakMap()
@@ -316,7 +320,7 @@ function economy(){
  for(let a of islands)a.ore=Math.min(40,a.ore+2)
 }
 function step(dt){
- let old=t;t+=dt;advanceYards(yards,crews,rocks,t,dt);for(let c of crews){if(c.routes.length)freight(c,dt,islands);if(c.hands.length||c.jobs[0]+c.jobs[2]+c.robots)labor(c,dt,t,islands,gatherAt,beachHeight,crews)}if(Math.floor(t/6)!==Math.floor(old/6))economy()
+ let old=t;t+=dt;advanceSites(sitesOnPlanets,worlds,t);advanceYards(yards,crews,targetsForFleet,t,dt);for(let c of crews){if(c.routes.length)freight(c,dt,islands);if(c.hands.length||c.jobs[0]+c.jobs[2]+c.robots)labor(c,dt,t,islands,gatherAt,beachHeight,crews)}if(Math.floor(t/6)!==Math.floor(old/6))economy()
  for(let p of players.values()){
  if(!p.awake||p.space)continue
  if(t-p.last>=.6)p.keys=''
@@ -405,6 +409,8 @@ const rocks=Array.from({length:40},(_,i)=>{
  let a=i*2.39996,r=315+i*16
  return {x:Math.sin(a)*r,y:65+(i*71)%280,z:-Math.cos(a)*r,r:8+i%14,left:30,t:0}
 })
+const targetsForFleet=rocks.concat(sitesOnPlanets)
+advanceSites(sitesOnPlanets,worlds,t)
 priorRocks.forEach((a,i)=>{if(rocks[i])Object.assign(rocks[i],{left:a.left,t:a.t})})
 const spaceD2=(a,b)=>(a.x-b.x)**2+(a.y-b.y)**2+(a.z-b.z)**2
 function orbitCommand(p,m){
@@ -423,9 +429,10 @@ function orbitCommand(p,m){
  if(!plan){p.version=(p.version||0)+1;p.plan=null;p.piloting=false;return tell(p,'Shared hull needs up to 384 connected blocks, a core and an engine')}
  p.plan=plan;p.version=(p.version||0)+1
  return}
+ if(m.op==='reroute')return tell(p,reroute(yard,m.id,m.node,targetsForFleet,c.id))
  if(m.op==='commission'){
  if(!p.piloting||!p.plan)return tell(p,'Pilot your blueprint before ordering')
- return tell(p,commission(c,yard,p.plan,m.role,m.node,rocks)||'Crew shipyard started · paid from island stores')}
+ return tell(p,commission(c,yard,p.plan,m.role,m.node,targetsForFleet)||'Crew shipyard started · paid from island stores')}
  if(m.op==='replace'){yard.replace=!yard.replace;return}
  if(m.op==='pose'){
  if(![m.x,m.y,m.z,m.face].every(Number.isFinite))return
@@ -442,6 +449,13 @@ function orbitCommand(p,m){
  p.piloting=!!(m.pilot&&p.plan&&p.rotation)
  p.x=m.x;p.y=m.y;p.z=m.z;p.face=m.face;p.last=t;p.docked=!!m.docked
  }
+ if((m.op==='surface'||m.op==='drill')&&Number.isInteger(m.node)){
+ const drill=m.op==='drill',r=sitesOnPlanets[m.node]
+ if(!drill&&p.harvest>t)return tell(p,'Tool cooling down')
+ if(!drill)p.harvest=t+.55
+ const message=extract(p,c,r,t,drill)
+ if(drill&&r?.owner===c.id)peers.get(p.id)?.send(JSON.stringify({route:rocks.length+m.node}))
+ return tell(p,message)}
  if(m.op==='mine'&&t>=p.next){
  const canMine=r=>r.left&&spaceD2(p,r)<(r.r+44)**2
  let r=Number.isInteger(m.node)?rocks[m.node]:rocks.find(canMine);if(r&&!canMine(r))r=null
@@ -493,7 +507,12 @@ function broadcast(){
  const packets=new Map(),rosters=crews.map(c=>members(c.id).map(a=>[a.id,a.name,a.work])),bases=crews.flatMap(w=>w.built)
  const workers=crews.flatMap(c=>c.hands.map(({x,y,z,r,load,bot,boat})=>({x,y,z,r,load,bot,boat}))),sites=crews.flatMap(c=>c.sites),ships=crews.flatMap(c=>c.routes.filter(w=>!w.driver).map(({x,z,r,load,id})=>({x,z,r,load,id,crew:c.id,type:1})))
  const parked=crews.flatMap(c=>c.hulls.filter(b=>!b.driver).map(b=>({...b,crew:c.id})))
- const crewView=crews.map(({hands,routes,hulls,...c})=>({...c,owned:islands.filter(a=>a.owner===c.id&&a.tier).map(a=>a.id),routes:routes.map(({target,load,off,deliveries})=>({target,load,off,deliveries}))}))
+ const operations=crews.map(()=>[])
+ for(const [i,r] of sitesOnPlanets.entries())if(r.owner>=0){
+ const cargo=yards[r.owner].ships.filter(q=>q.node===rocks.length+i&&q.role==='cargo')
+ operations[r.owner].push({node:i,planet:worlds[r.world].name,kind:r.kind,bin:r.bin,left:r.left,delivered:r.delivered||0,ships:cargo.length,inTransit:cargo.reduce((n,q)=>n+q.load,0)})
+ }
+ const crewView=crews.map(({hands,routes,hulls,...c})=>({...c,operations:operations[c.id],owned:islands.filter(a=>a.owner===c.id&&a.tier).map(a=>a.id),routes:routes.map(({target,load,off,deliveries})=>({target,load,off,deliveries}))}))
  const serialize=JSON.stringify,round=x=>Math.round(x*100)/100
  for(let r of rocks)if(!r.left&&r.t<t)r.left=30
  const landRows=land.map(landRow)
@@ -502,13 +521,14 @@ function broadcast(){
  for(let q of vessels)fleet.push([q.id,q.crew,q.x,q.y,q.z,Math.atan2(q.vx,-q.vz),q.hp,null,1,q.role,q.load,1-q.build/q.plan.duration,q.fire||0,Math.atan2(q.vy,Math.hypot(q.vx,q.vz))])
  const designs=new Map()
  for(let q of [...pilots,...vessels])if(q.plan&&(q.id<0||q.piloting))designs.set(q.id,[q.version||1,q.plan.cells])
- const yardViews=yards.map((y,i)=>({iron:crews[i].stock[1],steel:crews[i].mill.steel,cpu:crews[i].parts.CPU,delivered:y.delivered,lost:y.lost,replace:y.replace,count:y.ships.length}))
+ const surface=pilots.length?sitesOnPlanets.map(r=>[r.left,r.owner,r.bin]):[]
+ const yardViews=yards.map((y,i)=>({haulers:y.ships.filter(s=>s.role==='cargo').map(s=>[s.id,s.pending??s.node,s.load]),operations:operations[i],iron:crews[i].stock[1],steel:crews[i].mill.steel,cpu:crews[i].parts.CPU,delivered:y.delivered,lost:y.lost,replace:y.replace,count:y.ships.length}))
  for(let [id,sock] of peers){
  if(sock.bufferedAmount>128000)continue
  let p=players.get(id),c=crews[p.crew],key=p.space?'orbit'+p.crew:[p.crew,Math.floor(p.x/55),Math.floor(p.z/55)].join(',')
  if(!packets.has(key)){
  let region=pos((Math.floor(p.x/55)+.5)*55,(Math.floor(p.z/55)+.5)*55)
- let data=p.space?{fleet,t,yard:yardViews[c.id],remaining:rocks.map(r=>r.left),crystal:c.stock[4]}:{t,parked:parked.filter(b=>b.crew===c.id||distance(region,b)<215),workers:workers.filter(q=>distance(region,q)<165),sites:sites.filter(q=>distance(region,q)<180),ships:ships.filter(q=>distance(region,q)<215),built:bases.filter(q=>distance(region,players.get(q.lifted)??q)<200),crew:crewView[c.id],ranking,people:landRows.filter(x=>(x[3]-region.x)**2+(x[5]-region.z)**2<255**2),mobs:monsters.filter(m=>m.hp>0&&distance(region,m)<220).map(m=>[m.island,round(m.x),round(m.z),m.hp]),shots:shots.filter(m=>distance(region,m)<200).map(m=>[m.x,m.y,m.z]),local:islands.filter(a=>distance(region,a)<205).map(a=>[a.id,a.ore,a.owner,a.empty]),members:rosters[c.id]}
+ let data=p.space?{fleet,t,surface,yard:yardViews[c.id],remaining:rocks.map(r=>r.left),crystal:c.stock[4]}:{t,parked:parked.filter(b=>b.crew===c.id||distance(region,b)<215),workers:workers.filter(q=>distance(region,q)<165),sites:sites.filter(q=>distance(region,q)<180),ships:ships.filter(q=>distance(region,q)<215),built:bases.filter(q=>distance(region,players.get(q.lifted)??q)<200),crew:crewView[c.id],ranking,people:landRows.filter(x=>(x[3]-region.x)**2+(x[5]-region.z)**2<255**2),mobs:monsters.filter(m=>m.hp>0&&distance(region,m)<220).map(m=>[m.island,round(m.x),round(m.z),m.hp]),shots:shots.filter(m=>distance(region,m)<200).map(m=>[m.x,m.y,m.z]),local:islands.filter(a=>distance(region,a)<205).map(a=>[a.id,a.ore,a.owner,a.empty]),members:rosters[c.id]}
  // Only omit unchanged fields from a baseline this socket actually received.
  // Reliable ordered messages let idle sectors reuse the previous state after a skipped tick.
  const state={},variants=new Map(),near=[],far=[]

@@ -38,6 +38,25 @@ async function main(){
  await page.locator('#atlas button').filter({hasText:'Saffron'}).click()
  await page.locator('#goal').filter({hasText:'Saffron'}).waitFor()
  console.log('PASS rocket, transfer to space and guided departure')
+ if(process.env.RIDGE_SURVEY){
+ const panel=text=>page.locator('#panel').filter({hasText:text}).waitFor({timeout:30000})
+ await page.locator('#goal').filter({hasText:'Flight assist'}).waitFor({timeout:300000})
+ await panel('Exit to mine')
+ await press('f')
+ await page.keyboard.down('w')
+ try{await panel('Y mine')}finally{await page.keyboard.up('w')}
+ await press('y')
+ await panel('45 left')
+ await press('u')
+ await panel('Drill')
+ await shot('surface')
+ await press('f');await press('k')
+ await page.locator('#colony h3').filter({hasText:'Saffron'}).waitFor()
+ await page.getByRole('button',{name:'Build hauler'}).click()
+ await page.locator('#sharedResources').filter({hasText:'1/8 ships'}).waitFor()
+ await shot('outpost')
+ console.log('PASS browser landing, jetpack mining, drill and hauler order')
+ }
  assert.deepEqual(errors,[])
  }catch(e){console.error(await page.locator('#info').textContent());await shot('failure');throw e}
  finally{await browser.close()}

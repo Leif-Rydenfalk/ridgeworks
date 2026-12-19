@@ -25,7 +25,8 @@ export function describe(cells){
 export function commission(c,yard,plan,role,node,rocks,repeat=false){
  if(!plan||!['cargo','guard'].includes(role))return 'Pilot a connected build with a core and engines'
  if(role==='guard'&&!plan.guns)return 'Add a cannon to build an escort'
- if(!Number.isInteger(node)||!rocks[node])return 'Select an asteroid'
+ if(!Number.isInteger(node)||node<0||node>=rocks.length||!rocks[node])return 'Select a route'
+ if(rocks[node].kind&&rocks[node].owner!==c.id)return 'Install your crew’s drill first'
  if(yard.ships.length>=8||!repeat&&yard.plans.length>=8)return 'Eight crew vessels already active'
  if(c.stock[1]<plan.cost||c.mill.steel<plan.steel||!c.parts.CPU)return 'Need '+plan.cost+' iron, '+plan.steel+' steel and one CPU'
  c.stock[1]-=plan.cost;c.mill.steel-=plan.steel;c.parts.CPU--
@@ -36,6 +37,15 @@ export function commission(c,yard,plan,role,node,rocks,repeat=false){
  if(!repeat)yard.plans.push({plan,role,node,id})
  return ''
 }
+export function reroute(yard,id,node,targets,crew){
+ const s=yard.ships.find(v=>v.id===id&&v.role==='cargo')
+ const target=Number.isInteger(node)&&node>=0&&node<targets.length&&targets[node]
+ if(!s||!target||target.kind&&target.owner!==crew)return 'Choose a crew hauler and an available destination'
+ const order=yard.plans.find(v=>v.id===id)
+ if(order)order.node=node
+ s.pending=node
+ return s.load?'Delivering current cargo before switching routes':'Hauler reassigned'
+}
 function steer(s,to,dt,stop){
  const d=distance(s,to),speed=Math.min(s.plan.speed,Math.sqrt(2*32*Math.max(0,d-stop)))
  const scale=speed/Math.max(.001,d),ax=(to.x-s.x)*scale-s.vx,ay=(to.y-s.y)*scale-s.vy,az=(to.z-s.z)*scale-s.vz
@@ -44,6 +54,20 @@ function steer(s,to,dt,stop){
  s.x+=s.vx*dt;s.y+=s.vy*dt;s.z+=s.vz*dt
  return d<=stop+2&&Math.hypot(s.vx,s.vy,s.vz)<12
 }
+// Surface haulers cross above the belt, then descend with their moving drill.
+function haulSurface(s,r,c,y,dt){
+ const destination=s.load?s.port:{x:r.x,y:r.y+8,z:r.z}
+ const leg=s.leg||0
+ const target=leg===0?{x:s.x,y:680,z:s.z}:leg===1?{...destination,y:680}:destination
+ if(!steer(s,target,dt,0))return
+ if(leg<2){s.leg=leg+1;return}
+ if(s.load){
+ c.stock[r.kind]+=s.load;y.delivered+=s.load;r.delivered=(r.delivered||0)+s.load;s.load=0;s.leg=0
+ }else if(r.bin&&r.owner===c.id){
+ s.load=Math.min(r.bin,s.plan.capacity)
+ r.bin-=s.load;s.leg=0
+ }
+}
 export function advanceYards(yards,crews,rocks,t,dt){
  const all=yards.flatMap(y=>y.ships)
  for(let [i,y] of yards.entries()){
@@ -51,6 +75,11 @@ export function advanceYards(yards,crews,rocks,t,dt){
  for(let s of y.ships){
  if(s.hp<=0)continue
  if(s.build>0){s.build=Math.max(0,s.build-dt);continue}
+ if(s.pending!=null&&!s.load){
+ if(rocks[s.node].kind&&!rocks[s.pending].kind&&s.y<660){
+ steer(s,{x:s.x,y:680,z:s.z},dt,0);continue}
+ s.node=s.pending;delete s.pending;s.leg=0
+ }
  if(s.role==='guard'){
  let escort=y.ships.find(q=>q.role==='cargo'&&q.node===s.node&&q.hp>0&&!q.build)
  let target=all.filter(q=>q.crew!==i&&!c.treaties.includes(q.crew)&&!q.build&&q.hp>0&&distance(s,q)<130)
@@ -59,6 +88,8 @@ export function advanceYards(yards,crews,rocks,t,dt){
  if(s.cool<t+.6)s.fire=0
  let q=escort||rocks[s.node]
  steer(s,target||{x:q.x+8,y:q.y+8+(q.r||0),z:q.z-6},dt,target?25:1)
+ }else if(rocks[s.node].kind){
+ haulSurface(s,rocks[s.node],c,y,dt)
  }else if(s.load){
  if(steer(s,s.port,dt,0)){c.stock[4]+=s.load;y.delivered+=s.load;s.load=0}
  }else{

@@ -59,7 +59,7 @@ B opens the coastal building palette. Select a structure, move and look to posit
 
 The plane starts in chase view. Drag to orbit, scroll to zoom, Z to center, V for cockpit view. W and S adjust retained engine power. Pull back with Down or Shift, push forward with Up or C. A and D bank, Q and E operate the rudder. On the ground use Space to cut power and brake. The flight model uses assisted trim and a 64 m ceiling.
 
-Run npm run test:boarding after building to exercise the browser with a disposable campaign. Set CHROME to the browser executable if needed.
+Run npm run test:boarding after building to exercise the browser with a disposable campaign. Set CHROME to the browser executable if needed. RIDGE_SURVEY=1 extends the test through a flight to Saffron, first-person mining and a hauler order.
 
 ## Spaceflight and shared crews
 
@@ -67,7 +67,11 @@ Board the rocket, then press Space or O to enter the orbital scene. T opens the 
 
 Juniper has a 145 m radius in the orbital simulation. The island campaign uses its own flat chart. Planets follow seeded paths around a central sun in a rotating frame with Juniper fixed. The star is visual. Asteroid mining, crew fleets and player ships are shared. Planet terrain and guided flight are simulated locally.
 
- F pilots the first unanchored core with engines. Hold Space to climb at least 25 m above the surface. Press R to build up sideways speed. Once the engines cut out, coast under gravity. Use V and zoom out to see the predicted path. Orange marks a possible planet impact. W applies forward thrust in free flight, S applies reverse thrust, and O restores assisted flight. The forecast assumes no future thrust and ignores collisions with smaller bodies. Near a planet the simulation uses planet-relative gravity. At greater distances the twelve planetary gravity fields blend together.
+Each of the eleven outer worlds has three shared veins. F releases the pilot into the jetpack near the landing site. The engines hold the ship over the moving surface. Approach within seven metres and click a vein or press Y to send a small sample straight to the islands.
+
+For automation, U spends two steel and one CPU on a drill. It extracts one unit every five seconds and pauses at sixteen units in storage. F resumes piloting. Open K, check the selected drill and build a hauler or reassign an existing one. A loaded hauler finishes its delivery before switching destinations. Each delivery adds the actual iron, copper, titanium or crystal to the crew stockpile. Check B → Cargo routes on the island to compare production, storage, freight in transit and deliveries. A depleted vein replenishes after five minutes of simulation.
+
+F pilots the first unanchored core with engines. Hold Space to climb at least 25 m above the surface. Press R to build up sideways speed. Once the engines cut out, coast under gravity. Use V and zoom out to see the predicted path. Orange marks a possible planet impact. W applies forward thrust in free flight, S applies reverse thrust, and O restores assisted flight. The forecast assumes no future thrust and ignores collisions with smaller bodies. Near a planet the simulation uses planet-relative gravity. At greater distances the twelve planetary gravity fields blend together.
 
 In connected orbit, K opens the crew shipyard. Select an asteroid and build a hauler or an armed escort. The yard copies the piloted core's welded blocks. Engines and weight affect acceleration and speed. Feeder modules increase cargo space. A cannon is required for an escort. Each build consumes island iron, steel and a CPU. The crew can maintain up to eight vessels. Automatic replacement spends the same resources on each new copy. Haulers deplete shared asteroids, and the crew receives crystals when the ship returns. A crew's fleet keeps working while someone is in the world. The host saves outstanding orders and cargo.
 
