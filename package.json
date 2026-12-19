@@ -6,6 +6,7 @@
   "scripts": {
     "start": "RIDGE_SCENARIO=midgame node host.mjs",
     "shared": "RIDGE_SCENARIO=islands node host.mjs",
+    "test:suspension": "node scenarios/suspension.cjs",
     "test:foundry": "node scenarios/foundry.cjs",
     "test": "node test.cjs",
     "test:boarding": "node scenarios/boarding.cjs",

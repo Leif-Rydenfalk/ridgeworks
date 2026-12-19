@@ -1,5 +1,6 @@
 const scenarios=[
  {id:'islands',name:'Archipelago · Campaign',desc:'Start ashore. Gather wood, build a sailing raft and sail to new ore islands. Hold Shift while flying to climb.'},
+ {id:'trail',name:'Trail rover · Suspension lab',desc:'Drive with the arrows. Press Enter to edit the rover, add a Weight and run again. Compare shock compression.'},
  {id:'valley',name:'Foundry Valley',desc:'Repair the conveyor, smelt ore and defend the factory.'},
  {id:'workshop',name:'Orbital workshop',desc:'Free build. F pilots the starter craft, J flies the jetpack. K opens farming and fleet logistics.'},
  {id:'defense',name:'Incoming raid',desc:'An armed ship, a crew and three interceptors. Keep your hull intact.'},

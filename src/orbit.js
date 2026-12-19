@@ -177,6 +177,9 @@ function mineSpace(e){
  const s=new T.Scene(),cam=new T.PerspectiveCamera(68,innerWidth/innerHeight,.045,12000),sim=new C.World({allowSleep:false})
  const lamp=lights(s);lamp.castShadow=true;lamp.shadow.mapSize.set(1536,1536);lamp.shadow.normalBias=.025;lamp.shadow.bias=-.0004
  Object.assign(lamp.shadow.camera,{left:-17,right:17,top:17,bottom:-17,near:1,far:80});lamp.shadow.camera.updateProjectionMatrix();s.add(lamp.target)
+ // Planet gravity is applied per body. Cannon otherwise uses zero world
+ // gravity to cap every friction impulse, including tyre traction.
+ sim.frictionGravity=new C.Vec3(0,-9.81,0)
  sim.solver.iterations=18;sim.defaultContactMaterial.friction=.48;sim.defaultContactMaterial.restitution=.055
  sim.broadphase=new C.SAPBroadphase(sim)
  const vec=(x=0,y=0,z=0)=>new V(x,y,z),cv=v=>new C.Vec3(v.x,v.y,v.z),tv=v=>vec().copy(v),quat=q=>new T.Quaternion().copy(q),up=vec(0,1,0),front=vec(0,0,-1)
@@ -276,6 +279,33 @@ function mineSpace(e){
  batch(scenery)
  const labels=['Hull','Core','Engine','Motor','Wheel','Anchor','Belt','Feeder','Sensor','Cannon','Cargo','Ball','Glass','Weight','Hinge','Spring','Switch','Clock','AND','OR','NOT','XOR','Latch','Delay']
  const axes=[vec(0,0,-1),vec(1),vec(0,0,1),vec(-1),up,vec(0,-1)]
+ const springModes=['Free','Soft','Trail','Heavy']
+ let springMode=2
+ // Five constrained degrees of freedom. Re-enable the axial equation only
+ // against a travel stop, so the shock can rebound without sticking.
+ class Slide extends C.LockConstraint{
+ constructor(base,end,p,n,a){
+ super(base,end)
+ this.collideConnected=false
+ this.axis=cv(a);this.normal=new C.Vec3()
+ this.mount=cv(p.offset);this.pivotB.copy(cv(n.offset))
+ this.travel=1
+ }
+ update(){
+ const A=this.bodyA,B=this.bodyB
+ A.vectorToWorldFrame(this.axis,this.normal)
+ const delta=B.pointToWorldFrame(this.pivotB).vsub(A.pointToWorldFrame(this.mount))
+ this.travel=delta.dot(this.normal)
+ const length=Math.max(.58,Math.min(1.35,this.travel))
+ this.mount.addScaledVector(length,this.axis,this.pivotA)
+ super.update()
+ this.normal.tangents(this.equationX.ni,this.equationY.ni)
+ const stop=this.equationZ
+ stop.ni.copy(this.normal)
+ stop.minForce=this.travel>1.35?-2e5:0
+ stop.maxForce=this.travel<.58?2e5:0
+ }
+ }
  const signals=['Always','Switch G','Sensor','Pulse','Forward ↑','Reverse ↓','Left ←','Right →']
  const activeKinds=[2,3,6,7,9],loose=[10,11],mass=[5,8,6,4,3,20,5,7,2,6,4,3,2,26,3,2,1,1,1,1,1,1,1,1]
  function part(k){
@@ -592,7 +622,7 @@ function battle(dt){
  box(hand,cyan,0,.072,-.09,.055,.025,.163)
  cyl(hand,dark,0,0,-.38,.066,.12).rotation.x=pi/2
  batch(hand);hand.children[0].castShadow=false;hand.position.set(.32,-.245,-.46)
- const saveKey='ridge-workshop-'+sys+(scenario==='diagnostics'||scenario==='defense'||scenario==='launch'?'_'+scenario:'')
+ const saveKey='ridge-workshop-'+sys+(scenario==='trail'||scenario==='diagnostics'||scenario==='defense'||scenario==='launch'?'_'+scenario:'')
  function stamp(){return JSON.stringify([...map.values()].map(p=>[p.x,p.y,p.z,p.k,p.d,p.ch,p.rev,p.inputs]))}
  function record(){history.push(stamp());if(history.length>70)history.shift()}
  function persist(){wireView();try{localStorage.setItem(saveKey,stamp())}catch{}}
@@ -621,19 +651,26 @@ function battle(dt){
  for(let x=-4;x<=3;x++)put(x,0,0,6,1)
  put(-4,0,1,5);put(-4,1,1,7,0);put(2,1,1,8,0)
  put(4,0,1,5);put(4,1,1,9,0,2,false,['2,1,1'])
+ }else if(n===5){
+ for(let z=-1;z<=1;z++)put(0,1,z,0)
+ put(0,2,0,1)
+ for(let x of [-1,1])for(let z of [-1,1]){
+ put(x,1,z,15,5,2)
+ put(x,0,z,0)
+ put(x*2,0,z,4,x>0?1:3,4,x<0)}
  }else if(n===3){
  put(0,0,0,5);put(0,1,0,3,4);for(let x=-3;x<=3;x++)put(x,2,0,x===3?13:0)
  }
  persist()
  }
- try{let old=localStorageSafe(saveKey);if(old!==null)loadPlan(old);else example(0)}catch{example(0)}
+ try{let old=localStorageSafe(saveKey);if(old!==null)loadPlan(old);else example(scenario==='trail'?5:0)}catch{example(scenario==='trail'?5:0)}
 const xyz=p=>vec(p.x,p.y+.5,p.z),axis=p=>axes[p.d],neighbor=(p,v)=>map.get([p.x+v.x,p.y+v.y,p.z+v.z].join())
  const rotor=p=>[3,4,14,15].includes(p.k)
  function blocked(p,a){return loose.includes(p.k)||p.k===4||rotor(p)&&axis(p).equals(a)}
  function start(){
  if(!map.size)return toast('Place a block first')
  running=true;wiring=false;wireFrom=null;simTime=0;netTime=0;resetCombat();resetFleet();sw=false;seen=false;core=null;ship=null;hideGhost()
- for(let p of map.values()){p.b=null;p.out=false;p.buffer=[];p.next=0;p.joint=null;if(p.k===1&&!core)core=p}
+ for(let p of map.values()){p.b=null;p.out=false;p.buffer=[];p.next=0;p.joint=null;p.wheelSpeed=0;p.slide=null;if(p.k===1&&!core)core=p}
  for(let p of map.values()){
  if(p.b)continue
  let list=[p],sum=0,c=vec(),fixed=false;p.b=true
@@ -664,7 +701,11 @@ const xyz=p=>vec(p.x,p.y+.5,p.z),axis=p=>axes[p.d],neighbor=(p,v)=>map.get([p.x+
  if(!n||p.b===n.b||(!p.b.mass&&!n.b.mass))continue
  let base=wheel?n.b:p.b,end=wheel?p.b:n.b,loc=tv(p.b.position).add(p.offset).addScaledVector(a,wheel?-.5:.5)
  if(p.k===15){
- let sp=new C.Spring(base,end,{restLength:1,stiffness:185,damping:11,localAnchorA:cv(p.offset),localAnchorB:cv(n.offset)})
+ const mode=springModes[p.ch]?p.ch:0
+ if(mode){
+ p.slide=new Slide(base,end,p,n,a)
+ sim.addConstraint(p.slide);hinges.push(p.slide)}
+ let sp=new C.Spring(base,end,{restLength:1,stiffness:[185,300,580,1100][mode],damping:[11,53,76,105][mode],localAnchorA:cv(p.offset),localAnchorB:cv(n.offset)})
  links.push(sp);continue}
  let h=new C.HingeConstraint(base,end,{pivotA:cv(loc.clone().sub(tv(base.position))),pivotB:cv(loc.clone().sub(tv(end.position))),axisA:cv(a),axisB:cv(a),collideConnected:false,maxForce:2e5})
  if(p.k!==14){h.enableMotor();h.setMotorMaxForce(wheel?40:145)}
@@ -678,7 +719,7 @@ const xyz=p=>vec(p.x,p.y+.5,p.z),axis=p=>axes[p.d],neighbor=(p,v)=>map.get([p.x+
  for(let b of items)sim.removeBody(b)
  for(let f of flying){sim.removeBody(f.b);s.remove(f.m)}
  hinges.length=items.length=flying.length=links.length=0
- for(let p of map.values()){p.b=null;p.m.position.copy(xyz(p));p.m.quaternion.setFromUnitVectors(front,axis(p))}
+ for(let p of map.values()){p.b=null;p.slide=null;p.m.scale.z=1;p.m.position.copy(xyz(p));p.m.quaternion.setFromUnitVectors(front,axis(p))}
  homeView();ui()
  }
  function homeView(){eye.set(5.7,2.25,6.9);vel.set(0,0,0);normal.copy(up);aim.set(-.73,-.056,-1).normalize();target.set(0,1,0);jet=false;az=.53;elev=.75;zoom=14}
@@ -856,7 +897,13 @@ const xyz=p=>vec(p.x,p.y+.5,p.z),axis=p=>axes[p.d],neighbor=(p,v)=>map.get([p.x+
  let speed=p.k===4?12:2.6
  if(p.k===4&&keys.has('arrowdown')){active=true;speed=-speed}
  if(p.k===4&&(keys.has('arrowleft')||keys.has('arrowright'))){active=true;speed=(keys.has('arrowleft')?1:-1)*axis(p).x*8}
- p.joint.setMotorSpeed(active?(p.rev?-1:1)*speed:0)}
+ let desired=active?(p.rev?-1:1)*speed:0
+ if(p.k===4){
+ // Limit motor acceleration so the tyres grip before reaching full speed.
+ let step=(desired===0?12:6)*dt
+ p.wheelSpeed+=T.MathUtils.clamp(desired-p.wheelSpeed,-step,step)
+ desired=p.wheelSpeed}
+ p.joint.setMotorSpeed(desired)}
  if(p.k===6&&active){
  let r=pos(p),d=direction(p).multiplyScalar(p.rev?-1:1),u=up.clone().applyQuaternion(p.b.quaternion)
  for(let b of movable)if(b!==p.b){
@@ -910,13 +957,17 @@ const xyz=p=>vec(p.x,p.y+.5,p.z),axis=p=>axes[p.d],neighbor=(p,v)=>map.get([p.x+
  if(vehicle&&ship&&scenario==='launch'&&ship.velocity.length()>cruiseLimit)ship.velocity.scale(cruiseLimit/ship.velocity.length(),ship.velocity)
  for(let a of bodies)if(a.rate){a.g.position.copy(a.b.position);a.g.quaternion.copy(a.b.quaternion)}
  if(running){
- for(let p of map.values()){p.m.position.copy(pos(p));p.m.quaternion.copy(p.b.quaternion).multiply(p.rest)}
+ for(let p of map.values()){p.m.position.copy(pos(p));p.m.quaternion.copy(p.b.quaternion).multiply(p.rest)
+ if(p.slide){
+ const length=T.MathUtils.clamp(p.slide.travel,.5,1.45)
+ p.m.scale.z=length
+ p.m.position.addScaledVector(direction(p),(length-1)/2)}}
  for(let f of flying.slice()){f.m.position.copy(f.b.position);f.m.quaternion.copy(f.b.quaternion);if((f.t-=dt)<0){sim.removeBody(f.b);s.remove(f.m);flying.splice(flying.indexOf(f),1)}}
  if(vehicle)eye.copy(core.m.position).addScaledVector(normal,.62).addScaledVector(aim,.62)
  }
  }
 document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').innerHTML+'</h1><button id="buildmode">Build</button><button id="launch">▶ Run</button><button id="bird">V · Orbit</button><button id="fleetbtn">K · Colony</button><button id="atlasbtn">T · Travel</button><button id="islebtn">Islands</button><button id="manual">?</button>'
- $('menu').innerHTML='<b>RIDGEWORKS / FREE BUILD</b><h2>Orbital workshop</h2><p>B toggles wiring. Click a source and then an input. Repeat to disconnect. Gates evaluate at 20 Hz. Latch uses set then reset. Delay stores 10 ticks. P starts raids. Click or hold E to fire while running. Click a face to attach a part. Right-click to remove. Drag to look or press L for mouse look. Scroll through parts. R turns the output, T changes its trigger, X reverses it. The arrow points out of the part.</p><p>Adjacent blocks weld together. Anchor fixes a structure. Motor and hinge connect to a separate assembly on their arrow side. Wheels attach by their back face. Cargo and balls stay loose.</p><p>Enter runs or resets. G toggles the switch. Sensors activate every part set to Sensor. Use arrow keys for wheels. F pilots the first free Core with engines. Flight assist allocates engine power by mass. Space climbs, C descends, Shift boosts. O cuts flight assist. In free orbit, hold W to thrust along your sight line and S to brake against it. Above 25 m, R aims for circular speed. V and zoom out to see the predicted coast. Orange means a planet is in your path. J toggles jetpack. H returns home.</p><b>Load a design · Z undoes</b><div id="designs"></div><button id="valley">Foundry Valley · Production & defense</button><button id="back">Back to workshop</button>'
+ $('menu').innerHTML='<b>RIDGEWORKS / FREE BUILD</b><h2>Orbital workshop</h2><p>B toggles wiring. Click a source and then an input. Repeat to disconnect. Gates evaluate at 20 Hz. Latch uses set then reset. Delay stores 10 ticks. P starts raids. Click or hold E to fire while running. Click a face to attach a part. Right-click to remove. Drag to look or press L for mouse look. Scroll through parts. R turns the output, T changes its trigger, X reverses it. The arrow points out of the part.</p><p>Adjacent blocks weld together. Anchor fixes a structure. Motor and hinge connect to a separate assembly on their arrow side. Wheels attach by their back face. For suspension, point a Spring at the axle block. T selects Free, Soft, Trail or Heavy before placement. Leave room for the axle to move. Try adding Weight above the Trail rover core. Cargo and balls stay loose.</p><p>Enter runs or resets. G toggles the switch. Sensors activate every part set to Sensor. Use arrow keys for wheels. F pilots the first free Core with engines. Flight assist allocates engine power by mass. Space climbs, C descends, Shift boosts. O cuts flight assist. In free orbit, hold W to thrust along your sight line and S to brake against it. Above 25 m, R aims for circular speed. V and zoom out to see the predicted coast. Orange means a planet is in your path. J toggles jetpack. H returns home.</p><b>Load a design · Z undoes</b><div id="designs"></div><button id="valley">Foundry Valley · Production & defense</button><button id="back">Back to workshop</button>'
  let style=document.createElement('style');style.textContent=`
  header button{width:auto;padding:0 10px;font-size:17px}
  #atlas button{display:inline-flex;width:calc(33.33% - 8px);margin:4px;justify-content:center;padding:10px 3px;font:17px C}
@@ -953,7 +1004,7 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  let b=document.createElement('button');b.innerHTML='<i>'+(j%8+1)+'</i><img draggable=false src="'+thumbs[j]+'">'+labels[j]
  b.classList.toggle('active',j===tool);b.onclick=()=>choose(j);nav.append(b)}}
  $('info').style.bottom=running?'31px':'115px'
- $('info').innerHTML=running?'<strong>'+(piloting?'Pilot':'Simulating')+'</strong><button id="fly">'+(piloting?'F · Exit':'F · Pilot')+'</button><button id="toggle">G · Switch '+(sw?'on':'off')+'</button>':'<strong>'+labels[tool]+'</strong><button id="turn">R · '+['North','East','South','West','Up','Down'][dir]+'</button><button id="signal">T · '+signals[channel]+'</button><button id="more">Q · '+(page+1)+'/3</button>'
+ $('info').innerHTML=running?'<strong>'+(piloting?'Pilot':'Simulating')+'</strong><button id="fly">'+(piloting?'F · Exit':'F · Pilot')+'</button><button id="toggle">G · Switch '+(sw?'on':'off')+'</button>':'<strong>'+labels[tool]+'</strong><button id="turn">R · '+['North','East','South','West','Up','Down'][dir]+'</button><button id="signal">T · '+(tool===15?springModes[springMode]:signals[channel])+'</button><button id="more">Q · '+(page+1)+'/3</button>'
  if(piloting){
  let b=document.createElement('button');b.textContent=flightMode==='assist'?'O · Coast':'O · Assist'
  b.onclick=()=>flightSetting(flightMode==='assist'?'coast':'assist');$('info').append(b)
@@ -965,7 +1016,7 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  }
  function choose(k){wiring=false;wireFrom=null;tool=k;page=Math.floor(k/8);hideGhost();ui()}
  function turn(){dir=(dir+1)%6;hideGhost();ui()}
- function trigger(){channel=(channel+1)%signals.length;ui()}
+ function trigger(){if(tool===15)springMode=(springMode+1)%4;else channel=(channel+1)%signals.length;ui()}
  function pilot(){
  if(piloting){
  const [body,h]=nearest(tv(ship.position))
@@ -986,7 +1037,7 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  function toggleJet(){if(piloting)return pilot();jet=!jet;ui();toast(jet?'Jetpack • Space lifts, Shift boosts':'Walking')}
  $('manual').onclick=$('back').onclick=guide;$('bird').onclick=changeView;$('launch').onclick=()=>running?stop():start();$('buildmode').onclick=toggleJet
  $('valley').onclick=()=>{location.hash='valley';location.reload()}
- for(let [i,name] of ['Starling ship','Scout rover','Sorting line','Rotary arm','Empty pad'].entries()){
+ for(let [i,name] of ['Starling ship','Scout rover','Sorting line','Rotary arm','Empty pad','Trail rover'].entries()){
  let b=document.createElement('button');b.textContent=name;b.onclick=()=>{if(running)stop();record();example(i);homeView();hideGhost();guide();ui()};$('designs').append(b)}
  const aimRay=new T.Raycaster(),padPlane=new T.Plane(up,0)
  let arrow=new T.ArrowHelper(front,vec(),1.05,0xffb432,.22,.17);s.add(arrow)
@@ -1029,7 +1080,7 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  if(i<0)p.inputs.push(wireFrom.id);else p.inputs.splice(i,1)
  toast(i<0?'Connected':'Disconnected');wireFrom=null;persist();ui();return}
  if(remove&&mark?.p){record();map.delete(mark.p.id);for(let p of map.values())p.inputs=p.inputs.filter(x=>x!==mark.p.id);s.remove(mark.p.m)}
- else if(!remove&&mark?.v&&!map.has(mark.id)){record();put(...mark.v.toArray(),tool,dir,channel,reverse)}
+ else if(!remove&&mark?.v&&!map.has(mark.id)){record();put(...mark.v.toArray(),tool,dir,tool===15?springMode:channel,reverse)}
  else return toast('Aim at a block face or the building pad')
  persist();hideGhost()
  }
@@ -1096,6 +1147,7 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  $('islebtn').onclick=()=>goScenario('islands')
  onresize();ui();hideGhost()
  let previous=performance.now(),lag=0,hudTime=0
+ if(scenario==='trail'){changeView();zoom=9;start()}
  if(scenario==='defense'){example(0);pilot();raid=true;raidDelay=1}
  if(scenario==='launch'){document.body.insertAdjacentHTML('beforeend','<div class="beacon" id="ore-guide">◆ Crystal</div>');connectedSpace();pilot();if(piloting)changeView()}
  if(location.hash==='#diagnostics'){
@@ -1103,13 +1155,14 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  let original=stamp()
  try{
  function check(x,label){report.textContent+=(x?'':'FAIL:')+label+' '}
- function run(n){for(let i=0;i<n;i++)tick(1/90)}
+ function run(n){for(let i=0;i<Math.round(n*120/90);i++)tick(1/120)}
  example(0);check(map.size>=28,'ship');pilot();keys.add(' ');run(100);keys.clear();check(piloting&&ship.position.y>4,'lift')
  shoot();check(bolts.length===2,'guns');stop()
  example(1);start();check(hinges.length===4,'axles');keys.add('arrowup');run(270);keys.clear();check(Math.abs(ship.position.z)>1,'drive:'+ship.position.z.toFixed(1));stop()
+ example(5);start();run(150);check(hinges.filter(j=>j instanceof Slide&&j.travel<.99&&j.travel>.58).length===4,'suspension');stop()
  example(2);start();run(110);check(flying.length>0,'feeder');run(230);check(flying.some(f=>f.b.position.x>0),'conveyor');stop()
  example(3);start();let tip=map.get('3,2,0');run(100);check(Math.abs(tip.m.position.z)>.05,'motor');stop()
- example(4);put(0,0,0,16);let gate=put(1,0,0,20,0,0,false,['0,0,0']);start();run(8);check(gate.out,'inverter');sw=true;run(12);check(!gate.out,'wire');raid=true;raidDelay=0;run(2);check(invaders.length===18,'patrol');stop()
+ example(4);put(0,0,0,16);let gate=put(1,0,0,20,0,0,false,['0,0,0']);start();run(8);check(gate.out,'inverter');sw=true;run(12);check(!gate.out,'wire');raid=true;raidDelay=0;run(2);check(planets.slice(1).every(a=>invaders.filter(e=>e.a===a&&!e.attack).length===5)&&invaders.filter(e=>e.a===home&&e.attack).length===3,'patrol');stop()
  changeView();check(overhead,'bird');changeView();toggleJet();keys.add(' ');run(60);keys.clear();check(eye.y>5,'jet');example(0);start();run(765);check(fleet.length===1,'construction')
  let f=fleet[0];if(f){f.m.position.copy(terra.b.position).add(home.base.clone().sub(tv(terra.b.position)).normalize().multiplyScalar(terra.r+46));run(1);check(f.load>0,'ore');f.m.position.copy(dock);run(1);check(deliveredOre>0,'return');f.life=0;run(1);check(losses===1,'loss')}
  hunger=60;eat();check(hunger===90,'meal');plots[0].growth=1;harvest();check(food>=3,'harvest');stop()
@@ -1125,9 +1178,10 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  function render(t){
  let dt=Math.min(.12,(t-previous)*.001);previous=t
  if(($('menu').hidden||orbitActive)&&!document.hidden){lag+=dt;while(lag>=1/120){tick(1/120);lag-=1/120}}
- let center=piloting?core.m.position:eye
+ const following=piloting||(overhead&&running&&ship&&hinges.some(h=>h instanceof Slide))
+ let center=following?core.m.position:eye
  if(overhead){
- if(piloting)target.copy(center)
+ if(following)target.copy(center)
  cam.position.set(Math.sin(az)*Math.cos(elev),Math.sin(elev),Math.cos(az)*Math.cos(elev)).multiplyScalar(zoom).add(target)
  cam.up.copy(up);cam.lookAt(target)
  }else{cam.position.copy(eye);cam.up.copy(normal);cam.lookAt(eye.clone().add(aim))}
@@ -1147,9 +1201,15 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  $('phase').textContent=near.name.toUpperCase()+'  /  '+(running?'LIVE':'BUILD')
  $('goal').textContent=piloting?({assist:'Flight assist',coast:'Free orbit',circle:'Matching orbital speed'})[flightMode]:running?'Simulation':map.size+' parts'
  $('desc').textContent=piloting?'WASD moves. Drag to steer. Space climbs. C descends. Shift boosts.':running?'Enter resets the design. G toggles motors and engines on Switch.':jet?'Fly with WASD. Hold Shift to boost. Space climbs and C descends.':'F pilots the ship. J enables jetpack. V changes view. M opens designs.'
- $('progress').innerHTML='<span>'+Math.max(0,Math.round(h))+' m altitude</span><span>'+Math.round(piloting?ship.velocity.length():vel.length())+' m/s</span>'
+ $('progress').innerHTML='<span>'+Math.max(0,Math.round(h))+' m altitude</span><span>'+Math.round(following?ship.velocity.length():vel.length())+' m/s</span>'
  $('bar').style.width=Math.min(100,Math.max(h,0)/2)+'%'
- $('panel').innerHTML=running?(piloting?'FLIGHT':'SIMULATION')+'　'+simTime.toFixed(1)+' s<br>'+items.length+' rigid bodies　'+hinges.length+' joints<br>Sensor '+(seen?'ON':'OFF'):'<span style="color:#ffca62">WORKSHOP</span>　'+sys+'<br>'+(mark?.p?labels[mark.p.k]+' · '+signals[mark.p.ch]:'L · Mouse look')
+ $('panel').innerHTML=running?(piloting?'FLIGHT':'SIMULATION')+'　'+simTime.toFixed(1)+' s<br>'+items.length+' rigid bodies　'+hinges.length+' joints<br>Sensor '+(seen?'ON':'OFF'):'<span style="color:#ffca62">WORKSHOP</span>　'+sys+'<br>'+(mark?.p?labels[mark.p.k]+' · '+(mark.p.k===15?springModes[mark.p.ch]||'Free':signals[mark.p.ch]):'L · Mouse look')
+ if(running&&!piloting){
+ const slides=hinges.filter(j=>j instanceof Slide)
+ if(slides.length){
+ const compression=Math.max(0,...slides.map(j=>1-j.travel))
+ $('panel').innerHTML+='<br>Max compression '+Math.round(compression*100)+' cm'+(compression>=.415?' · BOTTOMED OUT':'')
+ $('desc').textContent='Arrow keys drive and steer wheels. Enter resets. Add weight to test the suspension.'}}
  if(trip){$('goal').textContent=trip.body.name+' · '+['Climbing','Cruising','Approach'][trip.stage]
  $('desc').textContent=Math.round(center.distanceTo(trip.body.b.position)-trip.body.r)+' m to surface · WASD cancels'}
  if(piloting&&scenario==='launch'){

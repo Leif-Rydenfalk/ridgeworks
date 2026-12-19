@@ -133,6 +133,50 @@ const scenario=`
  life=-10;tick(1/90)
  assert.ok(!running&&!piloting&&!trip,'ship loss cancels guidance and resets safely')
  console.log('PASS surface warning, trajectory mesh and manual return to assisted control')
+ orbitActive=false;life=100;homeView()
+ function settle(weight,mode){
+ example(5)
+ for(let p of map.values())if(p.k===15)p.ch=mode
+ if(weight)put(0,3,0,13)
+ start();run(180)
+ const slides=hinges.filter(h=>h instanceof Slide)
+ assert.equal(slides.length,4)
+ const travel=slides.map(h=>h.travel)
+ console.log('Suspension',weight,mode,travel)
+ assert.ok(travel.every(t=>t>.56&&t<.99))
+ for(let h of slides){
+ const d=h.bodyB.pointToWorldFrame(h.pivotB).vsub(h.bodyA.pointToWorldFrame(h.mount))
+ assert.ok(d.cross(h.normal).length()<.01,'axle escaped rail')}
+ const compression=1-travel.reduce((a,b)=>a+b,0)/4
+ stop();assert.ok(!sim.constraints.some(h=>h instanceof Slide))
+ return compression
+ }
+ const light=settle(false,2),loaded=settle(true,2),heavy=settle(true,3)
+ assert.ok(loaded>light+.06&&heavy<loaded-.06)
+ const bottom=settle(true,1)
+ assert.ok(Math.abs(bottom-.42)<.015,'compression stop under overload')
+ example(5);start();keys.add('arrowup');run(110);keys.clear()
+ assert.ok(ship.position.z < -1,'suspended wheels drive forward')
+ stop()
+ for(const key of ['arrowup','arrowdown','arrowleft','arrowright']){
+ example(5);start();run(90);keys.add(key);run(110);keys.clear()
+ const facing=front.clone().applyQuaternion(ship.quaternion)
+ console.log('Rover',key,ship.position.z,facing.x)
+ if(key==='arrowup'||key==='arrowdown'){
+ assert.ok(ship.position.z*(key==='arrowup'?-1:1)>1,'drive '+key)
+ assert.ok(Math.abs(facing.x)<.05&&Math.abs(ship.position.x)<.1,'tracking '+key)}
+ else assert.ok(facing.x*(key==='arrowleft'?-1:1)>.05,'turn '+key)
+ stop()}
+ example(5);start();run(100)
+ const shocks=hinges.filter(j=>j instanceof Slide)
+ ship.applyImpulse(new C.Vec3(0,105,0))
+ let peak=0
+ for(let i=0;i<60;i++){tick(1/120);peak=Math.max(peak,...shocks.map(j=>j.travel))}
+ run(220)
+ assert.ok(peak>1&&peak<1.41,'rebound '+peak)
+ assert.ok(shocks.every(j=>Math.abs(j.travel-.872)<.04),'settled after bounce')
+ stop()
+ console.log('PASS independent wheel travel, ballast, heavy springs, rebound, powered drive and steering')
 `
 const code=source.replace(' requestAnimationFrame(render)\n}',scenario+'\n}')
 assert.notEqual(code,source)
