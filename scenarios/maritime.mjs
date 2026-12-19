@@ -19,6 +19,27 @@ for(let i=0;i<5000&&!r.deliveries;i++){
 assert.equal(c.stock[2],8)
 assert.equal(islands[2].ore,22)
 console.log('PASS wind cargo avoids island, pays on delivery, conserves ore')
+for(const hz of [60,120,240]){
+ const crew={id:0,stock:[0,0,0],routes:[],hulls:[{type:6,island:2}],wharves:{2:7}}
+ const boat={...r,...r.end,load:0,leg:0,batch:4}
+ crew.routes.push(boat)
+ delete boat.out;delete boat.back
+ const run=n=>{for(let i=0;i<n;i++)freight(crew,1/hz,islands)}
+ run(hz/2-1);assert.equal(boat.load,0)
+ run(1);assert.equal(boat.load,1)
+ boat.off=true;run(hz);assert.equal(boat.load,1)
+ boat.off=false;run(hz/2)
+ const restored=JSON.parse(JSON.stringify(boat))
+ crew.routes[0]=restored
+ run(hz);assert.equal(restored.load,4);assert.ok(!restored.loading)
+ assert.equal(crew.wharves[2],3)
+ assert.equal(crew.stock[2],0)
+ for(let i=0;i<600*hz&&crew.stock[2]<7;i++)run(1)
+ assert.deepEqual([crew.stock[2],crew.wharves[2],islands[2].ore],[7,0,22])
+ assert.equal(restored.lastRun.units,3)
+ assert.ok(restored.lastRun.seconds>30,'includes the outbound and inbound journey')
+ console.log('PASS',hz,'Hz cargo batching, partial loads and save during loading')
+}
 const tick=t=>labor(c,.05,t,islands,a=>({x:a.x,z:a.z}),()=>1)
 c.harvests.push({island:2,node:1})
 let sailed=false

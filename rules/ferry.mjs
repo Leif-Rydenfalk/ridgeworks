@@ -13,6 +13,7 @@ export function parking(a,height,crews,except,radius=except?.design.radius||2){
 function resetCourse(w){
  delete w.out;delete w.back
  w.leg=w.best=w.stuck=w.vx=w.vz=0
+ delete w.loading;delete w.dockTime
 }
 export function bookFerry(c,w,b,islands){
  if(!w||!b||b.type!==6)return 'Select a rover and a sailing route'
@@ -21,7 +22,7 @@ export function bookFerry(c,w,b,islands){
  if(islands[w.target].owner!==c.id)return 'Reclaim the island first'
  if(loadSize(b)||b.hauling||distance(b,depot(islands[b.island]))>9)return 'Park an empty rover within 9 m of camp'
  w.ferry={id:b.id,from:b.island,to:b.island===c.id?w.target:c.id,aboard:false}
- b.transfer=w.target;w.off=false;resetCourse(w)
+ b.transfer=w.target;w.off=false;w.partialRun=true;resetCourse(w)
 }
 export function recall(c,w){
  const trip=w?.ferry
@@ -36,7 +37,7 @@ export function recall(c,w){
 }
 export function homebound(w,c){
  const f=w.ferry
- return !!w.load||!!f&&(f.aboard?f.to:f.from)===c.id
+ return !!w.load&&!w.loading||!!f&&(f.aboard?f.to:f.from)===c.id
 }
 export function transferAtPort(c,w,islands,height,crews,home){
  const trip=w.ferry,b=c.hulls.find(b=>b.id===trip.id)

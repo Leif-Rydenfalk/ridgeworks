@@ -1,3 +1,4 @@
+import {sinkage} from './harbor.mjs'
 // Assisted trim, dynamic pressure lift and coordinated turns. Metres and seconds.
 export function fly(p,dt,terrain){
  const key=k=>+p.keys.includes(k),limit=(x,a,b)=>Math.min(b,Math.max(a,x))
@@ -37,7 +38,7 @@ export function integrate(p,dt,t,ground,heading){
  // Four buoyancy samples, coupled with damped pitch and roll around the hull center.
  const wave=(length,beam)=>ocean(p.x+dx*length-dz*beam,p.z+dz*length+dx*beam,t)
  let a=wave(1.65,1),b=wave(1.65,-1),c=wave(-1.65,1),d=wave(-1.65,-1)
- let draft=p.kit.ballast?.2:.34
+ let draft=.34-sinkage(p.hull,p.kit.ballast)
  let waterline=(a+b+c+d)/4+draft
  let afloat=ground<waterline,stiffness=p.kit.ballast?23:39
  let buoyancy=stiffness*(Math.max(ground,waterline)-p.y)-p.vy*8.3

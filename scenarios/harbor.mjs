@@ -26,6 +26,22 @@ function tick(ps,parked=[],built=[],land=sea,height=deep){
  console.log('PASS unequal-mass hull impulse, tangential speed, no repeated bounce')
 }
 {
+ for(const payload of [{load:8},{ferry:{aboard:true,mass:192}}]){
+ const p=pilot(1,2,0,0)
+ const carrier={id:-1,type:1,x:2.4,z:0,r:0,vx:0,vz:0,...payload}
+ p.vx=8
+ tick([p],[carrier])
+ close(760*p.vx+452*carrier.vx,760*8)
+ close(carrier.vx-p.vx,8*.22)
+ const beach={x:0,z:12,radius:12}
+ Object.assign(carrier,{x:0,z:-2,vx:0,vz:5})
+ tick([],[carrier],[],beach,(_,x,z)=>z*.2)
+ close(carrier.vz,0)
+ close(carrier.z,-2.05+(.04-.14*192/180)/.2)
+ }
+ console.log('PASS ore and rover cargo displace water and resist impacts equally at equal mass')
+}
+{
  const a=pilot(1,2,0,0),b=pilot(2,1,2.4,0)
  b.kit.anchor=true;a.vx=7
  tick([a,b]);close(b.x,2.4);close(b.vx,0);assert.ok(a.vx<0)

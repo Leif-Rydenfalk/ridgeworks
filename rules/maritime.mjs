@@ -1,5 +1,5 @@
 import {homebound,transferAtPort,recall} from './ferry.mjs'
-import {cutsPier} from './harbor.mjs'
+import {cutsPier,payloadKg} from './harbor.mjs'
 import {hullTypes,launchHull} from './vehicles.mjs'
 // Fixed trade-wind corridors. Wind varies across longitude, deep current across latitude.
 export function flow(x,z){
@@ -178,17 +178,30 @@ export function charter(c,a,islands){
  const home=islands[c.id],d=Math.hypot(home.x-a.x,home.z-a.z)
  const port=(p,q)=>({x:p.x+(q.x-p.x)*(p.radius+4)/d,z:p.z+(q.z-p.z)*(p.radius+4)/d})
  const start=berth(home,a,c.routes.length),end=port(a,home)
- c.routes.push({berth:true,id:-1-a.id,type:1,y:.34,driver:0,...start,start,end,out:passage(start,end,islands),back:passage(end,start,islands),leg:0,r:0,target:a.id,load:0,deliveries:0})
+ c.routes.push({berth:true,id:-1-a.id,type:1,y:.34,driver:0,...start,start,end,out:passage(start,end,islands),back:passage(end,start,islands),leg:0,r:0,target:a.id,load:0,deliveries:0,sailingTime:0})
+}
+export function shipment(w){
+ if(w.driver)return 'Manual helm'
+ if(w.off)return 'Paused'
+ if(w.ferry)return w.ferry.aboard?'Carrying rover':w.load?'Finishing delivery':'Collecting rover'
+ if(w.loading)return w.load?'Loading':'Waiting for ore'
+ return w.load?'Homebound':'Outbound'
+}
+function depart(w){
+ delete w.loading;delete w.dockTime;delete w.back;delete w.out
+ w.leg=0
 }
 export function freight(c,dt,islands,height,crews=[c]){
  for(let w of c.routes){
  const a=islands[w.target]
  if(w.driver)continue
  if(w.off){w.vx=w.vz=0;continue}
+ if(!w.ferry)w.sailingTime=(w.sailingTime||0)+dt
  if(w.ferry&&a.owner!==c.id){
  if(!w.ferry.aboard)recall(c,w)
  else if(w.ferry.to!==c.id){w.ferry.to=c.id;w.ferry.returning=true;delete w.out}
  }
+ if(w.loading&&(w.load>=(w.batch||8)||a.owner!==c.id))depart(w)
  const home=homebound(w,c)
  if(!w.out||!w.back){
  const position={x:w.x,z:w.z}
@@ -198,8 +211,9 @@ export function freight(c,dt,islands,height,crews=[c]){
  if(a.owner!==c.id&&!home){w.off=true;continue}
  let d=Math.max(.1,Math.hypot(w.x-q.x,w.z-q.z))
  const f=flow(w.x,w.z),dx=(q.x-w.x)/d,dz=(q.z-w.z)/d
- w.speed=Math.max(2,sailing(f,dx,dz))/(1+(w.ferry?.mass||0)/200)
+ w.speed=Math.max(2,sailing(f,dx,dz))/(1+payloadKg(w)/520)
  if(d>(w.leg===path.length-1?4.5:2)){
+ w.dockTime=0
  if(!w.best||d<w.best-.25){w.best=d;w.stuck=0}
  else if((w.stuck+=dt)>3){
  // Replan from the actual contact point, giving headlands a wider margin.
@@ -217,7 +231,7 @@ export function freight(c,dt,islands,height,crews=[c]){
  w.leg=0;continue}
  // Rudder corrections are starboard in a head-on pass. Leave room for loaded vessels.
  let avoid=0
- for(const other of [...c.routes,...(c.hulls||[])]){
+ for(const crew of crews)for(const group of [crew.routes,crew.hulls])for(const other of group||[]){
  if(other===w||other.type>=4)continue
  const x=other.x-w.x,z=other.z-w.z,ahead=dx*x+dz*z,side=-dz*x+dx*z
  if(ahead>0&&ahead<12&&Math.abs(side)<4.8)avoid+=(side>1?-1:1)*(12-ahead)*.22
@@ -231,16 +245,24 @@ export function freight(c,dt,islands,height,crews=[c]){
  w.stuck=w.best=w.vx=w.vz=0
  if(++w.leg<path.length)continue
  w.leg=0
- if(w.load){c.stock[a.tier]+=w.load;w.load=0;w.deliveries++;delete w.out;delete w.back}
+ if(home&&w.load){
+ if(w.sailingTime>0&&!w.partialRun)w.lastRun={units:w.load,seconds:Math.max(1,Math.round(w.sailingTime))}
+ w.sailingTime=0;delete w.partialRun
+ c.stock[a.tier]+=w.load;w.load=0;w.deliveries++;depart(w)}
  if(w.ferry){transferAtPort(c,w,islands,height,crews,home);continue}
  if(!home){
- const stored=c.wharves?.[a.id]||0
- if(stored){
- w.load=Math.min(8,stored);c.wharves[a.id]-=w.load
- }else if(!c.hulls?.some(b=>b.type===6&&b.island===a.id&&!b.atSea)){
- w.load=Math.min(8,a.ore);a.ore-=w.load
+ // Transfer one crate at a time. A staffed wharf supplies the boat
+ // exclusively. A small remaining lot may sail without waiting for more.
+ w.leg=path.length-1;w.loading=true
+ w.dockTime=(w.dockTime||0)+dt
+ const staffed=c.hulls?.some(b=>b.type===6&&b.island===a.id&&!b.atSea)
+ while(w.dockTime+1e-9>=.5){
+ w.dockTime=Math.max(0,w.dockTime-.5)
+ if(c.wharves?.[a.id]>0)c.wharves[a.id]--
+ else if(!staffed&&a.ore>0)a.ore--
+ else{if(w.load)depart(w);break}
+ if(++w.load>=(w.batch||8)){depart(w);break}
  }
- if(!w.load)w.leg=path.length-1
  }
  }
 }

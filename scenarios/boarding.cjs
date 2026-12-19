@@ -52,6 +52,28 @@ async function main(){
  console.log('PASS browser mine and return, 4 crystal debited from asteroid and banked at Juniper')
  return
  }
+ if(process.env.RIDGE_FREIGHT){
+ page.setDefaultTimeout(60000)
+ await page.goto('http://127.0.0.1:'+port)
+ await page.locator('#info').filter({hasText:'Board Motorboat'}).waitFor()
+ await press('b');await page.getByRole('button',{name:'Cargo routes',exact:true}).click()
+ const card=page.locator('.voyage[data-target="8"]')
+ await card.getByRole('button',{name:'4',exact:true}).click()
+ await card.locator('button[aria-pressed=true]').filter({hasText:'4'}).waitFor()
+ await card.getByText('Pause',{exact:true}).click()
+ await card.locator('strong').filter({hasText:'Paused'}).waitFor()
+ await card.getByText('Resume',{exact:true}).click()
+ await card.getByText('Pause',{exact:true}).waitFor()
+ await shot('cargo')
+ await press('Escape');await press('b')
+ await page.getByRole('button',{name:'Cargo routes',exact:true}).click()
+ await card.locator('button[aria-pressed=true]').filter({hasText:'4'}).waitFor()
+ await card.getByText('Map',{exact:true}).click()
+ await page.locator('#toast').filter({hasText:'iron island'}).waitFor({state:'attached'})
+ assert.deepEqual(errors,[])
+ console.log('PASS browser route size, pause, resume and retained selection')
+ return
+ }
  if(process.env.RIDGE_CONTROLS){
  page.setDefaultTimeout(60000)
  await page.addInitScript(()=>{

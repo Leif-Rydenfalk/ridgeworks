@@ -50,9 +50,17 @@ export function landing(p,crews,ground){
  return best
 }
 
-function shoreline(a,island,height,ballast){
+// Cargo and a lashed-down rover displace water even under automatic control.
+export function payloadKg(b){
+ return (b?.load||0)*24+(b?.ferry?.aboard?b.ferry.mass||0:0)
+}
+export function sinkage(b,ballast=false){
+ return Math.min(.26,((ballast?180:0)+payloadKg(b))*.14/180)
+}
+function shoreline(a,island,height,extraDraft){
  if((a.x-island.x)**2+(a.z-island.z)**2>(island.radius+6)**2)return
- let high=ballast?-.1:.04,x,z
+ const limit=.04-extraDraft
+ let high=limit,x,z
  for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++){
  const px=a.x+i*a.width*a.c+j*a.length*a.s,pz=a.z+i*a.width*a.s-j*a.length*a.c
  const h=height(island,px,pz)
@@ -62,9 +70,9 @@ function shoreline(a,island,height,ballast){
  let nx=height(island,x-.4,z)-height(island,x+.4,z),nz=height(island,x,z-.4)-height(island,x,z+.4)
  let slope=Math.hypot(nx,nz)
  if(slope<.025){nx=a.x-island.x;nz=a.z-island.z;slope=Math.hypot(nx,nz)||1}
- return {nx:nx/slope,nz:nz/slope,depth:Math.min(.75,(high-(ballast?-.1:.04))*.8/Math.max(.15,slope))}
+ return {nx:nx/slope,nz:nz/slope,depth:Math.min(.75,(high-limit)*.8/Math.max(.15,slope))}
 }
-function mass(p){return (p.mode===1?260:760)+(p.kit.ballast?180:0)+(p.hull?.load||0)*24}
+function mass(p){return (p.mode===1?260:760)+(p.kit.ballast?180:0)+payloadKg(p.hull)}
 function resolve(a,b,{nx,nz,depth},bounce){
  const ia=1/mass(a),ib=b?1/mass(b):0,f=ia/(ia+ib)
  const closing=(a.vx-(b?.vx||0))*nx+(a.vz-(b?.vz||0))*nz
@@ -103,7 +111,7 @@ export function harborContacts(crews,players,nearby,height){
  const hit=overlap(a,b)
  if(hit){resolve(p,null,hit,.12);a=shape();changed=true}
  }
- const beach=shoreline(a,nearby(p),height,p.kit.ballast)
+ const beach=shoreline(a,nearby(p),height,sinkage(p.hull,p.kit.ballast))
  if(beach){resolve(p,null,beach,0);changed=true}
  }
  if(!changed)break

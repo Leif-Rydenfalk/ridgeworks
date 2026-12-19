@@ -3,8 +3,8 @@ import {list,moveKit,runPlant,govern,equip,prepare,use,privateState} from './rul
 import {stages,fabricate} from './rules/chips.mjs'
 import {packFleet,packOrbit,readControls,cruiseLimit,packMotion,motionPatch,withDistant} from './rules/snapshot.mjs'
 import {makePatrols,advancePatrols,patrolHit,reroute,contacts,freshYard,describe,commission,advanceYards,aimTarget} from './rules/orbital.mjs'
-import {flow,sailing,order,labor,charter,freight,helm,berth} from './rules/maritime.mjs'
-import {cutsPier,deckHeight,landing,harborContacts} from './rules/harbor.mjs'
+import {flow,sailing,order,labor,charter,freight,helm,berth,shipment} from './rules/maritime.mjs'
+import {cutsPier,deckHeight,landing,harborContacts,payloadKg,sinkage} from './rules/harbor.mjs'
 import {parking,bookFerry,recall} from './rules/ferry.mjs'
 import {reaperPlan,cutDeposit,haul,setHauling,loadRover,unloadRover,trailPlan,roverSpec,roverObstacles,driveRover,depot,loadSize} from './rules/rover.mjs'
 import {hullTypes,reach,launchHull,board,trackHull,park} from './rules/vehicles.mjs'
@@ -83,6 +83,7 @@ if(personal&&!crews[0].chipLine){
 for(const c of crews){
  for(const [i,w] of c.routes.entries()){
  if(w.driver||!w.berth){delete w.out;delete w.back}
+ if(w.sailingTime==null)w.partialRun=true
  if(!w.berth){w.start=berth(islands[c.id],islands[w.target],i);w.berth=true}
  Object.assign(w,{driver:0,id:-1-w.target,type:1,y:.34})}
  const pad=c.built.find(b=>b.k===5)
@@ -274,6 +275,10 @@ function act(p,m){
  if(!c.food)return tell(p,'Catch a fish or forage first')
  c.jobs[0]++;return tell(p,'A survivor joined your crew')}
  if(m.op==='charter')return tell(p,charter(c,islands[arg],islands)||'Cargo route opened')
+ if(m.op==='batch'&&c.routes[arg]){
+ if(![1,4,8].includes(m.size))return
+ c.routes[arg].batch=m.size
+ return tell(p,'Ship up to '+m.size+' per trip')}
  if(m.op==='route'&&c.routes[arg]){let w=c.routes[arg];w.off=!w.off;return}
  if(m.op==='place'){
  let plan=[['Fire',3],['Shelter',6],['Pier',4],['Farm',5],['Bench',8]][arg]
@@ -453,6 +458,7 @@ function step(dt){
  if(p.mode===1&&!p.kit.drift)speed=p.kit.sail?Math.max(2,sailing({...sea,cx:0,cz:0},sx*Math.sign(f),-cz*Math.sign(f))):3
  let trim=p.kit.sail?(p.mode===1&&f?0:.35):.04
  p.vx+=(sea.cx+sea.wx*trim)*gain;p.vz+=(sea.cz+sea.wz*trim)*gain}
+ if(p.mode===1)speed/=1+payloadKg(p.hull)/520
  const stride=speed/Math.max(1,Math.sqrt(f*f+side*side))
  p.vx+=((f*sx+side*cz)*stride-p.vx)*gain
  p.vz+=((-f*cz+side*sx)*stride-p.vz)*gain
@@ -598,7 +604,7 @@ function actorSample(region){
  const w=c.hands[i]
  if(distance(region,w)<165)workers.push({id:c.id+'-'+i,x:w.x,y:w.y,z:w.z,r:w.r,load:w.load,boat:w.boat,bot:w.bot})}
  for(const w of c.routes)if(!w.driver&&distance(region,w)<215)
- ships.push({x:w.x,z:w.z,r:w.r,load:w.load,id:w.id,crew:c.id,type:1,reserved:!!w.ferry,deck:w.ferry?.aboard?w.ferry.id:0})
+ ships.push({x:w.x,z:w.z,r:w.r,load:w.load,draft:sinkage(w),id:w.id,crew:c.id,type:1,reserved:!!w.ferry,deck:w.ferry?.aboard?w.ferry.id:0})
  }
  for(const m of monsters)if(m.hp>0&&(m.x-region.x)**2+(m.z-region.z)**2<220**2)mobs.push([m.island,Math.round(m.x*100)/100,Math.round(m.z*100)/100,m.hp])
  return {workers,ships,mobs,haulers}
@@ -693,7 +699,7 @@ function broadcast(){
  return {id:s.id,node:s.node,state,load:s.load,capacity:s.plan.capacity,left:r.left}
  })
  }))
- const crewView=crews.map(({hands,routes,hulls,...c})=>({...c,belt:belt[c.id],operations:operations[c.id],owned:islands.filter(a=>a.owner===c.id&&a.tier).map(a=>a.id),routes:routes.map(({target,load,off,deliveries,ferry})=>({target,load,off,deliveries,ferry}))}))
+ const crewView=crews.map(({hands,routes,hulls,...c})=>({...c,belt:belt[c.id],operations:operations[c.id],owned:islands.filter(a=>a.owner===c.id&&a.tier).map(a=>a.id),routes:routes.map(w=>({target:w.target,load:w.load,off:w.off,deliveries:w.deliveries,ferry:w.ferry,batch:w.batch||8,lastRun:w.lastRun,state:shipment(w),kg:payloadKg(w)}))}))
  const serialize=JSON.stringify
  const crewText=crewView.map(v=>serialize(v)),memberText=rosters.map(v=>serialize(v))
  const ranks=serialize(ranking),decks=serialize(deckPlans)
@@ -815,6 +821,9 @@ if(process.argv.includes('--test')){
  economy()
  check(c.mill.boards===1&&c.mill.coal===14&&c.stock[2]===copper-2&&c.mill.generation>=17&&c.mill.used===17&&c.parts.CPU===2,'iron and coal feed powered circuit factory')
  check(c.routes.length===3,'three cargo ships dispatched')
+ act(p,{op:'batch',n:0,size:4});act(p,{op:'batch',n:0,size:999})
+ check(c.routes[0].batch===4,'set route limit and reject cargo beyond hull capacity')
+ act(p,{op:'batch',n:0,size:8})
  act(p,{op:'vehicle'});check(!p.mode&&c.hulls.every(b=>!b.driver),'leave boat in water')
  check(p.y>1&&Math.abs(p.x)<1.25,'step onto the pier')
  act(p,{op:'vehicle'})

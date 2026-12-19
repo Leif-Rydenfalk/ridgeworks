@@ -412,6 +412,15 @@ const clouds=group(s),heavens=group(s)
  const st=document.createElement('style')
  st.textContent=`body{overscroll-behavior:none}header button{width:auto;padding:0 14px;font:19px C}#wide{font-size:27px}#stock,#route,#cross{position:fixed;pointer-events:none}#stock{top:84px;right:24px;padding:10px 14px;background:#132226e8;border-radius:9px;font:16px/1.55 B;text-align:right}#route{transform:translate(-50%,-50%);font:19px C;text-shadow:0 2px 3px #123,0 0 5px #123}#cross{left:50%;top:50%;transform:translate(-50%,-50%);font-size:22px;text-shadow:0 1px 3px #123}nav button{height:60px;font:18px C;padding-bottom:8px;width:clamp(62px,8vw,115px)}nav button i{position:static;font-size:13px;color:#ffbf52}#info{bottom:83px;padding:6px 12px}#menu{z-index:7;width:min(550px,92vw)}#menu h2{margin-top:14px}#menu button{display:inline-flex;width:auto;margin:3px;font-size:17px}#menu input{font:16px B;width:130px;padding:7px;border-radius:5px}#menu p{margin:6px 0}#toast{z-index:9}canvas:focus{outline:none}#roster{max-height:25vh;overflow:auto} @media(max-width:760px){#stock{font-size:12px;top:55px;right:10px}header button{font-size:15px;padding:0 7px}#info{bottom:80px}#keys{display:none}}`
  st.textContent+=`
+ #menu[data-page=routes]{width:min(540px,94vw)}
+ .voyage{background:#214044;border:1px solid #4c7375;border-radius:12px;padding:12px 14px;margin:10px 0}
+ .voyage strong{font:22px C;text-transform:capitalize}
+ .voyage small{display:block;margin:6px 0 10px;color:#cce3df;font-size:14px}
+ .voyage div{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+ #menu .voyage button{width:auto;min-width:37px;margin:0;padding:6px 10px;font:17px C}
+ #menu .voyage button[aria-pressed=true]{background:#ffc76a;color:#182e34}
+ #menu .voyage button:last-child{margin-left:auto}
+ .voyage progress{width:100%;height:9px;accent-color:#61dabe;display:block;margin:6px 0}
  #menu[data-page=build]{width:min(650px,94vw);background:linear-gradient(135deg,#193739,#102128);padding:26px}
  #menu[data-page=build]>button:first-of-type{float:right;margin-top:-7px}
  #menu[data-page=build] h2{font:29px C;margin:18px 0 4px}
@@ -765,6 +774,48 @@ const clouds=group(s),heavens=group(s)
  return}
  if(which==='routes'){
  let c=snap.crew
+ if(c.known.includes(1)){
+ line('Sailing routes','h2')
+ line('Claim an ore island by building there. A cargo boat costs six wood. Smaller loads sail faster. Full boats carry more per crossing.')
+ if(me?.[7]===1)btn(extra.kit.sail?'Lower sail':'Raise sail',()=>{send('action',{action:'sail'});openPanel('')})
+ for(let a of world.islands.filter(a=>c.owned.includes(a.id)&&!c.routes.some(r=>r.target===a.id))){
+ btn('Send sailboat · '+world.resources[a.tier]+' #'+a.id,()=>{send('charter',{n:a.id});openPanel('')})}
+ const sailing=document.createElement('div');el.append(sailing)
+ ferryPanel()
+ const refresh=el.refreshFerries
+ const cards=[]
+ let prior=''
+ el.refreshFerries=()=>{
+ refresh()
+ const key=JSON.stringify([snap.crew.routes,snap.crew.wharves])
+ if(prior===key)return
+ prior=key
+ while(cards.length>snap.crew.routes.length)cards.pop().box.remove()
+ for(const [i,r] of snap.crew.routes.entries()){
+ let card=cards[i]
+ if(!card){
+ const box=document.createElement('section')
+ box.className='voyage'
+ box.innerHTML='<strong></strong><progress max="8" aria-label="Ore aboard"></progress><small></small><div>Trip limit</div>'
+ const [title,bar,detail,controls]=box.children
+ const button=(label,click)=>{
+ const b=document.createElement('button');b.textContent=label;b.onclick=click;controls.append(b);return b}
+ const choices=[1,4,8].map(size=>button(size,()=>send('batch',{n:i,size})))
+ button('Map',()=>{send('destination',{n:snap.crew.routes[i].target});openPanel('')})
+ const pause=button('Pause',()=>send('route',{n:i}))
+ card=cards[i]={box,title,bar,detail,choices,pause}
+ sailing.append(box)}
+ const label=world.resources[world.islands[r.target].tier]+' #'+r.target
+ card.box.dataset.target=r.target
+ card.title.textContent=label+' · '+r.state
+ card.bar.value=r.load
+ card.detail.textContent=(snap.crew.wharves?.[r.target]||0)+' ashore · '+r.load+' aboard · '+r.kg+' kg · '+r.deliveries+(r.deliveries===1?' trip':' trips')+(r.lastRun?' · '+(60*r.lastRun.units/r.lastRun.seconds).toFixed(1)+'/min last trip':'')
+ for(const b of card.choices)b.setAttribute('aria-pressed',Number(b.textContent)===r.batch)
+ card.pause.textContent=r.off?'Resume':'Pause'
+ card.pause.disabled=r.state==='Manual helm'
+ }
+ }
+ el.refreshFerries()}
  if(c.known.includes(5)){
  line('Planetary freight','h2')
  if(!c.operations?.length)line('Fly to a planet and step outside. U installs a drill near a vein. Pilot your ship and open K to send a hauler.')
@@ -772,27 +823,6 @@ const clouds=group(s),heavens=group(s)
  const report=document.createElement('div');report.id='freightReport';el.append(report)
  showFreight(c,report)}
  }
- if(c.known.includes(1)){
- line('Sailing routes','h2')
- line('Build on an ore island to claim it. Each cargo boat costs six wood and delivers up to eight ore per trip.')
- btn(extra.kit.sail?'Lower sail':'Raise sail',()=>{send('action',{action:'sail'});openPanel('')})
- for(let a of world.islands.filter(a=>c.owned.includes(a.id)&&!c.routes.some(r=>r.target===a.id))){
- btn('Send sailboat · '+world.resources[a.tier]+' #'+a.id,()=>{send('charter',{n:a.id});openPanel('')})}
- const sailing=document.createElement('div');el.append(sailing)
- ferryPanel()
- const refresh=el.refreshFerries
- let prev=''
- el.refreshFerries=()=>{
- refresh()
- const state=JSON.stringify([snap.crew.routes,snap.crew.wharves])
- if(state===prev)return
- prev=state;sailing.replaceChildren()
- for(const [i,r] of snap.crew.routes.entries()){
- const b=document.createElement('button')
- b.textContent=(r.off?'Resume':'Pause')+' '+world.resources[world.islands[r.target].tier]+' #'+r.target+' · '+(snap.crew.wharves?.[r.target]||0)+' ashore · '+r.load+' aboard · '+r.deliveries+' trips'
- b.onclick=()=>{send('route',{n:i});openPanel('')};sailing.append(b)}
- }
- el.refreshFerries()}
  btn('Fish · Q',()=>{send('fish');openPanel('')});btn('Forage for food',()=>{send('forage');openPanel('')});return}
  if(which==='scenarios'){
  btn(hints?'Hide hints':'Show hints',()=>{hints=!hints;openPanel('')});line('Choose a scenario','h2')
@@ -1054,13 +1084,16 @@ const clouds=group(s),heavens=group(s)
  for(const current of snap.ships){
  const i=current.crew+':'+current.id,row=sample(['s'+i,null,0,current.x,0,current.z,current.r,0])
  const r={...current,x:row[3],z:row[5],r:row[6]}
- const deckY=.29+.12*X(tide*1.4+r.x*.36)
+ const deckY=.29-(r.draft||0)+.12*X(tide*1.4+r.x*.36)
  draw('ship'+i,1,r.x,deckY,r.z,-r.r).userData.vehicle=r
  if(r.deck){
  const b=snap.deckPlans?.find(q=>q.crew===r.crew&&q.id===r.deck)
  if(b)drawRover('deck'+i,b,r.x-X(r.r)*.61,deckY+.48,r.z+Z(r.r)*.61,r.r).scale.setScalar(Math.min(.72,1.29/b.design.radius))
  }
- if(r.load)draw('cargo'+i,32,r.x,.71,r.z,-r.r).scale.setScalar(1.8)}
+ for(let n=0;n<r.load;n++){
+ const side=n%2?.59:-.59,along=.64+Math.floor(n%4/2)*.67
+ draw('cargo'+i+':'+n,32,r.x+side*Z(r.r)-along*X(r.r),deckY+.38+Math.floor(n/4)*.23,r.z+side*X(r.r)+along*Z(r.r),-r.r).scale.setScalar(.94)
+ }}
  for(let i=0;i<Math.min(24,c.jobs[1]+c.jobs[3]);i++){
  let a=world.islands[c.id],farm=c.built.find(b=>b.k===3)||a,guard=i>=c.jobs[1],q=i*2.4+snap.t*(guard?.19:.38),xx=(guard?a:farm).x+X(q)*(guard?18:2),zz=(guard?a:farm).z+Z(q)*(guard?18:2)
  if(dist(a)<120)draw('post'+i,0,xx,beachHeight(a,xx,zz),zz,-q)}
