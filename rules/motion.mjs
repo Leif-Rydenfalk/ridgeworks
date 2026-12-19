@@ -29,10 +29,11 @@ export function ocean(x,z,t){
 }
 export function integrate(p,dt,t,ground,heading){
  const boat=p.mode===1||p.mode===2
- const surface=ocean(p.x,p.z,t),dx=Math.sin(heading),dz=-Math.cos(heading)
+ // The summed wave amplitudes are bounded by 0.258 m.
+ const surface=!boat&&ground>.26?ground:ocean(p.x,p.z,t)
  const level=Math.max(ground,surface)
- const forward=p.vx*dx+p.vz*dz,side=p.vz*dx-p.vx*dz
  if(boat){
+ const dx=Math.sin(heading),dz=-Math.cos(heading),side=p.vz*dx-p.vx*dz
  // Four buoyancy samples, coupled with damped pitch and roll around the hull center.
  const wave=(length,beam)=>ocean(p.x+dx*length-dz*beam,p.z+dz*length+dx*beam,t)
  let a=wave(1.65,1),b=wave(1.65,-1),c=wave(-1.65,1),d=wave(-1.65,-1)

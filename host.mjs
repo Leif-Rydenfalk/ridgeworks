@@ -123,7 +123,7 @@ function nearby(p){
  let d=Math.sqrt((p.x-a.x)**2+(p.z-a.z)**2)-a.radius
  if(d<first){next=first;first=d;node=a}else if(d<next)next=d
  }
- nearestCache.set(p,{node,x:p.x,z:p.z,safe2:Math.min(25,(next-first)**2/4)})
+ nearestCache.set(p,{node,x:p.x,z:p.z,safe2:(next-first)**2/4})
  return node
 }
 function tell(p,text){if(peers.get(p.id)?.open)peers.get(p.id).send(JSON.stringify({notice:text}))}
@@ -136,7 +136,14 @@ function elect(c){
 }
 function spawn(p){p.approach=null;releaseHull(p);lower(p);let a=islands[p.crew];Object.assign(p,{x:a.x,y:beachHeight(a,a.x,a.z-a.radius+5),z:a.z-a.radius+5,hp:100,vx:0,vz:0,vy:0,omega:0,spin:0,roll:0,pitch:0,mode:0,face:0,keys:'',next:t,hunger:0})}
 function player(crew){
- let id=++serial,p={id,awake:false,crew,name:'Builder '+id,work:0};equip(p);players.set(id,p);spawn(p);if(personal&&crew===0){p.awake=true;p.x=-.45;p.z=islands[0].z-31.3;p.y=1.34;p.face=1.8;if(personalKit)Object.assign(p,personalKit)}elect(crews[crew]);return p
+ // Allocate frequently accessed physics and replication fields together.
+ let id=++serial,p={id,awake:false,crew,name:'Builder '+id,work:0,
+ x:0,y:0,z:0,vx:0,vy:0,vz:0,face:0,bearing:null,omega:0,spin:0,pitch:0,roll:0,
+ kit:null,mode:0,keys:'',last:-Infinity,next:0,hp:100,hunger:0,energy:100,
+ water:0,rations:0,shielding:0,heading:null,chute:false,rest:0,pin:null,partner:-1,goal:-1,
+ hull:null,approach:null,space:false,hiddenUntil:0,patches:false,sent:null,previous:null,
+ region:null,zone:null,farSent:null,farAt:undefined,privateAt:undefined}
+ equip(p);players.set(id,p);spawn(p);if(personal&&crew===0){p.awake=true;p.x=-.45;p.z=islands[0].z-31.3;p.y=1.34;p.face=1.8;if(personalKit)Object.assign(p,personalKit)}elect(crews[crew]);return p
 }
 function lower(p){
  if(!p.carry)return
@@ -148,9 +155,12 @@ function leave(p){
  releaseHull(p);lower(p);remember(p);players.delete(p.id);peers.delete(p.id);let c=crews[p.crew];delete c.votes[p.id];elect(c)}
 function act(p,m){
  if(!m||typeof m!=='object')return
- let c=crews[p.crew],a=nearby(p),near=distance(a,p)<a.radius+4&&p.y<6,arg=Number.isInteger(m.n)?m.n:-1
  if(m.op==='wake'){p.awake=true;return}
  if(!p.awake&&m.op!=='name'&&m.op!=='join')return
+ if(m.op==='move'){
+ if(Number.isFinite(m.yaw))p.face=m.yaw%(Math.PI*2)
+ p.keys=typeof m.keys==='string'?m.keys.slice(0,14):'';p.last=t;return}
+ let c=crews[p.crew],a=nearby(p),near=distance(a,p)<a.radius+4&&p.y<6,arg=Number.isInteger(m.n)?m.n:-1
  if(m.op==='destination'){
  if(!islands[arg])return
  const {x,z,tier}=islands[arg]
@@ -172,9 +182,6 @@ function act(p,m){
  b.switchOn=!b.switchOn
  return tell(p,b.switchOn?'Switch on':'Switch off')
  }
- if(m.op==='move'){
- if(Number.isFinite(m.yaw))p.face=m.yaw%(Math.PI*2)
- p.keys=typeof m.keys==='string'?m.keys.slice(0,14):'';p.last=t;return}
  if(m.op==='name'){p.name=String(m.name).replace(/[^ a-z0-9_-]/gi,'').trim().slice(0,18)||p.name;return}
  if(m.op==='vote'){if(players.get(arg)?.crew===c.id)c.votes[p.id]=arg;elect(c);return}
  if(m.op==='join'&&crews[arg]&&arg!==p.crew){let old=p.crew;p.crew=arg;p.work=0;equip(p);delete crews[old].votes[p.id];elect(crews[old]);spawn(p);elect(crews[arg]);return}
@@ -412,13 +419,14 @@ function step(dt){
  heading%=2*Math.PI;side=0
  }
  let sx=Math.sin(heading),cz=Math.cos(heading),gain=dt*(p.mode?p.kit.drift?.15:1.65:9)
- let sea=flow(p.x,p.z)
  if(motion.wind){
+ const sea=flow(p.x,p.z)
  if(p.mode===1&&!p.kit.drift)speed=p.kit.sail?Math.max(2,sailing({...sea,cx:0,cz:0},sx*Math.sign(f),-cz*Math.sign(f))):3
  let trim=p.kit.sail?(p.mode===1&&f?0:.35):.04
  p.vx+=(sea.cx+sea.wx*trim)*gain;p.vz+=(sea.cz+sea.wz*trim)*gain}
- p.vx+=((f*sx+side*cz)*speed/Math.max(1,Math.hypot(f,side))-p.vx)*gain
- p.vz+=((-f*cz+side*sx)*speed/Math.max(1,Math.hypot(f,side))-p.vz)*gain
+ const stride=speed/Math.max(1,Math.sqrt(f*f+side*side))
+ p.vx+=((f*sx+side*cz)*stride-p.vx)*gain
+ p.vz+=((-f*cz+side*sx)*stride-p.vz)*gain
  p.x=clamp(p.x+p.vx*dt,-810,810);p.z=clamp(p.z+p.vz*dt,-810,810)
  p.bearing=heading
  let ground=beachHeight(a,p.x,p.z)
@@ -545,7 +553,7 @@ function orbitCommand(p,m){
  }
 }
 const tickHz=personal?240:120, motionHz=personal?120:60
-let counter=0,privateAt=0,seatsChanged=false
+let counter=0,seatsChanged=false
 // Reuse each socket's delivered sector baseline. New arrivals get a full row at the next world update.
 // Worker and vessel motion share the player clock between settlement updates.
 function actorSample(region){
@@ -562,7 +570,10 @@ function actorSample(region){
  return {workers,ships,mobs,haulers}
 }
 function motionOnly(){
- const cache=new Map()
+ const cache=new Map(),current=new Map()
+ // Overlapping sectors share immutable rows for this instant, even when
+ // their recipients have different previous snapshots.
+ for(const q of players.values())if(!q.space)current.set(q.id,landRow(q))
  for(const [id,sock] of peers){
  const p=players.get(id)
  if(p.space||!p.sent||sock.bufferedAmount>64000)continue
@@ -571,14 +582,14 @@ function motionOnly(){
  if(!packet){
  const rows=[]
  for(const prior of p.sent){
- const q=players.get(prior[0])
- if(q&&!q.space)rows.push(landRow(q))}
+ const row=current.get(prior[0])
+ if(row)rows.push(row)}
  const actors=actorSample(p.region)
  const details=actors.haulers.length||actors.workers.length||actors.ships.length||actors.mobs.length?JSON.stringify(actors):''
- packet={rows,details}
+ packet={rows,details,actors}
  cache.set(p.sent,packet)}
  const kind=p.patches?'patch':'full'
- packet[kind]??=binaryFrame((p.patches&&motionPatch(packet.rows,p.sent,t,packet.details))||packMotion(packet.rows,JSON.stringify({t})))
+ packet[kind]??=binaryFrame((p.patches&&motionPatch(packet.rows,p.sent,t,packet.details))||packMotion(packet.rows,JSON.stringify({t,...packet.actors})))
  if(sock.sendFrame(packet[kind]))p.sent=packet.rows
  }}
 function landRow(x){
@@ -608,6 +619,9 @@ function broadcast(){
  }))
  const crewView=crews.map(({hands,routes,hulls,...c})=>({...c,belt:belt[c.id],operations:operations[c.id],owned:islands.filter(a=>a.owner===c.id&&a.tier).map(a=>a.id),routes:routes.map(({target,load,off,deliveries,ferry})=>({target,load,off,deliveries,ferry}))}))
  const serialize=JSON.stringify
+ const crewText=crewView.map(v=>serialize(v)),memberText=rosters.map(v=>serialize(v))
+ const ranks=serialize(ranking),decks=serialize(deckPlans)
+ const regional=new Map()
  for(let r of rocks)if(!r.left&&r.t<t&&!pilots.some(p=>p.hold.includes(rocks.indexOf(r))))r.left=30
  const landRows=land.map(landRow)
  const vessels=yards.flatMap(y=>y.ships)
@@ -622,19 +636,35 @@ function broadcast(){
  let p=players.get(id),c=crews[p.crew],key=p.space?'orbit'+p.crew:[p.crew,Math.floor(p.x/55),Math.floor(p.z/55)].join(',')
  if(!packets.has(key)){
  let region=pos((Math.floor(p.x/55)+.5)*55,(Math.floor(p.z/55)+.5)*55)
- let data=p.space?{fleet,t,surface,yard:yardViews[c.id],remaining:rocks.map(r=>r.left),crystal:c.stock[4]}:{t,deckPlans,rovers:rovers.filter(b=>players.has(b.driver)&&distance(region,players.get(b.driver))<300),parked:parked.filter(b=>b.crew===c.id||distance(region,b)<215),...actorSample(region),sites:sites.filter(q=>distance(region,q)<180),built:bases.filter(q=>distance(region,players.get(q.lifted)??q)<200),crew:crewView[c.id],ranking,people:landRows.filter(x=>(x[3]-region.x)**2+(x[5]-region.z)**2<255**2),shots:shots.filter(m=>distance(region,m)<200).map(m=>[m.x,m.y,m.z]),local:islands.filter(a=>distance(region,a)<205).map(a=>[a.id,a.ore,a.owner,a.empty]),members:rosters[c.id]}
- // Only omit unchanged fields from a baseline this socket actually received.
- // Reliable ordered messages let idle sectors reuse the previous state after a skipped tick.
- const state={},variants=new Map(),near=[],far=[]
- if(!p.space){
- data.names={}
- for(let row of data.people){
- if((row[3]-region.x)**2+(row[5]-region.z)**2<130**2){near.push(row);data.names[row[0]]=row[1]}
- else far.push(row)}
- delete data.people
- for(let field of ['names','parked','deckPlans','rovers','built','crew','ranking','members','local','sites']){
- state[field]=serialize(data[field]);delete data[field]}}
- packets.set(key,{region,state,variants,near,far,distant:new Map(),motion:serialize(data)})
+ if(p.space){
+ packets.set(key,{motion:serialize({fleet,t,surface,yard:yardViews[c.id],remaining:rocks.map(r=>r.left),crystal:c.stock[4]})})
+ }else{
+ // The sector owns positions and labels. Crew stock, members and parking
+ // permissions must stay separate even for two people standing together.
+ const cell=region.x*2048+region.z
+ let area=regional.get(cell)
+ if(!area){
+ const near=[],far=[],names={}
+ for(const row of landRows){
+ const d=(row[3]-region.x)**2+(row[5]-region.z)**2
+ if(d<130**2){near.push(row);names[row[0]]=row[1]}
+ else if(d<255**2)far.push(row)
+ }
+ const shared={
+ names:serialize(names),
+ rovers:serialize(rovers.filter(b=>players.has(b.driver)&&distance(region,players.get(b.driver))<300)),
+ sites:serialize(sites.filter(q=>distance(region,q)<180)),
+ built:serialize(bases.filter(q=>distance(region,players.get(q.lifted)??q)<200)),
+ local:serialize(islands.filter(a=>(a.x-region.x)**2+(a.z-region.z)**2<205**2).map(a=>[a.id,a.ore,a.owner,a.empty]))
+ }
+ const motion=serialize({t,...actorSample(region),shots:shots.filter(m=>distance(region,m)<200).map(m=>[m.x,m.y,m.z])})
+ area={shared,region,near,far,motion,distant:new Map()}
+ regional.set(cell,area)
+ }
+ const state={...area.shared,crew:crewText[c.id],members:memberText[c.id],ranking:ranks,deckPlans:decks,
+ parked:serialize(parked.filter(b=>b.crew===c.id||distance(region,b)<215))}
+ packets.set(key,{...area,state,variants:new Map()})
+ }
  }
  if(p.space){
  p.seenDesigns??=new Map()
@@ -646,8 +676,13 @@ function broadcast(){
  if(p.space)sock.send(packet.motion)
  else{
  const changed=Object.keys(packet.state).filter(field=>p.previous?.[field]!==packet.state[field])
- let refresh=p.zone!==key||p.farAt===undefined||t-p.farAt>=.49
- const base=p.patches?p.sent:null
+ // Spread the 2 Hz updates over five settlement ticks. Everyone in one
+ // crew shares a distant baseline, while private inventories alternate.
+ const period=Math.floor((counter+tickHz/10*(c.id%5))/(tickHz/2))
+ let refresh=p.zone!==key||p.farAt!==period
+ // A first patch includes a binary distant roster. Legacy clients
+ // need that roster in JSON even when both have no prior rows.
+ const base=p.patches?p.sent:undefined
  if(!packet.variants.has(base))packet.variants.set(base,new Map())
  const variants=packet.variants.get(base)
  const variant=changed.join()+(refresh?'*':'')
@@ -671,9 +706,12 @@ function broadcast(){
  if(!item.frames.has(distant))item.frames.set(distant,binaryFrame(distant?withDistant(item.movement,distant):item.movement))
  if(!sock.sendFrame(item.frames.get(distant)))continue
  if(refresh&&p.patches)p.farSent=packet.far
- p.region=packet.region;p.sent=packet.near;p.previous=packet.state;p.zone=key;if(refresh)p.farAt=t
+ p.region=packet.region;p.sent=packet.near;p.previous=packet.state;p.zone=key;if(refresh)p.farAt=period
  }
- if(!p.space&&counter>=privateAt)sock.send(JSON.stringify({private:{...privateState(p,beachHeight(nearby(p),p.x,p.z)),flow:flow(p.x,p.z)}}))
+ const privatePeriod=Math.floor((counter+tickHz/10*(id%5))/(tickHz/2))
+ if(!p.space&&p.privateAt!==privatePeriod){
+ if(sock.send(JSON.stringify({private:{...privateState(p,beachHeight(nearby(p),p.x,p.z)),flow:flow(p.x,p.z)}})))p.privateAt=privatePeriod
+ }
  }
 }
 
@@ -860,7 +898,7 @@ function pulse(){
  if(now>=deadline){deadline=now+period;if(timings)timings.overruns++}
  const afterStep=timings?performance.now():0
  if(seatsChanged){seatsChanged=false;full=true}
- if(full){broadcast();if(counter>=privateAt)privateAt=counter+tickHz/2}
+ if(full)broadcast()
  else if(move)motionOnly()
  if(timings){
  timings.physics+=afterStep-now

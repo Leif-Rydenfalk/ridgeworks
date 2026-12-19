@@ -29,19 +29,21 @@ async function until(fn,label){
  for(let i=0;i<480;i++){if(fn())return;await pause(25)}
  throw Error('Timed out waiting for '+label)
 }
-async function connect(){
- let ws=new WebSocket(origin.replace('http','ws')+(process.env.RIDGE_LEGACY?'/mp':'/mp?patch'),{headers:{Origin:origin}})
+async function connect(legacy=!!process.env.RIDGE_LEGACY){
+ let ws=new WebSocket(origin.replace('http','ws')+(legacy?'/mp':'/mp?patch'),{headers:{Origin:origin}})
  let c={ws,deltas:0,frames:0,bytes:0,gaps:[],send:(op,data={})=>ws.send(JSON.stringify({op,...data}))}
  ws.binaryType='arraybuffer';clients.push(c)
  ws.onmessage=({data})=>{
  const d=typeof data==='string'?JSON.parse(data):unpackMotion(data,c.snap)
- if(d.id){c.id=d.id;c.rocks=d.rocks}
+ if(d.id){c.id=d.id;c.rocks=d.rocks;c.motionHz=d.motionHz}
+ if(d.private)c.inventory=(c.inventory||0)+1
  if(Number.isInteger(d.route))c.route=d.route
  if(d.correct)c.correction=d.correct
  if(Number.isInteger(d.payload))c.load=d.payload
  if(d.impulse)c.impulse=d.impulse
  if(d.design){c.designs??=new Map();c.designs.set(d.design,d)}
  if(d.people||d.fleet){
+ if(d.people&&!c.snap)c.initial=d
  let now=performance.now()
  if(c.time)c.gaps.push(now-c.time)
  if(d.people&&d.crew===c.snap?.crew)c.deltas++
@@ -80,6 +82,15 @@ try{
  assert.equal(back.snap.crew.stock[0],2)
  assert.ok(back.snap.local.find(q=>q[0]===0)[3][1]>back.snap.t)
  console.log('PASS restart restores shared buildings, harvest cooldowns and inventory')
+ back.send('join',{n:2})
+ await until(()=>back.snap.crew.id===2,'distant player')
+ const [modern,legacy]=await Promise.all([connect(false),connect(true)])
+ await until(()=>modern.initial&&legacy.initial,'mixed first packets')
+ for(const c of [modern,legacy]){
+ assert.ok(c.initial.far.some(p=>p[0]===back.id),'distant player present on first packet')
+ assert.equal(c.initial.crew.id,0)
+ }
+ console.log('PASS simultaneous legacy and binary distant rosters')
  await stop();await start('midgame')
  const pilot=await connect(),mate=await connect()
  await until(()=>pilot.snap&&mate.snap,'midgame')
@@ -253,17 +264,41 @@ try{
  const c=await connect();c.team=(i+j)%8;c.send('join',{n:c.team});c.send('wake')
  }))
  await until(()=>clients.every(c=>c.snap?.crew.id===c.team&&c.snap.people.some(p=>p[0]===c.id&&p[10])),'awake on assigned island')
- for(let c of clients){c.frames=c.bytes=0;c.gaps=[];c.time=0}
+ const self=c=>c.snap.people.find(p=>p[0]===c.id)
+ for(let c of clients){
+ c.frames=c.bytes=c.deltas=c.inventory=0;c.gaps=[];c.time=0;c.start=self(c)
+ }
  const begin=performance.now(),iterations=Number(process.env.RIDGE_STEPS||30)
  assert.ok(Number.isInteger(iterations)&&iterations>=30)
- for(let i=0;i<iterations;i++){
- for(let c of clients)c.send('move',{keys:'w',yaw:i*.05+(process.env.RIDGE_SPREAD?c.id%30*.14:0)})
- await pause(100)}
+ const rate=Number(process.env.RIDGE_INPUT_HZ||10)
+ assert.ok(Number.isInteger(rate)&&rate>=10&&rate<=60)
+ const commands=Math.round(iterations*rate/10)
+ let deadline=begin
+ for(let i=0;i<commands;i++){
+ for(let c of clients)c.send('move',{keys:'w',yaw:i*.5/rate+(process.env.RIDGE_SPREAD?c.id%30*.14:0)})
+ if(rate===10)await pause(100)
+ else{
+ deadline=Math.max(performance.now(),deadline+1000/rate)
+ await pause(Math.max(1,deadline-performance.now()))
+ }
+ if(i===Math.floor(commands/2))for(const c of clients)c.mid=self(c)
+ }
  const elapsed=(performance.now()-begin)/1000
  const gaps=clients.flatMap(c=>c.gaps).sort((a,b)=>a-b)
  const slowest=Math.min(...clients.map(c=>c.frames))
- assert.ok(clients.every(c=>c.snap.people.some(p=>p[0]===c.id&&Number.isFinite(p[6])&&(iterations!==30||p[6]>0.5))),'all clients turned')
+ for(const c of clients){
+ const end=self(c)
+ assert.ok(Math.hypot(c.mid[3]-c.start[3],c.mid[5]-c.start[5])>1||
+ Math.hypot(end[3]-c.mid[3],end[5]-c.mid[5])>1,'player moved')
+ assert.ok(Number.isFinite(end[6])&&Math.abs(c.mid[6]-end[6])>.1,'player turned during second half')
+ }
  assert.ok(clients.every(c=>c.deltas>0&&c.snap.crew.id===c.team&&c.snap.local.length),'delta baselines retained')
- assert.ok(slowest>=20&&clients.every(c=>c.ws.readyState===1))
- console.log('PASS',count,'loopback sockets,',elapsed.toFixed(2),'s, minimum snapshots',slowest,'p95 gap',Math.round(gaps[Math.floor(gaps.length*.95)]),'ms, p99',Math.round(gaps[Math.floor(gaps.length*.99)]),'ms, total snapshot KiB/s',Math.round(clients.reduce((n,c)=>n+c.bytes,0)/elapsed/1024))
+ for(const c of clients){
+ assert.ok(c.inventory>=2,'private inventory continues updating')
+ assert.ok(c.snap.members.every(([id])=>clients.some(q=>q.team===c.team&&q.id===id)),'crew roster isolated')
+ assert.equal(new Set(c.snap.people.map(p=>p[0])).size,c.snap.people.length,'no duplicate near and distant rows')
+ }
+ assert.ok(slowest/elapsed>=10&&clients.every(c=>c.ws.readyState===1),'sustained at least ten updates/s per client')
+ console.log('Movement commands per client per second',(commands/elapsed).toFixed(1),'requested',rate)
+ console.log('PASS',count,'loopback sockets,',elapsed.toFixed(2),'s, minimum snapshots',slowest,'minimum updates/s',(slowest/elapsed).toFixed(1),'target',clients[0].motionHz,'p95 gap',Math.round(gaps[Math.floor(gaps.length*.95)]),'ms, p99',Math.round(gaps[Math.floor(gaps.length*.99)]),'ms, total snapshot KiB/s',Math.round(clients.reduce((n,c)=>n+c.bytes,0)/elapsed/1024))
 }finally{await stop()}

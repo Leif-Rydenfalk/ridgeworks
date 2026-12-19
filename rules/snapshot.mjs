@@ -69,7 +69,8 @@ function readPatch(view,count,previous,far){
  for(let i=0;i<count;i++){
  const mask=view.getUint8(pos++),row=previous.people[i]
  if(!mask){people[i]=row;continue}
- const b=people[i]=row.slice()
+ // Build the new pose directly, keeping previous rows immutable for interpolation.
+ const b=people[i]=[row[0],row[1],row[2],row[3],row[4],row[5],row[6],row[7],row[8],row[9],row[10],row[11],row[12],row[13]]
  if(mask&1){
  b[3]=(Math.round(row[3]*1000)+view.getInt16(pos,true))/1000
  b[5]=(Math.round(row[5]*1000)+view.getInt16(pos+2,true))/1000;pos+=4}
@@ -102,7 +103,7 @@ function appendDistant(d,previous,far){
  if(d.far?.length){
  if(d.far!==previous?.far||d.names!==previous?.names||!d.visibleFar)
  d.visibleFar=d.far.filter(row=>!Object.hasOwn(d.names,row[0]))
- d.people=d.people.concat(d.visibleFar)
+ d.people.push(...d.visibleFar)
  }
  return d
 }
@@ -128,7 +129,8 @@ function unpackRows(view,previous,far){
  return appendDistant(d,previous,far)
 }
 
-// Render hulls, riders and camera on one clock. Hold the last sample on stalls.
+// Render hulls, riders and camera on one clock. Bridge brief packet gaps
+// visually, without ever advancing the server's collision or gathering state.
 export function motionBuffer(hz){
  const frames=[]
  let offset,shown=-Infinity
@@ -138,7 +140,8 @@ export function motionBuffer(hz){
  if(!prior||d.t<=prior.t||d.t-prior.t>.25||Math.abs(lag-offset)>.25){
  frames.length=0;offset=lag;shown=-Infinity
  }else offset=Math.min(lag,offset+.00008)
- const rows=new Map(d.people.map(row=>[row[0],row]))
+ const rows=new Map()
+ for(const row of d.people)rows.set(row[0],row)
  for(const row of d.haulers||[])rows.set(row[0],row)
  for(const w of d.workers||[])rows.set('w'+w.id,['w'+w.id,null,0,w.x,w.y,w.z,w.r,0])
  for(const w of d.ships||[])rows.set('s'+w.crew+':'+w.id,['s'+w.crew+':'+w.id,null,0,w.x,0,w.z,w.r,0])
@@ -148,19 +151,24 @@ export function motionBuffer(hz){
  },
  sample(now){
  const last=frames.at(-1)
- shown=Math.max(shown,Math.min(last.t,now*.001-offset-2/hz))
+ shown=Math.max(shown,Math.min(last.t+.05,now*.001-offset-2/hz))
  while(frames.length>2&&frames[1].t<=shown)frames.shift()
  const [a,b]=frames
- const f=b?Math.max(0,Math.min(1,(shown-a.t)/(b.t-a.t))):0
+ const span=b?b.t-a.t:0
+ const f=b?Math.max(0,(shown-a.t)/span):0
  return row=>{
  const key=row[0],u=a.rows.get(key),v=b?.rows.get(key)
  if(!u||!v||u[7]!==row[7]||v[7]!==row[7]||u[2]!==row[2]||v[2]!==row[2]||
  Math.hypot(u[3]-row[3],u[4]-row[4],u[5]-row[5])>12)return row
+ if(u===v||f===1)return v
+ // Never project a roster change, a distant refresh or a launch jump.
+ if(f>1&&(span>.08||row[10]===false||row[7]===4||
+ Math.hypot(v[3]-u[3],v[4]-u[4],v[5]-u[5])>span*(row[7]===3?85:row[7]?45:18)))return v
  const r=row.slice()
  for(let j of row.length===8?[3,4,5,6]:[3,4,5,6,11,12,13]){
  let diff=v[j]-u[j]
  if(j>=6&&Math.abs(diff)>Math.PI)diff=Math.atan2(Math.sin(diff),Math.cos(diff))
- r[j]=u[j]+diff*f}
+ r[j]=f>1&&j>=6&&Math.abs(diff)>span*4?v[j]:u[j]+diff*f}
  return r
  }
  }

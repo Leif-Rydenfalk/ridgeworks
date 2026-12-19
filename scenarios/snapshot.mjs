@@ -73,4 +73,26 @@ for(const hz of [30,60,120]){
  history.push({t:3,people:[jump]},3000)
  assert.equal(history.sample(3000)(jump)[3],700)
  console.log('PASS',hz,'Hz movement on 120 Hz display with 11 ms jitter, worst step error',worst.toFixed(5),'m')
+ const gap=motionBuffer(hz),pose=t=>[1,'Pilot',0,t*12,.42,-10,0,2,100,0,true,0,0,0]
+ const prior=pose(1-1/hz),current=pose(1)
+ for(const t of [1-1/hz,1])gap.push({t,people:[pose(t)],workers:[{id:'crew',x:5*t,y:1,z:0,r:0}]},1000*t)
+ for(const ms of [10,30,50,80,100]){
+ const at=gap.sample(1000+2000/hz+ms)
+ const time=1+Math.min(.05,ms/1000)
+ assert.ok(Math.abs(at(current)[3]-time*12)<.0001)
+ assert.ok(Math.abs(at(['wcrew',null,0,5,1,0,0,0])[3]-time*5)<.0001)
+ }
+ assert.equal(current[3],12)
+ const back=pose(1.12)
+ gap.push({t:1.12,people:[back]},1120)
+ assert.ok(gap.sample(1120)(back)[3]>=12.6-1e-7)
+ for(const change of [{7:0},{2:3},{3:14},{6:Math.PI}]){
+ const transition=motionBuffer(hz),next=Object.assign(pose(1),change)
+ transition.push({t:1-1/hz,people:[prior]},1000-1000/hz)
+ transition.push({t:1,people:[next]},1000)
+ const end=transition.sample(1200)(next)
+ if(change[6])assert.equal(end[6],Math.PI)
+ else assert.equal(end[3],next[3])
+ }
+ console.log('PASS',hz,'Hz brief stall, bounded coasting, worker motion, crew and seat transitions')
 }
