@@ -1,11 +1,11 @@
 import {depot,loadSize,setHauling} from './rover.mjs'
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z)
 
-export function parking(a,height,crews,except){
+export function parking(a,height,crews,except,radius=except?.design.radius||2){
  const site=depot(a)
  for(let ring of [6,8,4])for(let i=0;i<24;i++){
  const angle=i*Math.PI/12,x=site.x+ring*Math.cos(angle),z=site.z+ring*Math.sin(angle),y=height(a,x,z)
- if(y<1||crews.some(c=>[...c.built,...c.hulls,...c.sites].some(o=>o!==except&&!o.atSea&&distance(o,{x,z})<3)))continue
+ if(y<1||crews.some(c=>[...c.built,...c.hulls,...c.sites].some(o=>o!==except&&!o.atSea&&distance(o,{x,z})<3+Math.max(0,radius-2)+Math.max(0,(o.design?.radius||2)-2))))continue
  return {x,y,z,r:Math.PI}
  }
 }

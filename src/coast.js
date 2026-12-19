@@ -303,14 +303,17 @@ const clouds=group(s),heavens=group(s)
  if(g)s.remove(g)
  g=group(s);models.set(id,g);g.k=signature;g.axles=[]
  const frame=group(g)
- for(const [a,h,d,k,,ch] of b.design.cells){
- const u=a*.7,w=d*.7
+ const [cx,base,cz]=b.design.origin
+ const top=Math.max(...b.design.cells.map(row=>row[1]-base))
+ for(const [a,yCell,d,k,dir] of b.design.cells){
+ const u=(a-cx)*.7,w=(d-cz)*.7,h=yCell-base
  if(k===4){
  const axle=group(g,u,.43,w),wheel=group(axle)
  cyl(wheel,0x213042,0,0,0,.434,.54,1,18).rotation.z=pi/2
  cyl(wheel,0xff9a34,0,0,0,.27,.57).rotation.z=pi/2
  box(wheel,0x273c4b,0,0,0,.59,.11,.42)
- const spring=group(g,u*.5,.47,w)
+ const spring=group(g,u+(dir===1?-.7:.7),.47,w)
+ spring.visible=b.design.contacts.some(([x,z,mode])=>x===a-cx&&z===d-cz&&mode>0)
  for(let i=0;i<6;i++)cyl(spring,0xffc23f,0,i*.11,0,.2,.055)
  g.axles.push({axle,wheel,spring,u,w})
  }else if(k!==15){
@@ -320,15 +323,15 @@ const clouds=group(s),heavens=group(s)
  }}
  batch(frame)
  g.beacon=group(g)
- cyl(g.beacon,0x2efcc3,0,2.31,0,.14,.23)
+ cyl(g.beacon,0x2efcc3,0,top*.7+.91,0,.14,.23)
  g.cargo=group(g)
- for(let i=0;i<4;i++)box(g.cargo,0xab632b,(i%2-.5)*.32,1.64+Math.floor(i/2)*.34,.7,.31,.31,.56)
+ for(let i=0;i<b.design.contacts.length;i++)box(g.cargo,0xab632b,(i%2-.5)*.32,top*.7+.94+Math.floor(i/4)*.34,.42+Math.floor(i%4/2)*.34,.31,.31,.56)
  }
  const island=world.islands[b.island],dx=x-g.position.x,dz=z-g.position.z
  g.position.set(x,y,z);g.rotation.set(pitch,-r,roll,'YXZ')
  for(const {axle,wheel,spring,u,w} of g.axles){
  const h=b.atSea?y:beachHeight(island,x+u*Z(r)-w*X(r),z+u*X(r)+w*Z(r))
- axle.position.y=clamp(.43+h-y-u*roll+w*pitch,.18,.73)
+ axle.position.y=clamp(.43+h-y-(u-b.design.mx)*roll+(w-b.design.mz)*pitch,.18,.73)
  if(!b.atSea)wheel.rotation.x+=(dz*Z(r)-dx*X(r))/.434
  spring.position.y=axle.position.y;spring.scale.y=(1.13-axle.position.y)/.7}
  g.beacon.visible=!!b.hauling
@@ -635,7 +638,7 @@ const clouds=group(s),heavens=group(s)
  }
  for(const b of trucks){
  const label=document.createElement('p');label.id='haul'+b.id;el.append(label)
- function describe(q){return 'Rover '+q.id+' · '+(q.job||'Parked')+' · '+loadSize(q)+'/24 · '+(q.delivered||0)+' delivered'}
+ function describe(q){return 'Rover '+q.id+' · '+(q.job||'Parked')+' · '+loadSize(q)+'/'+q.design.capacity+' · '+(q.delivered||0)+' delivered'}
  const control=document.createElement('button');el.append(control)
  label.update=q=>{
  label.textContent=q?describe(q):'Rover '+b.id+' · In use'
@@ -652,13 +655,18 @@ const clouds=group(s),heavens=group(s)
  let plan=trailPlan()
  try{const saved=localStorage.getItem('ridge-workshop-'+(Number(localStorage.getItem('rw-system'))||731)+'_trail')
  if(saved)plan=JSON.parse(saved)}catch{}
- const spec=roverSpec(plan)
- if(spec){
- line(spec.cells.length+' parts · '+spec.mass+' kg · capacity 24. Build on an owned island. E loads timber and ore. Slow down by camp to unload.')
- btn('Build Trail rover · '+spec.wood+' wood + '+spec.iron+' iron',()=>{send('rover',{plan:spec.cells});openPanel('')})}
- else{
- line('Restore the four powered wheels, guided springs and core. Add hull, glass or weights above the frame.')
- btn('Build standard rover · 8 wood + 6 iron',()=>{send('rover',{plan:trailPlan()});openPanel('')})}
+ function designButton(data,name,explain=false){
+ const feedback={},spec=roverSpec(data,feedback)
+ if(!spec){if(explain)line(feedback.reason);return false}
+ line(name+' · '+spec.contacts.length+' wheels · '+spec.mass+' kg · '+spec.capacity+' cargo')
+ btn('Build '+name+' · '+spec.wood+' wood + '+spec.iron+' iron',()=>{send('rover',{plan:spec.cells});openPanel('')})
+ return true}
+ line('Build on your island. E loads timber and ore. Slow down by camp to unload.')
+ if(!designButton(plan,'Trail rover',true))designButton(trailPlan(),'standard rover')
+ let slots=[]
+ try{slots=JSON.parse(localStorage.getItem('rw-plans'))||[]}catch{}
+ for(let i=0;i<3;i++)if(slots[i])designButton(slots[i],'blueprint '+(i+1))
+ line('M opens designs in the lab. K saves a blueprint slot.')
  btn('Edit in suspension lab',()=>goScenario('trail'))
  }else line('Research Workshop to build a rover.')
  btn('Craft a vehicle',()=>openPanel('craft'));return}
@@ -996,7 +1004,7 @@ const clouds=group(s),heavens=group(s)
  draw('ship'+i,1,r.x,deckY,r.z,-r.r).userData.vehicle=r
  if(r.deck){
  const b=snap.deckPlans?.find(q=>q.crew===r.crew&&q.id===r.deck)
- if(b)drawRover('deck'+i,b,r.x-X(r.r)*.61,deckY+.48,r.z+Z(r.r)*.61,r.r).scale.setScalar(.72)
+ if(b)drawRover('deck'+i,b,r.x-X(r.r)*.61,deckY+.48,r.z+Z(r.r)*.61,r.r).scale.setScalar(Math.min(.72,1.29/b.design.radius))
  }
  if(r.load)draw('cargo'+i,32,r.x,.71,r.z,-r.r).scale.setScalar(1.8)}
  for(let i=0;i<Math.min(24,c.jobs[1]+c.jobs[3]);i++){
@@ -1049,7 +1057,7 @@ if(!mode&&hovered)$('info').textContent=hovered.range>(extra.kit.lens?20:12)?'Ap
  else if(mode&&extra.kit.autopilot)$('info').textContent='Autopilot · P to take the helm'
  else if(mode===5){
  const rover=snap.rovers?.find(q=>q.driver===id)
- $('info').textContent='Trail rover · '+(rover?loadSize(rover):0)+'/24 · WASD drive · E load · Slow at camp to unload · F exit'}
+ $('info').textContent='Trail rover · '+(rover?loadSize(rover):0)+'/'+(rover?.design.capacity||24)+' · WASD drive · E load · Slow at camp to unload · F exit'}
  else if(mode)$('info').textContent=(mode===4?'Rocket · Space or O to launch':mode===3?'Throttle '+(extra.throttle||0)+'% · '+extra.speed+' m/s · '+Math.round(y)+' m · W/S power · A/D bank · ↓/↑ pitch · Q/E rudder · Space brake · Z center':world.tech[mode]+' · W throttle · A/D steer')+' · V view · F exit'
  if(placement)$('info').textContent=placement.name+(placement.valid?' · Click to place':' · Site blocked')+' · R rotate · Esc cancel'
  nav.children[2].dataset.ready=ready?'yes':''

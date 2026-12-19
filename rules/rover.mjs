@@ -1,53 +1,107 @@
 // Coordinates match the workshop grid. The island solver uses one contact
 // per wheel and a sprung chassis instead of simulating every welded block.
-export function trailPlan(){
- const cells=[[0,2,0,1]]
- for(let z=-1;z<=1;z++)cells.push([0,1,z,0])
- for(const x of [-1,1])for(const z of [-1,1])
+export function trailPlan(axles=2){
+ const span=axles-1,cells=[[0,2,0,1]]
+ for(let z=-span;z<=span;z++)cells.push([0,1,z,0])
+ for(const x of [-1,1])for(let z=-span;z<=span;z+=2)
  cells.push([x,1,z,15,5,2],[x,0,z,0],[x*2,0,z,4,x>0?1:3,4,x<0])
  return cells
 }
-export function roverSpec(plan){
- if(!Array.isArray(plan)||plan.length<16||plan.length>40)return
- const cells=new Map()
- let mass=0
+const partMass={0:5,1:8,4:3,12:2,13:26,15:2}
+export function roverSpec(plan,feedback={},legacy=false){
+ const fail=message=>{feedback.reason=message}
+ if(!Array.isArray(plan)||!plan.length||plan.length>96)return fail('Use 1–96 parts.')
+ const blocks=new Map(),wheels=[],springs=new Set()
+ let mass=0,core,weights=0
  for(const row of plan){
- if(!Array.isArray(row))return
+ if(!Array.isArray(row))return fail('Invalid part.')
  const [x,y,z,k,d=0,ch=0,rev=false,inputs=[]]=row
- if(![x,y,z,k,d,ch].every(Number.isInteger)||Math.abs(x)>2||Math.abs(z)>2||y<0||y>4||
- ![0,1,4,12,13,15].includes(k)||!Array.isArray(inputs)||inputs.length||typeof rev!=='boolean')return
- cells.set([x,y,z].join(),[x,y,z,k,d,ch,rev])
- mass+=({0:5,1:8,4:3,12:2,13:26,15:2})[k]
+ if(![x,y,z,k,d,ch].every(Number.isSafeInteger)||Math.abs(x)>32||Math.abs(z)>32||y<0||y>48||
+ typeof rev!=='boolean'||!Array.isArray(inputs))return fail('Invalid cell or part settings.')
+ if(![0,1,4,12,13,15].includes(k)||inputs.length)return fail('Use Hull, Core, Glass, Weight, Wheel and Spring without wires.')
+ const part=[x,y,z,k,d,ch,rev]
+ const id=[x,y,z].join()
+ if(blocks.has(id))return fail('Parts overlap.')
+ blocks.set(id,part)
+ if(k===1){if(core)return fail('Use just one Core.');core=part}
+ if(k===4)wheels.push(part)
+ if(k===13)weights++
+ if(k===15)springs.add(part)
+ mass+=partMass[k]
  }
- if(cells.size!==plan.length)return
- const frame=new Set(),shocks=[]
- for(const [x,y,z,k,d,ch,rev=false] of trailPlan()){
- const key=[x,y,z].join(),row=cells.get(key)
- if(!row||row[3]!==k)return
- if(k===4&&(row[4]!==d||row[5]!==ch||row[6]!==rev))return
- if(k===15){
- if(row[4]!==5||row[5]<1||row[5]>3)return
- shocks.push([x,z,row[5]])}
- if(y>0)frame.add(key)
+ if(!core)return fail('Add a Core.')
+ if(wheels.length<4||wheels.length>8||wheels.length%2)return fail('Build two to four pairs of wheels.')
+ const at=(x,y,z)=>blocks.get([x,y,z].join())
+ const base=wheels[0][1],rows=new Set(),contacts=[],hubs=new Set()
+ const left=wheels.filter(w=>w[4]===3),right=wheels.filter(w=>w[4]===1)
+ if(left.length!==right.length||left.length*2!==wheels.length)return fail('Point paired wheels West and East.')
+ const cx=(Math.min(...left.map(w=>w[0]))+Math.max(...right.map(w=>w[0])))/2
+ const min=Math.min(...wheels.map(w=>w[2])),max=Math.max(...wheels.map(w=>w[2])),cz=(min+max)/2
+ for(const [x,y,z,,d,ch,rev] of wheels){
+ const side=d===1?1:-1
+ if(y!==base||side*(x-cx)<1||at(2*cx-x,y,z)?.[3]!==4)return fail('Mirror each wheel pair at the same height.')
+ if(ch!==4||rev!==(side<0))return fail('Use Forward ↑ for all wheels and reverse only West wheels with X.')
+ rows.add(z)
+ const hub=at(x-side,y,z),spring=at(x-side,y+1,z)
+ if(!hub||![0,1,12,13].includes(hub[3]))return fail('Place a solid block behind each wheel.')
+ let mode=0
+ if(spring?.[3]===15){
+ mode=spring[5]
+ if(spring[4]!==5||mode<1||mode>3||hub===core)return fail('Point guided springs Down at ordinary axle blocks.')
+ springs.delete(spring);hubs.add(hub)
  }
- const extras=[...cells].filter(([key,row])=>row[1]>0&&!frame.has(key))
- if(extras.length!==plan.length-16||extras.some(([, [x,y,z,k]])=>y<2||Math.abs(x)>1||!([0,12,13].includes(k))))return
- for(const key of frame){
- const [a,b,c]=key.split(',').map(Number)
- for(const [id,[x,y,z]] of extras)if(Math.abs(a-x)+Math.abs(b-y)+Math.abs(c-z)===1)frame.add(id)
+ // Keep the full tyre sweep clear, including the top of the shock stroke.
+ if(at(x,y+1,z)||[-1,1].some(j=>at(x,y,z+j)||mode&&at(x,y+1,z+j)))return fail('Leave clearance above and beside the tyres.')
+ contacts.push([x-cx,z-cz,mode])
  }
- if(frame.size!==plan.length-8)return
- return {cells:[...cells.values()],shocks,mass,wood:8+extras.length,iron:6+extras.filter(([,r])=>r[3]===13).length*2}
+ if(springs.size)return fail('Each Spring must sit above a wheel mount.')
+ const sorted=[...rows].sort((a,b)=>a-b)
+ if(rows.size*2!==wheels.length||sorted.some((z,i)=>i&&z-sorted[i-1]<2))return fail('Leave a gap of at least one block between axles.')
+ const frame=new Set([core])
+ const neighbors=[[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]]
+ for(const part of frame){
+ const [x,y,z]=part
+ for(const [i,j,k] of neighbors){
+ const n=at(x+i,y+j,z+k)
+ if(!n||n[3]===4||frame.has(n))continue
+ if(hubs.has(n)){
+ if(part[3]!==15||j!==-1)return fail('Leave suspended axle blocks free of side welds.')
+ continue}
+ frame.add(n)
+ }}
+ if(frame.size+hubs.size+wheels.length!==blocks.size)return fail('Weld all body parts to the Core.')
+ const cells=[...blocks.values()]
+ let mx=0,mz=0,ix=0,iz=0,radius=0
+ for(const [x,y,z,k] of cells){
+ if(Math.abs(x-cx)>3||Math.abs(z-cz)>4||y<base||y>base+5)return fail('Keep the chassis within 7 × 9 blocks and six blocks high.')
+ const dx=(x-cx)*.7,dz=(z-cz)*.7,kg=partMass[k]
+ mx+=kg*dx;mz+=kg*dz;ix+=kg*dx*dx;iz+=kg*dz*dz
+ radius=Math.max(radius,Math.hypot(dx,dz)+.36)
+ }
+ mx/=mass;mz/=mass
+ // Wheel pairs are symmetric. Intersect their convex hull with the
+ // longitudinal station of the centre of mass to find the usable width.
+ let support=0
+ for(const [x,z] of contacts)for(const [u,v] of contacts){
+ if(x<=0||u<=0||v<=z||mz<z*.7||mz>v*.7)continue
+ support=Math.max(support,x*.7+(u-x)*(mz-z*.7)/(v-z))
+ }
+ if(!legacy&&(Math.abs(mz)>=(max-min)*.35||Math.abs(mx)>=support))return fail('Move the weight inside the wheelbase.')
+ const count=wheels.length
+ return {cells,contacts,origin:[cx,base,cz],mass,mx,mz,
+ rollInertia:Math.max(.4,ix/mass-mx*mx+.65),pitchInertia:Math.max(.4,iz/mass-mz*mz+.65),
+ axleMean:contacts.reduce((sum,q)=>sum+q[1]*.7,0)/count,radius,capacity:count*6,wood:Math.max(4,plan.length-count*2),iron:count+2+weights*2}
 }
 export const depot=a=>({x:a.x,z:a.z-a.radius+5})
 export const loadSize=b=>b.bins.reduce((a,v)=>a+v,0)
 export function roverObstacles(p,crews){
- const near=[]
+ const near=[],extra=Math.max(0,(p.hull?.design?.radius||2)-2)
  for(const c of crews){
  for(const b of c.built)if(!b.lifted)add(b,2)
  for(const b of c.hulls)if(b!==p.hull&&!b.atSea)add(b,3)
  }
  function add(b,reach){
+ reach+=extra+Math.max(0,(b.design?.radius||2)-2)
  if(Math.abs(p.y-b.y)>2.6)return
  const d=(p.x-b.x)**2+(p.z-b.z)**2
  if(d<(reach+1)**2)near.push({b,limit:Math.min(d,reach*reach)})
@@ -56,28 +110,36 @@ export function roverObstacles(p,crews){
  return (x,z)=>near.some(({b,limit})=>(x-b.x)**2+(z-b.z)**2<limit)
 }
 export function driveRover(p,dt,gas,turn,ground,blocked){
- const b=p.hull,m=b.design.mass+loadSize(b)*2
+ const b=p.hull,design=b.design,m=design.mass+loadSize(b)*2
+ const count=design.contacts.length,share=design.mass/m
+ const mx=design.mx*share,mz=design.mz*share
+ let baseline=0
  const c=Math.cos(p.bearing),s=Math.sin(p.bearing)
  let speed=p.vx*s-p.vz*c,lift=0,torque=0,bank=0,grade=0,grip=0
  const state=p.ride??={pitch:0,roll:0}
- for(const [x,z,mode] of b.design.shocks){
- const dx=x*1.4,dz=z*.7
+ for(const [x,z,mode] of design.contacts){
+ const dx=x*.7,dz=z*.7
  const height=ground(p.x+c*dx-s*dz,p.z+s*dx+c*dz)
- const travel=p.y+dx*p.roll-dz*p.pitch-height
+ // Fit the longitudinal slope through the axle centres. Unevenly
+ // spaced axles must not introduce a slope on level ground.
+ const offset=dz-design.axleMean
+ baseline+=offset*offset;grade-=height*offset
+ const travel=p.y+(dx-mx)*p.roll-(dz-mz)*p.pitch-height
  if(travel>0)continue
- const rate=p.vy+dx*state.roll-dz*state.pitch
- const force=Math.max(0,-travel*[0,360,700,1320][mode]-rate*[0,72,104,145][mode]+Math.max(0,-.29-travel)*5400)
- lift+=force;torque-=dz*force;bank+=dx*force;grade-=height*z/2.8
- grip+=Math.min(1,force/(m*2.45))*.25
+ const rate=p.vy+(dx-mx)*state.roll-(dz-mz)*state.pitch
+ const force=Math.max(0,-travel*[2400,360,700,1320][mode]-rate*[190,72,104,145][mode]+Math.max(0,-.29-travel)*5400)
+ lift+=force;torque-=(dz-mz)*force;bank+=(dx-mx)*force
+ grip+=Math.min(1,force/(m*9.81/count))/count
  }
  p.vy+=(lift/m-9.81)*dt;p.y+=p.vy*dt
- state.pitch+=(torque/(m*.95)-state.pitch*2)*dt
- state.roll+=(bank/(m*2.1)-state.roll*2)*dt
+ state.pitch+=(torque/(m*design.pitchInertia)-state.pitch*2)*dt
+ state.roll+=(bank/(m*design.rollInertia)-state.roll*2)*dt
  p.pitch=Math.max(-.8,Math.min(.8,p.pitch+state.pitch*dt))
  p.roll=Math.max(-.8,Math.min(.8,p.roll+state.roll*dt))
- const drive=gas?gas*450:-Math.max(-600,Math.min(600,speed*m*6))
- speed+=dt*((drive/m-9.81*grade)*grip-speed*(.06+.05*Math.abs(speed)))
- p.spin+=(turn*1.85-p.spin)*Math.min(1,dt*7*grip)
+ const drive=gas?gas*112.5*count:-Math.max(-150*count,Math.min(150*count,speed*m*6))
+ speed+=dt*((drive/m-9.81*grade/baseline)*grip-speed*(.06+.05*Math.abs(speed)))
+ const yawRate=Math.min(2.3,1.85*Math.sqrt(3/(design.rollInertia+design.pitchInertia)))
+ p.spin+=(turn*yawRate-p.spin)*Math.min(1,dt*7*grip)
  p.bearing=(p.bearing+p.spin*dt)%(Math.PI*2)
  p.vx=Math.sin(p.bearing)*speed;p.vz=-Math.cos(p.bearing)*speed
  const x=p.x+p.vx*dt,z=p.z+p.vz*dt
@@ -100,7 +162,7 @@ export function setHauling(b,c,enabled){
  }
 }
 export function loadRover(b,c,a,node,t){
- const amount=Math.min(24-loadSize(b),a.ore,12)
+ const amount=Math.min(b.design.capacity-loadSize(b),a.ore,12)
  if(amount<=0||a.empty[node]>t)return 0
  a.ore-=amount;a.empty[node]=t+42
  const duty=c.gov.levy?Math.floor(amount/4):0
@@ -129,10 +191,10 @@ function route(p,targets,ground,crews,a){
  const reached=targets.find(o=>arrived(p,o,ground))
  if(reached)return {goal:reached,path:[]}
  const margin=1.25,queue=[{x:p.x,z:p.z,i:0,j:0}],seen=new Set([0])
- const obstacles=[]
+ const obstacles=[],extra=Math.max(0,p.hull.design.radius-2)
  for(const crew of crews){
- for(const h of crew.hulls)if(h!==p.hull&&!h.atSea&&dist(h,a)<a.radius+6)obstacles.push([h,3.25])
- for(const h of crew.built)if(!h.lifted&&dist(h,a)<a.radius+6)obstacles.push([h,2.25])
+ for(const h of crew.hulls)if(h!==p.hull&&!h.atSea&&dist(h,a)<a.radius+6)obstacles.push([h,3.25+extra+Math.max(0,(h.design?.radius||2)-2)])
+ for(const h of crew.built)if(!h.lifted&&dist(h,a)<a.radius+6)obstacles.push([h,2.25+extra])
  }
  const clear=(x,z)=>{
  const y=ground(x,z)
@@ -165,26 +227,30 @@ export function haul(b,c,a,t,dt,height,gatherAt,crews){
  drivers.set(b,p)}
  const ground=(x,z)=>height(a,x,z)
  let gas=0,turn=0
- if(p.route&&!loadSize(b)&&(a.empty[p.route.goal.node]>t||!a.ore))p.route=null
+ if(p.route&&p.route.goal.node!==undefined&&(a.empty[p.route.goal.node]>t||!a.ore))p.route=null
  if(!p.route&&t>=p.retry){
- const targets=loadSize(b)?[depot(a)]:[]
- if(!targets.length&&a.ore)for(let node=0;node<18;node++)if(!(a.empty[node]>t))targets.push({...gatherAt(a,node),node})
+ const targets=[],load=loadSize(b)
+ // Long chassis collect a batch across several deposits before the return leg.
+ if(!load||b.design.capacity>24&&load<b.design.capacity&&t-p.firstLoad<25){
+ if(a.ore)for(let node=0;node<18;node++)if(!(a.empty[node]>t))targets.push({...gatherAt(a,node),node})
+ }
  p.route=targets.length?route(p,targets,ground,crews,a):null
+ if(!p.route&&load)p.route=route(p,[depot(a)],ground,crews,a)
  if(!p.route){
- b.job=targets.length?'Road blocked':'Waiting for resources'
+ b.job=targets.length||load?'Road blocked':'Waiting for resources'
  p.retry=t+2
  }else{
- b.job=loadSize(b)?'Returning to camp':'Collecting'
+ b.job=p.route.goal.node===undefined?'Returning to camp':'Collecting'
  p.best=Infinity;p.progress=t
  }
  }
  if(p.route){
  const {goal,path}=p.route
- const loaded=loadSize(b)>0
+ const loaded=goal.node===undefined
  if(arrived(p,goal,ground)){
  if(Math.hypot(p.vx,p.vz)<1.8){
  if(loaded)unloadRover(p,c,a)
- else loadRover(b,c,a,goal.node,t)
+ else{if(!loadSize(b))p.firstLoad=t;loadRover(b,c,a,goal.node,t)}
  p.route=null;p.retry=t+.55;b.job=loaded?'Unloading':'Loading'
  }
  }else{

@@ -9,7 +9,7 @@ const host=fork(resolve('host.mjs'),[],{cwd:dir,env:{...process.env,RIDGE_SCENAR
 async function main(){
  const [{port}]=await once(host,'message')
  const browser=await chromium.launch({executablePath:process.env.CHROME||'/usr/bin/google-chrome',args:['--enable-unsafe-swiftshader']})
- const page=await browser.newPage({viewport:{width:1152,height:720}})
+ const page=await browser.newPage({deviceScaleFactor:process.env.RIDGE_CHASSIS ? .55 : 1,viewport:{width:1152,height:720}})
  const errors=[]
  page.on('pageerror',e=>{console.error(e);errors.push(e.message)})
  const shot=name=>page.screenshot({path:join(dir,name+'.jpg'),quality:80})
@@ -17,6 +17,32 @@ async function main(){
  const press=k=>page.keyboard.press(k)
  try{
  console.log('Evidence',dir)
+ if(process.env.RIDGE_CHASSIS){
+ page.setDefaultTimeout(60000)
+ await page.goto('http://127.0.0.1:'+port+'/#trail')
+ await page.locator('#launch').filter({hasText:'Reset'}).waitFor()
+ await press('Enter');await press('m')
+ await page.getByRole('button',{name:'Six-wheel hauler'}).click()
+ await page.locator('#goal').filter({hasText:'6 wheels'}).waitFor()
+ await press('k')
+ await page.getByRole('button',{name:'Save 1',exact:true}).click()
+ await press('k')
+ await press('m')
+ await page.getByRole('button',{name:'Eight-wheel hauler'}).click()
+ await page.locator('#goal').filter({hasText:'8 wheels'}).waitFor()
+ await shot('axles')
+ await page.locator('#islebtn').click()
+ await page.locator('#info').filter({hasText:'Board Motorboat'}).waitFor()
+ await page.getByRole('button',{name:'Vehicles',exact:true}).click()
+ await page.locator('#menu').filter({hasText:'48 cargo'}).waitFor()
+ await shot('blueprints')
+ await page.getByRole('button',{name:/Build blueprint 1/}).click()
+ await page.locator('#info').filter({hasText:'0/36'}).waitFor()
+ await shot('six')
+ assert.deepEqual(errors,[])
+ console.log('PASS lab design, saved slot, independent eight-wheel preview and six-wheel campaign build')
+ return
+ }
  await page.goto('http://127.0.0.1:'+port)
  await info('Board Motorboat')
  await press('b');await page.locator('.plans').waitFor();await shot('plans')

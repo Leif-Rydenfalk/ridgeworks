@@ -95,7 +95,8 @@ for(const c of crews){
  if(pad)c.hulls.push({id:c.hulls.length+1,type:5,x:pad.x,z:pad.z,r:pad.r})
  else launchHull(c,5,islands[c.id],beachHeight)
  }
- for(const b of c.hulls){b.driver=0;b.y=Math.max(b.type>=4?0:.34,beachHeight(nearbyHull(b),b.x,b.z))}
+ for(const b of c.hulls){if(b.type===6)b.design=roverSpec(b.design.cells,{},true)??b.design
+ b.driver=0;b.y=Math.max(b.type>=4?0:.34,beachHeight(nearbyHull(b),b.x,b.z))}
 }
 function nearbyHull(b){return islands.reduce((a,q)=>distance(q,b)-q.radius<distance(a,b)-a.radius?q:a)}
 function releaseHull(p){
@@ -187,12 +188,12 @@ function act(p,m){
  return tell(p,error||(m.enabled?'Automatic hauling started':'Rover parked'))}
  if(m.op==='rover'){
  if(p.mode||p.carry||!c.known.includes(3))return tell(p,'Research Workshop and step out first')
- const design=roverSpec(m.plan)
- if(!design)return tell(p,'Use the Trail layout with four guided shocks')
+ const reason={},design=roverSpec(m.plan,reason)
+ if(!design)return tell(p,reason.reason)
  if(c.hulls.filter(b=>b.type===6).length>=5)return tell(p,'Five rovers already built')
  if(c.stock[0]<design.wood||c.stock[1]<design.iron)return tell(p,'Need '+design.wood+' wood and '+design.iron+' iron')
  if(a.owner!==c.id||distance(p,a)>a.radius+10)return tell(p,'Build at a beach your tribe owns')
- const spot=parking(a,beachHeight,crews)
+ const spot=parking(a,beachHeight,crews,null,design.radius)
  if(spot){
  const b={id:c.hulls.length+1,type:6,design,island:a.id,...spot,driver:0,bins:[0,0,0,0,0]}
  c.stock[0]-=design.wood;c.stock[1]-=design.iron;c.hulls.push(b)

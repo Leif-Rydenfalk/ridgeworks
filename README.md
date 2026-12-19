@@ -55,11 +55,13 @@ Press T and click a colored island on the chart. Board a boat and press P to fol
 
 In Scenarios choose Trail rover for a separate saved suspension experiment. Use the arrows to drive and drag to orbit. Enter returns to the editor. Put a Weight on top of the Core, press Enter again and compare the compression reading. M opens the design library to restore the original rover.
 
-In the island campaign, research Workshop and choose Vehicles → Build Trail rover on an island your crew owns. The build uses the suspension lab save from this browser. Keep the original four wheel mounts, drive settings, frame and Core. Choose guided springs and add connected Hull, Glass or Weight blocks above the frame. The standard vehicle costs 8 wood and 6 iron. Extra blocks cost 1 wood each, plus 2 iron per Weight.
+In the suspension lab, open M to try the Scout, Trail, six-wheel or eight-wheel chassis. K saves the current design to a blueprint slot. Choose Islands, then Vehicles, to build the lab design or any compatible slot on an island your crew owns. Research Workshop first. The stock Trail costs 8 wood and 6 iron. The menu prices each design by its parts.
 
-Use WASD to drive. Follow the resource marker and hold E or click a deposit within 4.5 m to load up to 24 units. Slow below 2 m/s within 5 m of the marked camp to credit the crew. F parks the rover with its cargo for another driver. The server simulates terrain forces at four tyre contacts, spring damping, slope and load. The workshop retains the full rigid-body assembly for local experiments.
+Build one connected frame with a Core, Hull, Glass or Weight. Fit two to four pairs of level wheels facing outwards, leaving at least one empty wheel position between axles. Set wheels to Forward ↑ with T and reverse the West wheels with X. Mount wheels directly on the frame or on separate axle blocks below downward guided Springs. Keep suspended blocks free from side welds. The campaign accepts up to 96 parts in a 7 × 9 footprint, six blocks tall. Wired machines remain in the workshop.
 
-For automatic hauling, park with F and open Vehicles. Install a controller using 1 CPU and 1 circuit board from your crew. The green beacon marks an active rover. It finds a reachable deposit on its island, loads up to 12 units per visit and drives to camp. Other crew members can pause or resume it in Vehicles. Boarding takes over immediately and keeps any cargo. The controller survives a restart. Roads and mine access matter, and an exhausted island needs time to replenish.
+Use WASD to drive. Each wheel adds six cargo spaces. Hold E or click a deposit within 4.5 m to load up to 12 units per visit. Slow below 2 m/s within 5 m of camp to unload. F parks the rover with its cargo for another driver. The server samples terrain at each wheel and uses the mass distribution, spring settings, wheelbase and load to calculate motion. The workshop retains the full rigid-body assembly for local experiments.
+
+For automatic hauling, park with F and open Vehicles. Install a controller using 1 CPU and 1 circuit board from your crew. The green beacon marks an active rover. Six- and eight-wheel haulers visit multiple reachable deposits before returning to camp. It finds a reachable deposit on its island, loads up to 12 units per visit and drives to camp. Other crew members can pause or resume it in Vehicles. Boarding takes over immediately and keeps any cargo. The controller survives a restart. Roads and mine access matter, and an exhausted island needs time to replenish.
 
 To ship a rover, open Build → Cargo routes. A crew can charter one sailboat per claimed ore island for six wood. Park the empty rover within 9 m of camp, pause hauling, and choose Ship rover in Vehicles. The boat finishes any ore delivery, collects the rover and sails more slowly under its weight. A fitted controller starts at the outpost. Cancel before loading or recall the rover at sea. If the landing is blocked, clear space near camp and resume the route.
 
@@ -98,6 +100,8 @@ Other pilots see the orientation and layout of a ship with up to 384 welded bloc
 ![Island navigation](evidence/iron-island.jpg)
 
 ## Verification
+
+RIDGE_CHASSIS=1 npm run test:boarding checks the browser workflow from the suspension lab to the island campaign.
 
 npm test checks actions, sailing, crew work, semiconductor production, direct Three.js raycasts, packed movement, shipyard costs, orbital flight using the Cannon simulation, and both starting profiles. npm run test:network uses temporary loopback hosts and real WebSocket clients on Node 22. It leaves the game saves alone. The scenario menu also exposes the campaign input checks and isolated engineering checks. npm run test:foundry is a separate browser check and requires an installed Chromium. None of the command-line simulation tests launches a browser.
 

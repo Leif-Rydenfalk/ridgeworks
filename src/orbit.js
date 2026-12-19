@@ -651,8 +651,8 @@ function battle(dt){
  for(let x=-4;x<=3;x++)put(x,0,0,6,1)
  put(-4,0,1,5);put(-4,1,1,7,0);put(2,1,1,8,0)
  put(4,0,1,5);put(4,1,1,9,0,2,false,['2,1,1'])
- }else if(n===5){
- for(const row of trailPlan())put(...row)
+ }else if(n>=5&&n<=7){
+ for(const row of trailPlan(n-3))put(...row)
  }else if(n===3){
  put(0,0,0,5);put(0,1,0,3,4);for(let x=-3;x<=3;x++)put(x,2,0,x===3?13:0)
  }
@@ -1004,11 +1004,15 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  let b=document.createElement('button');b.textContent=flightMode==='assist'?'O · Coast':'O · Assist'
  b.onclick=()=>flightSetting(flightMode==='assist'?'coast':'assist');$('info').append(b)
  let r=document.createElement('button');r.textContent='R · Orbit';r.onclick=()=>flightSetting('circle');$('info').append(r)}
+ if(!running&&tool===4){
+ let b=document.createElement('button')
+ b.textContent=reverse?'X · Reversed':'X · Normal';b.onclick=reverseWheel;$('info').append(b)}
  if(!running){let b=document.createElement('button');b.textContent=wiring?(wireFrom?'B · Select input':'B · Select source'):'B · Wire';b.onclick=toggleWire;$('info').append(b)}
  if(running){$('fly').onclick=pilot;$('toggle').onclick=()=>{sw=!sw;ui()}}
  else{$('turn').onclick=turn;$('signal').onclick=trigger;$('more').onclick=()=>choose((tool+8)%24)}
  $('keys').innerHTML=running?'<kbd>Click / E</kbd> Fire <kbd>P</kbd> Raid <kbd>Space / C</kbd> Up / down <kbd>Shift</kbd> Boost <kbd>V</kbd> View <kbd>Enter</kbd> Reset':'<kbd>Click</kbd> Attach <kbd>Right click</kbd> Remove <kbd>Drag</kbd> Look <kbd>WASD</kbd> Move <kbd>Z</kbd> Undo <kbd>F</kbd> Pilot <kbd>?</kbd> Designs'
  }
+ function reverseWheel(){reverse=!reverse;toast(reverse?'Direction reversed':'Normal direction');ui()}
  function choose(k){wiring=false;wireFrom=null;tool=k;page=Math.floor(k/8);hideGhost();ui()}
  function turn(){dir=(dir+1)%6;hideGhost();ui()}
  function trigger(){if(tool===15)springMode=(springMode+1)%4;else channel=(channel+1)%signals.length;ui()}
@@ -1032,7 +1036,7 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  function toggleJet(){if(piloting)return pilot();jet=!jet;ui();toast(jet?'Jetpack • Space lifts, Shift boosts':'Walking')}
  $('manual').onclick=$('back').onclick=guide;$('bird').onclick=changeView;$('launch').onclick=()=>running?stop():start();$('buildmode').onclick=toggleJet
  $('valley').onclick=()=>{location.hash='valley';location.reload()}
- for(let [i,name] of ['Starling ship','Scout rover','Sorting line','Rotary arm','Empty pad','Trail rover'].entries()){
+ for(let [i,name] of ['Starling ship','Scout rover','Sorting line','Rotary arm','Empty pad','Trail rover','Six-wheel hauler','Eight-wheel hauler'].entries()){
  let b=document.createElement('button');b.textContent=name;b.onclick=()=>{if(running)stop();record();example(i);homeView();hideGhost();guide();ui()};$('designs').append(b)}
  const aimRay=new T.Raycaster(),padPlane=new T.Plane(up,0)
  let arrow=new T.ArrowHelper(front,vec(),1.05,0xffb432,.22,.17);s.add(arrow)
@@ -1130,7 +1134,7 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  if(k==='q')choose((tool+8)%24)
  if(k==='t')trigger()
  if(k==='r')turn()
- if(k==='x'){reverse=!reverse;toast(reverse?'Direction reversed':'Normal direction')}
+ if(k==='x')reverseWheel()
  if(/^[1-8]$/.test(k))choose(page*8+(+k)-1)
  }
  onblur=()=>{keys.clear();down=null};onfocus=()=>{if($('menu').hidden)canvas.focus({preventScroll:true})}
@@ -1138,7 +1142,7 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  document.body.insertAdjacentHTML('beforeend','<section id="atlas" hidden style="position:fixed;top:14%;left:50%;transform:translateX(-50%);width:min(610px,94vw);max-height:74vh;padding:22px;overflow:auto;background:#112833f7;border:1px solid #70cabd66;border-radius:16px;z-index:10"></section>')
  $('atlas').hidden=true
  $('atlasbtn').onclick=destinations
- $('islebtn').hidden=scenario!=='launch'
+ $('islebtn').hidden=location.protocol==='file:'||!['launch','trail'].includes(scenario)
  $('islebtn').onclick=()=>goScenario('islands')
  onresize();ui();hideGhost()
  let previous=performance.now(),lag=0,hudTime=0
@@ -1173,7 +1177,7 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  function render(t){
  let dt=Math.min(.12,(t-previous)*.001);previous=t
  if(($('menu').hidden||orbitActive)&&!document.hidden){lag+=dt;while(lag>=1/120){tick(1/120);lag-=1/120}}
- const following=piloting||(overhead&&running&&ship&&hinges.some(h=>h instanceof Slide))
+ const following=piloting||(overhead&&running&&ship&&(scenario==='trail'||hinges.some(h=>h instanceof Slide)))
  let center=following?core.m.position:eye
  if(overhead){
  if(following)target.copy(center)
@@ -1205,6 +1209,11 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  const compression=Math.max(0,...slides.map(j=>1-j.travel))
  $('panel').innerHTML+='<br>Max compression '+Math.round(compression*100)+' cm'+(compression>=.415?' · BOTTOMED OUT':'')
  $('desc').textContent='Arrow keys drive and steer wheels. Enter resets. Add weight to test the suspension.'}}
+ if(!running&&scenario==='trail'){
+ const feedback={},spec=roverSpec([...map.values()].map(p=>[p.x,p.y,p.z,p.k,p.d,p.ch,p.rev,p.inputs]),feedback)
+ $('goal').textContent=spec?spec.contacts.length+' wheels · '+spec.mass+' kg':'Campaign design'
+ $('desc').textContent=spec?spec.wood+' wood + '+spec.iron+' iron · '+spec.capacity+' cargo. K saves a slot. Build under Vehicles on the islands.':feedback.reason
+ }
  if(trip){$('goal').textContent=trip.body.name+' · '+['Climbing','Cruising','Approach'][trip.stage]
  $('desc').textContent=Math.round(center.distanceTo(trip.body.b.position)-trip.body.r)+' m to surface · WASD cancels'}
  if(piloting&&scenario==='launch'){

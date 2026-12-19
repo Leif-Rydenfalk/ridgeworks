@@ -65,3 +65,39 @@ const crew={id:0,built:[{x:0,y:2,z:-18}],hulls:[delivery],stock:[0]}
 haul(delivery,crew,{owner:0,x:0,z:0,radius:25},1,1/60,flat,null,[crew])
 assert.equal(crew.stock[0],7)
 console.log('PASS unload within 5 m despite blocked approach')
+
+const scout=[[0,1,0,1],[0,0,0,0],...[-1,1].flatMap(z=>[[0,0,z,0],[1,0,z,4,1,4],[-1,0,z,4,3,4,true]])]
+assert.equal(roverSpec(scout).contacts.length,4)
+assert.ok(!roverSpec([...trailPlan(),[2,1,1,0]]),'tyre intersects bodywork')
+const narrow=[[0,1,0,1],[0,0,0,0],[0,0,-1,0],[-1,0,-1,4,3,4,true],[1,0,-1,4,1,4],
+ ...[-2,-1,0,1,2].map(x=>[x,0,1,0]),[-3,0,1,4,3,4,true],[3,0,1,4,1,4]]
+assert.ok(roverSpec(narrow))
+const feedback={}
+assert.ok(!roverSpec([...narrow,[0,1,-1,0],[0,2,-1,0],[1,2,-1,0],[2,2,-1,13],[3,2,-1,13],[3,3,-1,13],[3,4,-1,13]],feedback))
+assert.match(feedback.reason,/wheelbase/)
+assert.ok(!roverSpec([...trailPlan(),[1,0,0,0]]),'spring bypass weld')
+assert.ok(!roverSpec(trailPlan().map(row=>row[3]===4?row.slice(0,6):row)),'wrong wheel direction')
+function simulate(plan,steer=0){
+ const q=make(0)
+ q.hull.design=roverSpec(plan)
+ for(let i=0;i<240;i++)driveRover(q,1/120,0,i>120?steer:0,flat,clear)
+ return q
+}
+const offset=trailPlan(3).map(([x,y,z,...parts])=>[x+6,y+2,z-7,...parts])
+assert.deepEqual(roverSpec(offset).contacts,roverSpec(trailPlan(3)).contacts)
+const ballast=simulate([...trailPlan(),[1,2,1,13]])
+assert.ok(ballast.roll<-.002&&ballast.pitch>.02,'off-centre mass compresses its corner')
+assert.ok(simulate(trailPlan(4),1).spin<simulate(trailPlan(),1).spin,'longer wheelbase turns more slowly')
+for(const n of [3,4]){
+ const b={...make(0).hull,id:1,type:6,x:0,y:2,z:-20,r:Math.PI,driver:0,design:roverSpec(trailPlan(n)),hauling:true}
+ const a={id:0,owner:0,x:0,z:0,tier:0,radius:25,ore:60,empty:{}}
+ const c={id:0,gov:{levy:false,vault:[0]},stock:[0],hulls:[b],built:[]}
+ let peak=0
+ for(let i=0;i<3600&&!b.delivered;i++){
+ haul(b,c,a,i/60,1/60,flat,(_,j)=>({x:0,z:-10+j%4}),[c])
+ peak=Math.max(peak,loadSize(b))
+ assert.equal(loadSize(b)+c.stock[0]+a.ore,60)}
+ assert.equal(peak,n*12)
+ assert.equal(c.stock[0],peak)
+ console.log('PASS',n*2,'wheel automated pickup and return with',peak,'cargo')
+}

@@ -178,6 +178,12 @@ const scenario=`
  assert.ok(shocks.every(j=>Math.abs(j.travel-.872)<.04),'settled after bounce')
  stop()
  console.log('PASS independent wheel travel, ballast, heavy springs, rebound, powered drive and steering')
+ for(const n of [6,7]){
+ example(n);start();run(100);keys.add('arrowup');run(110);keys.clear()
+ assert.equal(hinges.filter(h=>h instanceof Slide).length,(n-3)*2)
+ assert.ok(ship.position.z < -1,'heavy vehicle drive '+n)
+ stop()}
+ console.log('PASS six and eight-wheel workshop drives')
 `
 const code=source.replace(' requestAnimationFrame(render)\n}',scenario+'\n}')
 assert.notEqual(code,source)
