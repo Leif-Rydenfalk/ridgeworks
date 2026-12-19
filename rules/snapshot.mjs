@@ -139,6 +139,7 @@ export function motionBuffer(hz){
  frames.length=0;offset=lag;shown=-Infinity
  }else offset=Math.min(lag,offset+.00008)
  const rows=new Map(d.people.map(row=>[row[0],row]))
+ for(const row of d.haulers||[])rows.set(row[0],row)
  for(const w of d.workers||[])rows.set('w'+w.id,['w'+w.id,null,0,w.x,w.y,w.z,w.r,0])
  for(const w of d.ships||[])rows.set('s'+w.crew+':'+w.id,['s'+w.crew+':'+w.id,null,0,w.x,0,w.z,w.r,0])
  for(const [n,x,z] of d.mobs||[])rows.set('m'+n,['m'+n,null,0,x,0,z,0,0])

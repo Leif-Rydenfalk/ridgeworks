@@ -84,3 +84,115 @@ export function driveRover(p,dt,gas,turn,ground,blocked){
  if(ground(x,z)<.28||blocked(x,z)){p.vx=p.vz=0;return}
  p.x=x;p.z=z
 }
+
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z)
+const drivers=new WeakMap()
+export function setHauling(b,c,enabled){
+ if(b.driver)return 'Park the rover before assigning a route'
+ if(enabled&&!b.controller){
+ if(c.parts.CPU<1||c.mill.boards<1)return 'Controller needs 1 CPU and 1 circuit board'
+ c.parts.CPU--;c.mill.boards--;b.controller=true
+ }
+ if(!!b.hauling!==enabled){
+ drivers.delete(b)
+ b.hauling=enabled;b.job=enabled?'Finding route':'Parked'
+ }
+}
+export function loadRover(b,c,a,node,t){
+ const amount=Math.min(24-loadSize(b),a.ore,12)
+ if(amount<=0||a.empty[node]>t)return 0
+ a.ore-=amount;a.empty[node]=t+42
+ const duty=c.gov.levy?Math.floor(amount/4):0
+ c.gov.vault[a.tier]+=duty;b.bins[a.tier]+=amount-duty
+ return amount
+}
+export function unloadRover(p,c,a){
+ const b=p.hull,n=loadSize(b)
+ if(!n||dist(p,depot(a))>5||Math.hypot(p.vx,p.vz)>=2)return 0
+ b.bins.forEach((v,i)=>c.stock[i]+=v);b.bins.fill(0)
+ b.delivered=(b.delivered||0)+n
+ return n
+}
+
+// Search the island for a reachable loading position. Keep the transient
+// path out of saves and rebuild it when a road changes or a driver returns.
+function arrived(q,goal,ground){
+ if(goal.node===undefined)return dist(q,goal)<=5
+ return Math.hypot(dist(q,goal),(q.y??ground(q.x,q.z))-ground(goal.x,goal.z))<=4.5
+}
+function route(p,targets,ground,crews,a){
+ const reached=targets.find(o=>arrived(p,o,ground))
+ if(reached)return {goal:reached,path:[]}
+ const margin=1.25,queue=[{x:p.x,z:p.z,i:0,j:0}],seen=new Set([0])
+ const obstacles=[]
+ for(const crew of crews){
+ for(const h of crew.hulls)if(h!==p.hull&&dist(h,a)<a.radius+6)obstacles.push([h,3.25])
+ for(const h of crew.built)if(!h.lifted&&dist(h,a)<a.radius+6)obstacles.push([h,2.25])
+ }
+ const clear=(x,z)=>{
+ const y=ground(x,z)
+ return y>.36&&!obstacles.some(([h,r])=>Math.abs(h.y-y)<2.6&&(x-h.x)**2+(z-h.z)**2<r*r)
+ }
+ for(const q of queue){
+ const goal=targets.find(o=>arrived(q,o,ground))
+ if(goal){
+ const path=[]
+ for(let u=q;u.parent;u=u.parent)path.push(u)
+ return {goal,path:path.reverse()}
+ }
+ for(let di=-1;di<=1;di++)for(let dj=-1;dj<=1;dj++){
+ const i=q.i+di,j=q.j+dj,key=i*256+j
+ if(seen.has(key))continue
+ const x=p.x+i*margin,z=p.z+j*margin
+ if(!clear(x,z)){seen.add(key);continue}
+ if(di&&dj&&!clear((q.x+x)/2,(q.z+z)/2))continue
+ if(Math.hypot(x-a.x,z-a.z)>a.radius+2)continue
+ seen.add(key);queue.push({x,z,i,j,parent:q})
+ }
+ }
+}
+export function haul(b,c,a,t,dt,height,gatherAt,crews){
+ if(!b.hauling||b.driver)return
+ if(a.owner!==c.id){setHauling(b,c,false);b.job='Lost territory';return}
+ let p=drivers.get(b)
+ if(!p){
+ p={x:b.x,y:b.y,z:b.z,bearing:b.r,hull:b,vx:0,vy:0,vz:0,pitch:0,roll:0,spin:0,retry:0}
+ drivers.set(b,p)}
+ const ground=(x,z)=>height(a,x,z)
+ let gas=0,turn=0
+ if(p.route&&!loadSize(b)&&(a.empty[p.route.goal.node]>t||!a.ore))p.route=null
+ if(!p.route&&t>=p.retry){
+ const targets=loadSize(b)?[depot(a)]:[]
+ if(!targets.length&&a.ore)for(let node=0;node<18;node++)if(!(a.empty[node]>t))targets.push({...gatherAt(a,node),node})
+ p.route=targets.length?route(p,targets,ground,crews,a):null
+ if(!p.route){
+ b.job=targets.length?'Road blocked':'Waiting for resources'
+ p.retry=t+2
+ }else{
+ b.job=loadSize(b)?'Returning to camp':'Collecting'
+ p.best=Infinity;p.progress=t
+ }
+ }
+ if(p.route){
+ const {goal,path}=p.route
+ const loaded=loadSize(b)>0
+ if(arrived(p,goal,ground)){
+ if(Math.hypot(p.vx,p.vz)<1.8){
+ if(loaded)unloadRover(p,c,a)
+ else loadRover(b,c,a,goal.node,t)
+ p.route=null;p.retry=t+.55;b.job=loaded?'Unloading':'Loading'
+ }
+ }else{
+ while(path.length>1&&dist(p,path[0])<.65){path.shift();p.best=Infinity}
+ const point=path.length===1&&dist(p,path[0])<.15?goal:path[0]||goal,d=dist(p,point)
+ if(d<p.best-.12){p.best=d;p.progress=t}
+ const angle=Math.atan2(point.x-p.x,p.z-point.z)-p.bearing
+ const error=Math.atan2(Math.sin(angle),Math.cos(angle))
+ turn=Math.max(-1,Math.min(1,2.2*error))
+ if(Math.abs(error)<.38&&Math.hypot(p.vx,p.vz)<3.4)gas=1
+ if(t-p.progress>3){p.route=null;p.retry=t+.5;b.job='Replanning'}
+ }
+ }
+ driveRover(p,dt,gas,turn,ground,roverObstacles(p,crews))
+ Object.assign(b,{x:p.x,y:p.y,z:p.z,r:p.bearing,pitch:p.pitch,roll:p.roll})
+}

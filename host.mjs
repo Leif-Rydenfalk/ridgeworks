@@ -5,7 +5,7 @@ import {cruiseLimit,packMotion,motionPatch,withDistant} from './rules/snapshot.m
 import {reroute,contacts,freshYard,describe,commission,advanceYards,aimTarget} from './rules/orbital.mjs'
 import {flow,sailing,order,labor,charter,freight,helm,berth} from './rules/maritime.mjs'
 import {cutsPier,deckHeight,landing,harborContacts} from './rules/harbor.mjs'
-import {trailPlan,roverSpec,roverObstacles,driveRover,depot,loadSize} from './rules/rover.mjs'
+import {haul,setHauling,loadRover,unloadRover,trailPlan,roverSpec,roverObstacles,driveRover,depot,loadSize} from './rules/rover.mjs'
 import {hullTypes,reach,launchHull,board,trackHull,park} from './rules/vehicles.mjs'
 import {systemLayout,surfaceSites,advanceSites,extract} from './rules/surface.mjs'
 import {integrate,fly} from './rules/motion.mjs'
@@ -172,6 +172,12 @@ function act(p,m){
  if(m.op==='join'&&crews[arg]&&arg!==p.crew){let old=p.crew;p.crew=arg;p.work=0;equip(p);delete crews[old].votes[p.id];elect(crews[old]);spawn(p);elect(crews[arg]);return}
  if(m.op==='home'){if(p.homeAt>t)return tell(p,'Rescue cooldown');let hp=p.hp,h=p.hunger;spawn(p);p.hp=hp;p.hunger=h;p.homeAt=t+60;return}
  if(m.op==='orbit'){if(c.tech<5)return tell(p,'Research rockets first');if(p.mode)return tell(p,'Exit before boarding the rocket');return act(p,{op:'vehicle',n:5,walk:true})}
+ if(m.op==='haul'){
+ const b=c.hulls.find(q=>q.type===6&&q.id===m.id)
+ if(!b||typeof m.enabled!=='boolean')return
+ if(m.enabled&&islands[b.island].owner!==c.id)return tell(p,'Reclaim this island first')
+ const error=setHauling(b,c,m.enabled)
+ return tell(p,error||(m.enabled?'Automatic hauling started':'Rover parked'))}
  if(m.op==='rover'){
  if(p.mode||p.carry||!c.known.includes(3))return tell(p,'Research Workshop and step out first')
  const design=roverSpec(m.plan)
@@ -202,12 +208,10 @@ function act(p,m){
  const b=p.hull
  if(node>=18||a.id!==b.island)return tell(p,'Use E at a timber or ore deposit')
  if(distance(p,hit)>4.5)return tell(p,'Drive within 4.5 m to load')
- const amount=Math.min(24-loadSize(b),a.ore,12)
- if(amount<=0)return tell(p,'Return to the marked camp to unload')
- a.ore-=amount;a.empty[node]=t+42;p.harvest=t+.45;p.work+=amount
- const duty=c.gov.levy?Math.floor(amount/4):0
- c.gov.vault[a.tier]+=duty;b.bins[a.tier]+=amount-duty
- return tell(p,'Loaded '+(amount-duty)+' '+resources[a.tier])}
+ const before=loadSize(b),amount=loadRover(b,c,a,node,t)
+ if(!amount)return tell(p,'Return to the marked camp to unload')
+ p.harvest=t+.45;p.work+=amount
+ return tell(p,'Loaded '+(loadSize(b)-before)+' '+resources[a.tier])}
  if(m.assign){
  if(!c.jobs[0]&&!c.jobs[2]&&!c.robots)return tell(p,'Recruit a helper first')
  if(c.harvests.length>=20||c.harvests.some(q=>q.node===node&&q.island===a.id))return tell(p,'Queue full or already assigned')
@@ -368,9 +372,8 @@ function step(dt){
  if(p.mode===5){
  const b=p.hull
  driveRover(p,dt,f,side,(x,z)=>beachHeight(a,x,z),roverObstacles(p,crews))
- if(loadSize(b)&&distance(p,depot(islands[b.island]))<=5&&Math.hypot(p.vx,p.vz)<2){
- tell(p,'Unloaded '+loadSize(b)+' resources at camp')
- b.bins.forEach((n,i)=>c.stock[i]+=n);b.bins.fill(0)}
+ const unloaded=unloadRover(p,c,islands[b.island])
+ if(unloaded)tell(p,'Unloaded '+unloaded+' resources at camp')
  }
  else if(p.mode===3)fly(p,dt,beachHeight(a,p.x,p.z))
  else if(p.mode!==4){
@@ -412,6 +415,7 @@ function step(dt){
  p.hunger=Math.min(100,p.hunger+(p.kit.coat&&land?.12:.24)*dt);if(p.hunger>=100)p.hp-=dt*2
  if(p.hp<=0){spawn(p);if(p.bed?.crew===p.crew)Object.assign(p,p.bed);tell(p,'Rescued by your tribe')}
  }
+ for(const c of crews)for(const b of c.hulls)if(b.hauling)haul(b,c,islands[b.island],t,dt,beachHeight,gatherAt,crews)
  harborContacts(crews,players,nearby,beachHeight)
  const buckets=new Map()
  for(let q of players.values())if(q.awake&&!q.space&&q.y<9&&!(q.hiddenUntil>t)&&!(crews[q.crew].gov.peace>t)){
@@ -531,8 +535,9 @@ let counter=0,privateAt=0,seatsChanged=false
 // Reuse each socket's delivered sector baseline. New arrivals get a full row at the next world update.
 // Worker and vessel motion share the player clock between settlement updates.
 function actorSample(region){
- const workers=[],ships=[],mobs=[]
+ const workers=[],ships=[],mobs=[],haulers=[]
  for(const c of crews){
+ for(const b of c.hulls)if(b.hauling&&distance(region,b)<215)haulers.push(['r'+c.id+':'+b.id,null,0,b.x,b.y,b.z,b.r,0,0,0,1,b.pitch||0,b.roll||0,b.r])
  for(let i=0;i<c.hands.length;i++){
  const w=c.hands[i]
  if(distance(region,w)<165)workers.push({id:c.id+'-'+i,x:w.x,y:w.y,z:w.z,r:w.r,load:w.load,boat:w.boat,bot:w.bot})}
@@ -540,7 +545,7 @@ function actorSample(region){
  ships.push({x:w.x,z:w.z,r:w.r,load:w.load,id:w.id,crew:c.id,type:1})
  }
  for(const m of monsters)if(m.hp>0&&(m.x-region.x)**2+(m.z-region.z)**2<220**2)mobs.push([m.island,Math.round(m.x*100)/100,Math.round(m.z*100)/100,m.hp])
- return {workers,ships,mobs}
+ return {workers,ships,mobs,haulers}
 }
 function motionOnly(){
  const cache=new Map()
@@ -555,7 +560,7 @@ function motionOnly(){
  const q=players.get(prior[0])
  if(q&&!q.space)rows.push(landRow(q))}
  const actors=actorSample(p.region)
- const details=actors.workers.length||actors.ships.length||actors.mobs.length?JSON.stringify(actors):''
+ const details=actors.haulers.length||actors.workers.length||actors.ships.length||actors.mobs.length?JSON.stringify(actors):''
  packet={rows,details}
  cache.set(p.sent,packet)}
  const kind=p.patches?'patch':'full'
@@ -721,6 +726,13 @@ if(process.argv.includes('--test')){
  step(1/120)
  check(from>5&&distance(partner,camp)<5&&!loadSize(rover)&&c.stock[0]===saved+12,'drive cargo to camp and unload once')
  releaseHull(partner)
+ home.empty={};home.ore=36
+ c.parts.CPU=1;c.mill.boards=1
+ const prior=rover.delivered
+ act(partner,{op:'haul',id:rover.id,enabled:true})
+ for(let i=0;i<2400&&rover.delivered===prior;i++)step(1/120)
+ check(rover.delivered>prior&&rover.controller,'automated campaign delivery with midgame buildings')
+ act(partner,{op:'haul',id:rover.id,enabled:false})
  spawn(p);act(p,{op:'orbit'})
  for(let i=0;i<300&&!p.mode;i++)step(1/60)
  check(p.mode===4&&p.hull.type===5,'walk to launch pad and board rocket')

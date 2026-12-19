@@ -319,6 +319,8 @@ const clouds=group(s),heavens=group(s)
  if(k===1){box(frame,0xfff1cf,u,h*.7+.76,w,.76,.09,.78);box(frame,0x6fe8ff,u,h*.7+.42,w-.345,.51,.35,.04)}
  }}
  batch(frame)
+ g.beacon=group(g)
+ cyl(g.beacon,0x2efcc3,0,2.31,0,.14,.23)
  g.cargo=group(g)
  for(let i=0;i<4;i++)box(g.cargo,0xab632b,(i%2-.5)*.32,1.64+Math.floor(i/2)*.34,.7,.31,.31,.56)
  }
@@ -329,6 +331,7 @@ const clouds=group(s),heavens=group(s)
  axle.position.y=clamp(.43+h-y-u*roll+w*pitch,.18,.73)
  wheel.rotation.x+=(dz*Z(r)-dx*X(r))/.434
  spring.position.y=axle.position.y;spring.scale.y=(1.13-axle.position.y)/.7}
+ g.beacon.visible=!!b.hauling
  g.cargo.children.forEach((q,i)=>q.visible=loadSize(b)>i*6)
  visible.add(id);g.visible=true;return g
  }
@@ -577,7 +580,7 @@ const clouds=group(s),heavens=group(s)
  }
  function openPanel(which){
  if(which)placement=null
- release();if(which)document.exitPointerLock?.();freeLook=false;dialog=which;let el=$('menu');el.hidden=!which;el.dataset.page=which
+ release();if(which)document.exitPointerLock?.();freeLook=false;dialog=which;let el=$('menu');el.refreshHauling=null;el.hidden=!which;el.dataset.page=which
  if(!which){focusGame();return}
  el.innerHTML='<b>RIDGEWORKS  /  '+which.toUpperCase()+'</b>'
  function btn(name,fn){let b=document.createElement('button');b.textContent=name;b.onclick=fn;el.append(b)}
@@ -591,6 +594,27 @@ const clouds=group(s),heavens=group(s)
  const range=b=>Math.hypot(me[3]-b.x,me[5]-b.z)
  for(const b of [...snap.parked,...snap.ships].filter(b=>b.crew===me[2]).sort((a,b)=>range(a)-range(b)))
  btn((b.id<0?'Cargo raft · '+b.load+' ore':hullName(b.type))+' · '+Math.ceil(range(b))+' m',()=>walkTo(b))
+ const trucks=snap.parked.filter(b=>b.type===6&&b.crew===me[2])
+ if(trucks.length){
+ line('Automatic hauling','h2')
+ const costs=document.createElement('p');el.append(costs)
+ el.refreshHauling=()=>{
+ costs.textContent='Board to take over. Each controller needs one CPU and one circuit board. Available · '+snap.crew.parts.CPU+' CPUs · '+snap.crew.mill.boards+' boards'
+ for(const b of trucks)$('haul'+b.id)?.update?.(snap.parked.find(q=>q.type===6&&q.id===b.id&&q.crew===b.crew))
+ }
+ for(const b of trucks){
+ const label=document.createElement('p');label.id='haul'+b.id;el.append(label)
+ function describe(q){return 'Rover '+q.id+' · '+(q.job||'Parked')+' · '+loadSize(q)+'/24 · '+(q.delivered||0)+' delivered'}
+ const control=document.createElement('button');el.append(control)
+ label.update=q=>{
+ label.textContent=q?describe(q):'Rover '+b.id+' · In use'
+ control.disabled=!q
+ control.textContent=(!q?'Driver aboard':q.hauling?'Pause hauling':q.controller?'Resume hauling':'Install controller and haul')+' · Rover '+b.id
+ control.onclick=q?()=>{send('haul',{id:q.id,enabled:!q.hauling});openPanel('')}:null
+ }
+ }
+ el.refreshHauling()
+ }
  line('Trail rover','h2')
  if(snap.crew.known.includes(3)){
  let plan=trailPlan()
@@ -890,7 +914,11 @@ const clouds=group(s),heavens=group(s)
  for(const b of snap.parked){
  if(dist(b)<215){
  const y=b.type>=4?b.y:Math.max(b.y-.12,b.y+.1*X(b.x*.36+tide*1.4)+.07*Z(b.z*.64+tide))
- if(b.type===6)drawRover('hull'+b.crew+'-'+b.id,b,b.x,y,b.z,b.r).userData.vehicle=b
+ if(b.type===6){
+ const pose=b.hauling&&snap.haulers?.find(q=>q[0]==='r'+b.crew+':'+b.id)
+ const row=pose&&sample(pose)
+ const g=row?drawRover('hull'+b.crew+'-'+b.id,b,row[3],row[4],row[5],row[6],row[11],row[12]):drawRover('hull'+b.crew+'-'+b.id,b,b.x,y,b.z,b.r)
+ g.userData.vehicle=b}
  else draw('hull'+b.crew+'-'+b.id,b.type===5?11:Math.min(3,b.type),b.x,y,b.z,-b.r).userData.vehicle=b}
  if(b.crew!==crew)continue
  if(Math.abs(b.y-y)<=2.2&&(!closest||dist(b)<dist(closest)))closest=b
@@ -945,6 +973,7 @@ const clouds=group(s),heavens=group(s)
  if(hovered)oreBox.setFromObject(hovered.m).expandByScalar(.045)
  canvas.style.cursor=hovered?'pointer':'default'
  lastUI=now+120;reportTools()
+ if(dialog==='vehicles')$('menu').refreshHauling?.()
  if(dialog==='routes'&&$('freightReport'))showFreight(c,$('freightReport'))
  let cost=world.recipes[c.tech],need=cost?cost.map((n,i)=>Math.max(0,n-c.stock[i])):[],i=need.findIndex(n=>n>0)
  let dest=world.islands.filter(a=>a.tier===i&&a.ore>0&&(a.owner<0||a.owner===crew||c.treaties.includes(a.owner))).sort((a,b)=>dist(a)-dist(b))[0]

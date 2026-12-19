@@ -23,3 +23,45 @@ assert.ok(Math.abs(loaded.z-drive(24,60).z)<.12)
 assert.ok(!roverSpec([...trailPlan(),[0,4,0,13]]))
 assert.ok(!roverSpec([...trailPlan(),[0,2,0,1]]))
 console.log('PASS airborne suspension, overhead flight, escape overlap, cargo inertia and 60/120 Hz agreement')
+
+import {haul,setHauling,loadSize} from '../rules/rover.mjs'
+import {board,park} from '../rules/vehicles.mjs'
+function routeTest(rate){
+ const a={owner:1,x:0,z:0,tier:1,radius:25,ore:40,empty:{}}
+ const b={...make(0).hull,bins:[0,0,0,0,0],id:1,type:6,x:0,y:2,z:-20,r:Math.PI,driver:0}
+ const c={id:1,gov:{levy:true,vault:[0,0]},parts:{CPU:1},mill:{boards:0},stock:[0,0],hulls:[b],built:[{x:0,y:2,z:-10}]}
+ assert.ok(setHauling(b,c,true));assert.equal(c.parts.CPU,1)
+ c.mill.boards=1
+ setHauling(b,c,true);setHauling(b,c,true)
+ assert.ok(b.hauling&&b.controller&&!c.parts.CPU&&!c.mill.boards)
+ let t=0,detour=0
+ const run=n=>{
+ for(let i=0;i<n*rate;i++){
+ t+=1/rate
+ haul(b,c,a,t,1/rate,(island,x,z)=>Math.hypot(x,z)<24?2:-1,(_,i)=>({x:i%2?2:-2,z:3}),[c])
+ const d=Math.hypot(b.x,b.z+10)
+ assert.ok(d>=2,'no driving through structures')
+ detour=Math.max(detour,Math.abs(b.x))
+ assert.equal(a.ore+c.stock[1]+loadSize(b)+c.gov.vault[1],40)
+ }}
+ c.built.push(...[0,1,2,3,4,5,6,7].map(i=>({x:Math.sin(i*Math.PI/4)*3,z:-20+Math.cos(i*Math.PI/4)*3,y:2})))
+ run(3);assert.equal(b.job,'Road blocked');assert.equal(a.ore,40)
+ c.built.length=1
+ for(let i=0;i<40&&!loadSize(b);i++)run(1)
+ assert.ok(loadSize(b)&&detour>2)
+ const driver={id:8,x:b.x,y:b.y,z:b.z,kit:{}}
+ assert.ok(board(driver,b)&&!b.hauling)
+ assert.ok(setHauling(b,c,true))
+ run(3);assert.equal(loadSize(b),9)
+ park(driver,2);setHauling(b,c,true)
+ for(let i=0;i<80&&c.stock[1]<18;i++)run(1)
+ assert.ok(b.delivered>=18&&b.delivered===c.stock[1],'complete two drop-offs')
+ a.owner=2;run(1);assert.equal(b.hauling,false)
+ console.log('PASS',rate,'Hz autonomous detour, handoff, resumption, levy and repeated deliveries')
+}
+routeTest(60);routeTest(120)
+const delivery={...make(7).hull,id:1,type:6,x:0,y:2,z:-15.2,r:0,hauling:true}
+const crew={id:0,built:[{x:0,y:2,z:-18}],hulls:[delivery],stock:[0]}
+haul(delivery,crew,{owner:0,x:0,z:0,radius:25},1,1/60,flat,null,[crew])
+assert.equal(crew.stock[0],7)
+console.log('PASS unload within 5 m despite blocked approach')
