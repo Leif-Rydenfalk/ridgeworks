@@ -7,6 +7,11 @@ export function trailPlan(axles=2){
  cells.push([x,1,z,15,5,2],[x,0,z,0],[x*2,0,z,4,x>0?1:3,4,x<0])
  return cells
 }
+export function reaperPlan(){
+ const plan=trailPlan()
+ plan.push([0,2,1,13],[-1,1,-2,0],[-1,1,-3,3,1,1],[0,1,-3,0],[1,1,-3,0])
+ return plan
+}
 export function switchPlan(){
  const plan=trailPlan(3)
  plan.push([0,2,1,16],[0,2,-1,19,0,0,false,['0,2,1']])
@@ -29,26 +34,29 @@ export function evaluateGate(p,vals,sw,time,fallback){
  default:return vals.length?vals.some(Boolean):fallback
  }
 }
-const partMass={0:5,1:8,4:3,12:2,13:26,15:2,8:2,16:1,17:1,18:1,19:1,20:1,21:1,22:1,23:1}
+const partMass={0:5,1:8,3:4,4:3,12:2,13:26,15:2,8:2,16:1,17:1,18:1,19:1,20:1,21:1,22:1,23:1}
 export function roverSpec(plan,feedback={},legacy=false){
  const fail=message=>{feedback.reason=message}
  if(!Array.isArray(plan)||!plan.length||plan.length>96)return fail('Use 1–96 parts.')
  const blocks=new Map(),wheels=[],springs=new Set()
- let mass=0,core,weights=0
+ let mass=0,core,motor,drum,weights=0
  for(const row of plan){
  if(!Array.isArray(row))return fail('Invalid part.')
  const [x,y,z,k,d=0,ch=0,rev=false,inputs=[]]=row
  if(![x,y,z,k,d,ch].every(Number.isSafeInteger)||Math.abs(x)>32||Math.abs(z)>32||y<0||y>48||
  typeof rev!=='boolean'||!Array.isArray(inputs))return fail('Invalid cell or part settings.')
- if(!Object.hasOwn(partMass,k))return fail('Use frame parts, wheels, springs, sensors and logic blocks.')
+ if(!Object.hasOwn(partMass,k))return fail('Use frame parts, a drum motor, wheels, springs, sensors and logic blocks.')
  if(k===8&&(d<0||d>5))return fail('Invalid sensor direction.')
- if(inputs.length&&(k!==4&&k<18||inputs.length>8||new Set(inputs).size!==inputs.length))return fail('Wire up to eight different signals into a wheel or gate.')
+ if(inputs.length&&(k!==3&&k!==4&&k<18||inputs.length>8||new Set(inputs).size!==inputs.length))return fail('Wire up to eight different signals into a wheel or gate.')
  const part=[x,y,z,k,d,ch,rev]
  if(inputs.length)part.push(inputs.slice())
  const id=[x,y,z].join()
  if(blocks.has(id))return fail('Parts overlap.')
  blocks.set(id,part)
  if(k===1){if(core)return fail('Use just one Core.');core=part}
+ if(k===3){
+ if(motor||![1,3].includes(d)||(!inputs.length&&ch!==0&&ch!==1))return fail('Use one East or West drum motor on Always, Switch or a wire.')
+ motor=part}
  if(k===4)wheels.push(part)
  if(k===13)weights++
  if(k===15)springs.add(part)
@@ -86,19 +94,33 @@ export function roverSpec(plan,feedback={},legacy=false){
  if(springs.size)return fail('Each Spring must sit above a wheel mount.')
  const sorted=[...rows].sort((a,b)=>a-b)
  if(rows.size*2!==wheels.length||sorted.some((z,i)=>i&&z-sorted[i-1]<2))return fail('Leave a gap of at least one block between axles.')
+ const rotating=new Set()
+ if(motor){
+ const [x,y,z,,d,ch,rev,inputs]=motor,sign=d===1?1:-1
+ if(y!==base+1||z>min-2)return fail('Place the motor one block above wheel height and two rows ahead of the front axle.')
+ let inertia=0
+ for(let i=1;at(x+sign*i,y,z);i++){
+ const u=x+sign*i,part=at(u,y,z)
+ if(![0,12,13].includes(part[3]))return fail('Make the drum out of Hull, Glass or Weight blocks.')
+ for(const j of [-1,1])if(at(u,y+j,z)||at(u,y,z+j))return fail('Clear the space around the rotating drum.')
+ rotating.add(part);inertia+=partMass[part[3]]*.7*.7/6
+ }
+ if(!rotating.size)return fail('Attach a drum block to the motor output.')
+ drum={x:x-cx,z:z-cz,sign,length:rotating.size,inertia,reverse:rev,channel:ch,wired:!!inputs}
+ }
  const frame=new Set([core])
  const neighbors=[[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]]
  for(const part of frame){
  const [x,y,z]=part
  for(const [i,j,k] of neighbors){
  const n=at(x+i,y+j,z+k)
- if(!n||n[3]===4||frame.has(n))continue
+ if(!n||n[3]===4||rotating.has(n)||frame.has(n))continue
  if(hubs.has(n)){
  if(part[3]!==15||j!==-1)return fail('Leave suspended axle blocks free of side welds.')
  continue}
  frame.add(n)
  }}
- if(frame.size+hubs.size+wheels.length!==blocks.size)return fail('Weld all body parts to the Core.')
+ if(frame.size+rotating.size+hubs.size+wheels.length!==blocks.size)return fail('Weld all body parts to the Core.')
  const cells=[...blocks.values()]
  let mx=0,my=0,mz=0,ix=0,iz=0,radius=0
  for(const [x,y,z,k] of cells){
@@ -117,9 +139,9 @@ export function roverSpec(plan,feedback={},legacy=false){
  }
  if(!legacy&&(Math.abs(mz)>=(max-min)*.35||Math.abs(mx)>=support))return fail('Move the weight inside the wheelbase.')
  const count=wheels.length
- return {circuit:cells.some(q=>q[3]===8||q[3]>=16),switchable:cells.some(q=>q[3]===16),cells,contacts,origin:[cx,base,cz],mass,mx,my:my/mass,mz,rack:Math.max(...cells.map(row=>row[1]-base))*.7+.94,
+ return {...(drum?{drum}:{}),circuit:!!drum||cells.some(q=>q[3]===8||q[3]>=16),switchable:!!(drum&&!drum.wired&&drum.channel===1)||cells.some(q=>q[3]===16),cells,contacts,origin:[cx,base,cz],mass,mx,my:my/mass,mz,rack:Math.max(...cells.map(row=>row[1]-base))*.7+.94,
  rollInertia:Math.max(.4,ix/mass-mx*mx+.65),pitchInertia:Math.max(.4,iz/mass-mz*mz+.65),
- axleMean:contacts.reduce((sum,q)=>sum+q[1]*.7,0)/count,radius,capacity:count*6,wood:Math.max(4,plan.length-count*2),iron:count+2+weights*2}
+ axleMean:contacts.reduce((sum,q)=>sum+q[1]*.7,0)/count,radius,capacity:count*6,wood:Math.max(4,plan.length-count*2),iron:count+2+weights*2+(drum?3:0)}
 }
 export const depot=a=>({x:a.x,z:a.z-a.radius+5})
 export const loadSize=b=>b.bins.reduce((a,v)=>a+v,0)
@@ -148,7 +170,7 @@ function motors(p,dt,ground,blocked,c,s){
  if(!net){
  const nodes=new Map(),wheels=[]
  for(const [x,y,z,k,d,,,inputs=[]] of design.cells){
- if(k===4||k===8||k>=16){
+ if(k===3||k===4||k===8||k>=16){
  const node={x:(x-design.origin[0])*.7,z:(z-design.origin[2])*.7,k,d,inputs,buffer:[],out:false}
  nodes.set([x,y,z].join(),node)
  if(k===4)wheels.push(node)
@@ -167,6 +189,7 @@ function motors(p,dt,ground,blocked,c,s){
  q.state=evaluateGate(q,q.inputs.map(id=>net.nodes.get(id).out),b.switchOn,net.time,q.k===4)
  }
  for(const q of net.nodes.values())q.out=q.state
+ for(const q of net.nodes.values())if(q.k===3)b.drumOn=design.drum.wired?q.out:design.drum.channel===0||!!b.switchOn
  b.powered=net.wheels.filter(q=>q.out).length
  }
  return net.wheels
@@ -218,6 +241,13 @@ export function driveRover(p,dt,gas,turn,ground,blocked){
  const drag=1/(1+dt*(.06+.05*Math.hypot(p.vx,p.vz)))
  p.vx=(p.vx+dt*(s*accel+c*side/m))*drag
  p.vz=(p.vz+dt*(-c*accel+s*side/m))*drag
+ if(design.drum){
+ const d=design.drum,old=b.drumSpeed||0,target=b.drumOn?2.6*d.sign*(d.reverse?1:-1):0
+ const limit=6*dt/d.inertia
+ b.drumSpeed=old+Math.max(-limit,Math.min(limit,target-old))
+ b.phase=((b.phase||0)+b.drumSpeed*dt)%(2*Math.PI)
+ torque-=(b.drumSpeed-old)*d.inertia/dt
+ }
  p.vy+=(lift/m-9.81)*dt;p.y+=p.vy*dt
  state.pitch+=(torque/(m*design.pitchInertia)-state.pitch*2)*dt
  state.roll+=(bank/(m*design.rollInertia)-state.roll*2)*dt
@@ -248,6 +278,7 @@ export function setHauling(b,c,enabled){
  c.parts.CPU--;c.mill.boards--;b.controller=true
  }
  if(!!b.hauling!==enabled){
+ if(!enabled&&b.design.drum){b.drumSpeed=0;b.drumOn=false;b.cut=0;b.cutting=null}
  drivers.delete(b)
  b.hauling=enabled;b.job=enabled?'Finding route':'Parked'
  }
@@ -259,6 +290,29 @@ export function loadRover(b,c,a,node,t){
  const duty=c.gov.levy?Math.floor(amount/4):0
  c.gov.vault[a.tier]+=duty;b.bins[a.tier]+=amount-duty
  return amount
+}
+// Accumulate shaft travel only while a powered cutter touches a live deposit.
+export function cutDeposit(p,c,a,t,dt,height,gatherAt){
+ const b=p.hull,d=b.design.drum
+ if(!d)return 0
+ const reset=()=>{b.cut=0;b.cutting=null;return 0}
+ if(!b.drumOn||!b.drumSpeed||loadSize(b)>=b.design.capacity||!a.ore||
+ (a.owner>=0&&a.owner!==c.id&&!c.treaties.includes(a.owner)))return reset()
+ const s=Math.sin(p.bearing),cos=Math.cos(p.bearing),z=d.z*.7
+ for(let i=0;i<18;i++){
+ if(a.empty[i]>t)continue
+ const q=gatherAt(a,i),dx=q.x-p.x,dz=q.z-p.z
+ if(Math.abs(-s*dx+cos*dz-z)>1.12)continue
+ const u=(cos*dx+s*dz)*d.sign-d.x*.7*d.sign
+ if(u<-.12||u>d.length*.7+.82)continue
+ const y=p.y+1.13+(d.x*.7+d.sign*u)*p.roll-z*p.pitch
+ if(Math.abs(y-height(a,q.x,q.z)-.3)>1.05)continue
+ b.cut=(b.cutting===i?b.cut:0)+Math.abs(b.drumSpeed)*dt;b.cutting=i
+ if(b.cut<1.3)return 0
+ reset()
+ return loadRover(b,c,a,i,t)
+ }
+ return reset()
 }
 export function unloadRover(p,c,a){
  const b=p.hull,n=loadSize(b)
@@ -323,7 +377,7 @@ export function haul(b,c,a,t,dt,height,gatherAt,crews){
  const targets=[],load=loadSize(b)
  // Long chassis collect a batch across several deposits before the return leg.
  if(!load||b.design.capacity>24&&load<b.design.capacity&&t-p.firstLoad<25){
- if(a.ore)for(let node=0;node<18;node++)if(!(a.empty[node]>t))targets.push({...gatherAt(a,node),node})
+ if(a.ore)for(let node=0;node<18;node++)if(!(a.empty[node]>t)&&!(node===p.skip&&t<p.until))targets.push({...gatherAt(a,node),node})
  }
  p.route=targets.length?route(p,targets,ground,crews,a):null
  if(!p.route&&load)p.route=route(p,[depot(a)],ground,crews,a)
@@ -338,7 +392,19 @@ export function haul(b,c,a,t,dt,height,gatherAt,crews){
  if(p.route){
  const {goal,path}=p.route
  const loaded=goal.node===undefined
- if(arrived(p,goal,ground)){
+ if(!loaded&&b.design.drum&&arrived(p,goal,ground)){
+ // Point the centre of the cutter at the chosen deposit and creep into range.
+ const d=b.design.drum,u=(d.x+d.sign*(d.length+1)/2)*.7,z=-d.z*.7
+ const angle=Math.atan2(goal.x-p.x,p.z-goal.z)-Math.atan2(u,z)-p.bearing
+ const error=Math.atan2(Math.sin(angle),Math.cos(angle))
+ const gap=dist(p,goal)-Math.hypot(u,z),speed=Math.hypot(p.vx,p.vz)
+ turn=Math.max(-1,Math.min(1,error*2))
+ if(Math.abs(error)<.25&&Math.abs(gap)>.4&&speed<1.3)gas=Math.sign(gap)
+ b.job=!b.drumOn?'Waiting for drum':b.cut?'Cutting':'Aligning drum'
+ if(b.drumOn&&!b.cut&&t-p.progress>9){
+ p.skip=goal.node;p.until=t+15;p.route=null;p.retry=t+.2
+ }
+ }else if(arrived(p,goal,ground)){
  if(Math.hypot(p.vx,p.vz)<1.8){
  if(loaded)unloadRover(p,c,a)
  else{if(!loadSize(b))p.firstLoad=t;loadRover(b,c,a,goal.node,t)}
@@ -356,5 +422,12 @@ export function haul(b,c,a,t,dt,height,gatherAt,crews){
  }
  }
  driveRover(p,dt,gas,turn,ground,roverObstacles(p,crews))
+ if(b.design.drum){
+ const empty=!loadSize(b)
+ if(cutDeposit(p,c,a,t,dt,height,gatherAt)){
+ if(empty)p.firstLoad=t
+ p.route=null;p.retry=t+.55;b.job='Loading'
+ }
+ }
  Object.assign(b,{x:p.x,y:p.y,z:p.z,r:p.bearing,pitch:p.pitch,roll:p.roll})
 }

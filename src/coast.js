@@ -319,12 +319,20 @@ const clouds=group(s),heavens=group(s)
  if(g?.k!==signature){
  if(g)s.remove(g)
  g=group(s);models.set(id,g);g.k=signature;g.axles=[]
- const frame=group(g)
+ const frame=group(g),drum=b.design.drum
+ if(drum)g.rotor=group(g,drum.x*.7,1.13,drum.z*.7)
  const [cx,base,cz]=b.design.origin
  const top=Math.max(...b.design.cells.map(row=>row[1]-base))
  for(const [a,yCell,d,k,dir] of b.design.cells){
  const u=(a-cx)*.7,w=(d-cz)*.7,h=yCell-base
- if(k===4){
+ if(k===3){
+ box(frame,0x1b4053,u,1.13,w,.68,.65,.65)
+ cyl(frame,0xffaf26,u,1.13,w,.21,.75).rotation.z=pi/2
+ }else if(drum&&d-cz===drum.z&&h===1&&(a-cx-drum.x)*drum.sign>0&&(a-cx-drum.x)*drum.sign<=drum.length){
+ const along=u-drum.x*.7
+ box(g.rotor,k===13?0x565369:k===12?0x87dfe5:0xf2a623,along,0,0,.68,.65,.65)
+ for(const side of [-1,1])box(g.rotor,0x233645,along,.335*side,0,.56,.07,.19)
+ }else if(k===4){
  const axle=group(g,u,.43,w),wheel=group(axle)
  cyl(wheel,0x213042,0,0,0,.434,.54,1,18).rotation.z=pi/2
  cyl(wheel,0xff9a34,0,0,0,.27,.57).rotation.z=pi/2
@@ -351,6 +359,10 @@ const clouds=group(s),heavens=group(s)
  axle.position.y=clamp(.43+h-y-(u-b.design.mx)*roll+(w-b.design.mz)*pitch,.18,.73)
  if(!b.atSea)wheel.rotation.x+=(dz*Z(r)-dx*X(r))/.434
  spring.position.y=axle.position.y;spring.scale.y=(1.13-axle.position.y)/.7}
+ if(g.rotor){
+ const delta=(b.phase||0)-g.rotor.rotation.x
+ g.rotor.rotation.x+=Math.atan2(Math.sin(delta),Math.cos(delta))*.55
+ }
  g.beacon.visible=!!b.hauling
  g.cargo.children.forEach((q,i)=>q.visible=loadSize(b)>i*6)
  visible.add(id);g.visible=true;return g
@@ -696,6 +708,7 @@ const clouds=group(s),heavens=group(s)
  let slots=[]
  try{slots=JSON.parse(localStorage.getItem('rw-plans'))||[]}catch{}
  for(let i=0;i<3;i++)if(slots[i])designButton(slots[i],'blueprint '+(i+1))
+ designButton(reaperPlan(),'Reaper · Q harvests on contact')
  designButton(switchPlan(),'Switchback · Q toggles motors')
  line('M opens designs in the lab. K saves a blueprint slot.')
  btn('Edit in suspension lab',()=>goScenario('trail'))
@@ -1089,7 +1102,7 @@ if(!mode&&hovered)$('info').textContent=hovered.range>(extra.kit.lens?20:12)?'Ap
  else if(mode&&extra.kit.autopilot)$('info').textContent='Autopilot · P to take the helm'
  else if(mode===5){
  const rover=snap.rovers?.find(q=>q.driver===id)
- $('info').textContent='Trail rover · '+(rover?loadSize(rover):0)+'/'+(rover?.design.capacity||24)+(rover?.design.circuit?' · '+(rover.powered??0)+' powered'+(rover.design.switchable?' · Q switch '+(rover.switchOn?'ON':'OFF'):''):'')+' · WASD drive · E load · Slow at camp to unload · F exit'}
+ $('info').textContent='Trail rover · '+(rover?loadSize(rover):0)+'/'+(rover?.design.capacity||24)+(rover?.design.circuit?' · '+(rover.powered??0)+' powered'+(rover.design.switchable?' · Q switch '+(rover.switchOn?'ON':'OFF'):''):'')+(rover?.design.drum?' · Drum '+(rover.drumOn?(rover.cut?'cutting '+Math.floor(rover.cut/1.3*100)+'%':'ON · touch timber or ore'):'OFF'):'')+' · WASD drive · E load · Slow at camp to unload · F exit'}
  else if(mode)$('info').textContent=(mode===4?'Rocket · Space or O to launch':mode===3?'Throttle '+(extra.throttle||0)+'% · '+extra.speed+' m/s · '+Math.round(y)+' m · W/S power · A/D bank · ↓/↑ pitch · Q/E rudder · Space brake · Z center':world.tech[mode]+' · W throttle · A/D steer')+' · V view · F exit'
  if(placement)$('info').textContent=placement.name+(placement.valid?' · Click to place':' · Site blocked')+' · R rotate · Esc cancel'
  nav.children[2].dataset.ready=ready?'yes':''

@@ -701,8 +701,8 @@ function battle(dt){
  for(let x=-4;x<=3;x++)put(x,0,0,6,1)
  put(-4,0,1,5);put(-4,1,1,7,0);put(2,1,1,8,0)
  put(4,0,1,5);put(4,1,1,9,0,2,false,['2,1,1'])
- }else if(n>=5&&n<=8){
- for(const row of n===8?switchPlan():trailPlan(n-3))put(...row)
+ }else if(n>=5&&n<=9){
+ for(const row of n===9?reaperPlan():n===8?switchPlan():trailPlan(n-3))put(...row)
  }else if(n===3){
  put(0,0,0,5);put(0,1,0,3,4);for(let x=-3;x<=3;x++)put(x,2,0,x===3?13:0)
  }
@@ -1091,7 +1091,7 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  function toggleJet(){if(piloting)return pilot();jet=!jet;ui();toast(jet?'Jetpack • Space lifts, Shift boosts':'Walking')}
  $('manual').onclick=$('back').onclick=guide;$('bird').onclick=changeView;$('launch').onclick=()=>running?stop():start();$('buildmode').onclick=toggleJet
  $('valley').onclick=()=>{location.hash='valley';location.reload()}
- for(let [i,name] of ['Starling ship','Scout rover','Sorting line','Rotary arm','Empty pad','Trail rover','Six-wheel hauler','Eight-wheel hauler','Switchback · wired hauler'].entries()){
+ for(let [i,name] of ['Starling ship','Scout rover','Sorting line','Rotary arm','Empty pad','Trail rover','Six-wheel hauler','Eight-wheel hauler','Switchback · wired hauler','Reaper · rotary harvester'].entries()){
  let b=document.createElement('button');b.textContent=name;b.onclick=()=>{if(running)stop();record();example(i);homeView();hideGhost();guide();ui()};$('designs').append(b)}
  const aimRay=new T.Raycaster(),padPlane=new T.Plane(up,0)
  let arrow=new T.ArrowHelper(front,vec(),1.05,0xffb432,.22,.17);s.add(arrow)
@@ -1360,7 +1360,7 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  if(!running&&scenario==='trail'){
  const feedback={},spec=roverSpec([...map.values()].map(p=>[p.x,p.y,p.z,p.k,p.d,p.ch,p.rev,p.inputs]),feedback)
  $('goal').textContent=spec?spec.contacts.length+' wheels · '+spec.mass+' kg':'Campaign design'
- $('desc').textContent=spec?spec.wood+' wood + '+spec.iron+' iron · '+spec.capacity+' cargo. K saves a slot. Build under Vehicles on the islands.':feedback.reason
+ $('desc').textContent=spec?(spec.drum?(spec.drum.wired?'Wired drum. ':spec.drum.channel?'G tests the drum. ':'Always-on drum. '):'')+spec.wood+' wood + '+spec.iron+' iron · '+spec.capacity+' cargo. K saves a slot. Build under Vehicles on the islands.':feedback.reason
  }
  if(trip){$('goal').textContent=trip.body.name+' · '+['Climbing','Cruising','Approach'][trip.stage]
  $('desc').textContent=Math.round(center.distanceTo(trip.body.b.position)-trip.body.r)+' m to surface · WASD cancels'}

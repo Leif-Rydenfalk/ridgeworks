@@ -64,6 +64,29 @@ async function main(){
  console.log('PASS browser automated asteroid delivery and island freight report')
  return
  }
+ if(process.env.RIDGE_CHASSIS==='drum'){
+ page.setDefaultTimeout(60000)
+ await page.goto('http://127.0.0.1:'+port+'/#trail')
+ await page.locator('#launch').filter({hasText:'Reset'}).waitFor()
+ await press('Enter');await press('m')
+ await page.getByRole('button',{name:'Reaper · rotary harvester'}).click()
+ await page.locator('#desc').filter({hasText:'G tests the drum'}).waitFor()
+ await shot('reaper')
+ await page.locator('#islebtn').click()
+ await page.locator('#info').filter({hasText:'Board Motorboat'}).waitFor()
+ await page.getByRole('button',{name:'Vehicles',exact:true}).click()
+ await page.getByRole('button',{name:/Build Trail rover/}).click()
+ const info=page.locator('#info')
+ await info.filter({hasText:'Drum OFF'}).waitFor()
+ await press('q')
+ await info.filter({hasText:'Drum ON'}).waitFor()
+ await shot('drum')
+ await press('q')
+ await info.filter({hasText:'Drum OFF'}).waitFor()
+ assert.deepEqual(errors,[])
+ console.log('PASS lab design, imported powered drum and campaign switch')
+ return
+ }
  if(process.env.RIDGE_CHASSIS){
  page.setDefaultTimeout(60000)
  await page.goto('http://127.0.0.1:'+port+'/#trail')

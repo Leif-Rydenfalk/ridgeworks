@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {switchPlan,driveRover,roverObstacles,roverSpec,trailPlan} from '../rules/rover.mjs'
+import {reaperPlan,cutDeposit,switchPlan,driveRover,roverObstacles,roverSpec,trailPlan} from '../rules/rover.mjs'
 const make=n=>({hull:{bins:[n],design:roverSpec(trailPlan())},y:2,x:0,z:0,pitch:0,roll:0,vx:0,vy:0,vz:0,bearing:0,spin:0})
 const flat=()=>2,clear=()=>false
 const p=make(0)
@@ -37,6 +37,42 @@ function sway(high,load=0){
 }
 assert.ok(sway(true)>sway(false),'raising the same ballast increases roll')
 assert.ok(sway(false,24)>sway(false),'roof cargo increases roll')
+for(const hz of [60,120,240]){
+ const plan=reaperPlan(),q=make(0),feedback={},b=q.hull
+ b.design=roverSpec(plan,feedback)
+ assert.ok(b.design,feedback.reason)
+ assert.deepEqual(roverSpec(b.design.cells),b.design)
+ assert.ok(!roverSpec([...plan,[0,1,-2,0]]),'side weld jams drum')
+ assert.ok(!roverSpec(plan.slice(0,-2)),'motor needs a load')
+ const a={id:0,tier:0,owner:1,ore:30,empty:{}},c={id:0,treaties:[],gov:{levy:true,vault:[0]}}
+ let t=0,hit={x:.25,z:-2.1},harvest=0
+ const run=n=>{
+ for(let i=0;i<n;i++){
+ t+=1/hz
+ driveRover(q,1/hz,0,0,flat,clear)
+ harvest+=cutDeposit(q,c,a,t,1/hz,flat,(_,j)=>j?{x:20,z:20}:hit)
+ }}
+ run(hz)
+ assert.equal(b.phase,0)
+ b.switchOn=true;run(hz)
+ assert.ok(b.phase<0&&b.drumSpeed===-2.6)
+ assert.equal(harvest,0,'no treaty')
+ c.treaties=[1];run(Math.floor(hz*.3))
+ assert.ok(b.cut>0&&harvest===0)
+ hit.z=2.1;run(hz)
+ assert.equal(b.cut,0,'contact lost')
+ hit.z=-2.1;run(hz*2)
+ assert.deepEqual([harvest,a.ore,c.gov.vault[0],b.bins[0]],[12,18,3,9])
+ b.switchOn=false;run(hz)
+ assert.equal(b.drumSpeed,0)
+ const motor=plan.find(row=>row[3]===3)
+ plan.push([0,2,-1,16])
+ motor[6]=true;motor[7]=['0,2,-1']
+ q.hull={design:roverSpec(plan),switchOn:true,bins:[0]}
+ for(let i=0;i<hz;i++)driveRover(q,1/hz,0,0,flat,clear)
+ assert.equal(q.hull.drumSpeed,2.6)
+ console.log('PASS',hz,'Hz powered harvester, contact, switch wiring, treaty and shared depletion')
+}
 const aircraft={x:0,y:12,z:-1}
 const crews=[{built:[],hulls:[aircraft]}]
 assert.ok(!roverObstacles(p,crews)(0,-.1))
@@ -119,6 +155,25 @@ function routeTest(rate){
  console.log('PASS',rate,'Hz autonomous detour, handoff, resumption, levy and repeated deliveries')
 }
 routeTest(60);routeTest(120)
+for(const rate of [60,120,240]){
+ const b={...make(0).hull,id:1,type:6,x:0,y:2,z:-20,r:0,hauling:true,design:roverSpec(reaperPlan())}
+ const a={id:0,owner:0,x:0,z:0,radius:25,tier:0,ore:30,empty:{}}
+ const c={id:0,gov:{levy:false,vault:[0]},stock:[0],hulls:[b],built:[]}
+ let i=0
+ const tick=()=>haul(b,c,a,++i/rate,1/rate,flat,(_,i)=>i?{x:20,z:2}:{x:3,z:-10},[c])
+ while(i<rate*10)tick()
+ assert.equal(a.ore,30,'controller cannot collect with an idle drum')
+ b.switchOn=true
+ while(!b.cut&&i<rate*22)tick()
+ assert.ok(b.cut>0)
+ setHauling(b,c,false)
+ assert.ok(!b.drumSpeed&&!b.cut)
+ b.controller=true;setHauling(b,c,true)
+ while(!b.delivered&&i<rate*50)tick()
+ assert.equal(b.delivered,12)
+ assert.equal(a.ore,18)
+ console.log('PASS',rate,'Hz automatic drum alignment, interlock, pause and delivery')
+}
 const delivery={...make(7).hull,id:1,type:6,x:0,y:2,z:-15.2,r:0,hauling:true}
 const crew={id:0,built:[{x:0,y:2,z:-18}],hulls:[delivery],stock:[0]}
 haul(delivery,crew,{owner:0,x:0,z:0,radius:25},1,1/60,flat,null,[crew])

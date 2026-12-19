@@ -6,7 +6,7 @@ import {makePatrols,advancePatrols,patrolHit,reroute,contacts,freshYard,describe
 import {flow,sailing,order,labor,charter,freight,helm,berth} from './rules/maritime.mjs'
 import {cutsPier,deckHeight,landing,harborContacts} from './rules/harbor.mjs'
 import {parking,bookFerry,recall} from './rules/ferry.mjs'
-import {haul,setHauling,loadRover,unloadRover,trailPlan,roverSpec,roverObstacles,driveRover,depot,loadSize} from './rules/rover.mjs'
+import {reaperPlan,cutDeposit,haul,setHauling,loadRover,unloadRover,trailPlan,roverSpec,roverObstacles,driveRover,depot,loadSize} from './rules/rover.mjs'
 import {hullTypes,reach,launchHull,board,trackHull,park} from './rules/vehicles.mjs'
 import {systemLayout,surfaceSites,advanceSites,extract} from './rules/surface.mjs'
 import {integrate,fly} from './rules/motion.mjs'
@@ -417,6 +417,10 @@ function step(dt){
  if(p.mode===5){
  const b=p.hull
  driveRover(p,dt,f,side,(x,z)=>beachHeight(a,x,z),roverObstacles(p,crews))
+ if(b.design.drum){
+ const before=loadSize(b),cut=cutDeposit(p,c,islands[b.island],t,dt,beachHeight,gatherAt)
+ if(cut){p.work+=cut;tell(p,'Drum collected '+(loadSize(b)-before)+' '+resources[islands[b.island].tier])}
+ }
  const unloaded=unloadRover(p,c,islands[b.island])
  if(unloaded)tell(p,a.tier?'Stored '+unloaded+' at the wharf · Cargo routes in Build':'Unloaded '+unloaded+' resources at camp')
  }
@@ -629,7 +633,7 @@ function broadcast(){
  const ranking=crews.map(c=>[c.name,c.score,c.leader,c.tech,c.trust])
  const packets=new Map(),rosters=crews.map(c=>members(c.id).map(a=>[a.id,a.name,a.work])),bases=crews.flatMap(w=>w.built)
  const sites=crews.flatMap(c=>c.sites)
- const rovers=crews.flatMap(c=>c.hulls.filter(b=>b.type===6&&b.driver).map(({driver,design,bins,island,powered,switchOn})=>({driver,design,bins,island,powered,switchOn})))
+ const rovers=crews.flatMap(c=>c.hulls.filter(b=>b.type===6&&b.driver).map(({driver,design,bins,island,powered,switchOn,phase,drumSpeed,drumOn,cut})=>({driver,design,bins,island,powered,switchOn,phase,drumSpeed,drumOn,cut})))
  const deckPlans=crews.flatMap(c=>c.hulls.filter(b=>b.atSea).map(b=>({crew:c.id,id:b.id,design:b.design,island:b.island,bins:b.bins,atSea:true})))
  const parked=crews.flatMap(c=>c.hulls.filter(b=>!b.driver&&!b.atSea).map(b=>({...b,crew:c.id})))
  const operations=crews.map(()=>[])
@@ -834,6 +838,18 @@ if(process.argv.includes('--test')){
  const count=ferry.deliveries
  for(let i=0;i<12000&&ferry.deliveries===count;i++)step(1/60)
  check(ferry.deliveries>count&&rover.delivered>prior&&c.wharves?.[8]!==undefined,'midgame iron travels by rover and sailboat')
+ spawn(p);c.stock[0]=40;c.stock[1]=40
+ act(p,{op:'rover',plan:reaperPlan()})
+ for(let i=0;i<600&&p.mode!==5;i++)step(1/60)
+ check(p.mode===5&&p.hull.design.drum,'build and board Reaper')
+ const reaper=p.hull,tree=gatherAt(home,2)
+ Object.assign(p,{x:tree.x,z:tree.z+2.1,y:beachHeight(home,tree.x,tree.z+2.1),bearing:0})
+ home.empty[2]=0;home.ore=30
+ act(p,{op:'switch'})
+ for(let i=0;i<180&&!loadSize(reaper);i++)step(1/120)
+ check(loadSize(reaper)===12&&home.empty[2]>t,'powered drum loads timber through host contact without a gather command')
+ releaseHull(p)
+ check(!reaper.drumSpeed&&!reaper.cut,'parking stops the cutter')
  spawn(p);act(p,{op:'orbit'})
  for(let i=0;i<300&&!p.mode;i++)step(1/60)
  check(p.mode===4&&p.hull.type===5,'walk to launch pad and board rocket')
