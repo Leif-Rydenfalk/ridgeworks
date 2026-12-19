@@ -114,8 +114,81 @@ function haulCrystal(y,s,c,rocks,t,dt){
  s.nextCut=t+.65;s.mining=s.load<s.plan.capacity&&r.left>0
  if(!r.left)r.t=t+140
 }
-export function advanceYards(yards,crews,rocks,t,dt){
- const all=yards.flatMap(y=>y.ships)
+// The first off-world landing is sheltered. Outer mining sites have
+// interceptors in the moving planet's frame. Save damage and downtime,
+// never a lock on a pilot whose connection ID could be reused.
+export function makePatrols(worlds,saved=[]){
+ const patrols=[]
+ for(let world=1;world<worlds.length;world++)for(let i=0;i<(world>=7?2:1);i++){
+ const id='patrol-'+world+'-'+i,prior=saved.find(q=>q.id===id)
+ patrols.push({id,world,crew:-1,hp:prior?.hp??36,ready:prior?.ready||0,
+ phase:worlds[world].phase+i*Math.PI,u:0,v:0,w:0})
+ }
+ return patrols
+}
+export function patrolHit(q,power,t){
+ if(q.hp<=0)return false
+ q.hp=Math.max(0,q.hp-power)
+ if(q.hp)return false
+ q.ready=t+90;q.lock=null;q.beam=null
+ return true
+}
+function visibleFrom(q,p){
+ // Test the segment against the planet beneath this patrol.
+ const a=q.center,dx=p.x-q.x,dy=p.y-q.y,dz=p.z-q.z
+ const f=Math.min(1,Math.max(0,((a.x-q.x)*dx+(a.y-q.y)*dy+(a.z-q.z)*dz)/(dx*dx+dy*dy+dz*dz||1)))
+ return (q.x+f*dx-a.x)**2+(q.y+f*dy-a.y)**2+(q.z+f*dz-a.z)**2>=(a.r-.5)**2
+}
+export function advancePatrols(patrols,worlds,sites,targets,t,dt,hit){
+ for(const q of patrols){
+ if(q.hp<=0){
+ if(q.ready>t)continue
+ q.hp=36;q.center=null;q.u=q.v=q.w=0
+ }
+ const site=sites[q.world*3],r=worlds[q.world].r
+ const a={x:site.x-site.dx,y:site.y-site.dy,z:site.z-site.dz,r}
+ const angle=q.phase+t*.18
+ let x=a.x+Math.cos(angle)*54,y=a.y+r+34,z=a.z+Math.sin(angle)*54
+ if(q.center){
+ q.x+=a.x-q.center.x;q.y+=a.y-q.center.y;q.z+=a.z-q.center.z
+ }else{q.x=x;q.y=y;q.z=z}
+ q.center=a
+ let prey,range=175
+ for(const p of targets){
+ if(p.docked||p.build||p.hp<=0||Math.abs(p.x-q.x)>=range||Math.abs(p.z-q.z)>=range)continue
+ const d=distance(p,q)
+ if(d<range&&visibleFrom(q,p)){prey=p;range=d}
+ }
+ if(prey&&distance(prey,site)<150){
+ x=prey.x+Math.cos(angle)*29;y=prey.y+18;z=prey.z+Math.sin(angle)*29
+ }
+ // Acceleration-limited chase with a tether above the mine.
+ const dx=x-q.x,dy=y-q.y,dz=z-q.z
+ const k=Math.min(1.2,19/(Math.hypot(dx,dy,dz)||1))
+ const du=dx*k-q.u,dv=dy*k-q.v,dw=dz*k-q.w
+ const f=Math.min(1,dt*28/(Math.hypot(du,dv,dw)||1))
+ q.u+=du*f;q.v+=dv*f;q.w+=dw*f
+ q.x+=q.u*dt;q.y+=q.v*dt;q.z+=q.w*dt
+ const n=distance(q,a)
+ if(n<r+6){
+ const scale=(r+6)/n
+ q.x=a.x+(q.x-a.x)*scale;q.y=a.y+(q.y-a.y)*scale;q.z=a.z+(q.z-a.z)*scale
+ }
+ if(q.beam?.until<=t)q.beam=null
+ if(q.lock){
+ const aim=q.beam={x:a.x+q.lock.x,y:a.y+q.lock.y,z:a.z+q.lock.z,until:q.lock.at+.2}
+ if(t>=q.lock.at){
+ const target=targets.find(v=>v.id===q.lock.id)
+ if(target&&!target.docked&&target.hp>0&&distance(aim,target)<5&&distance(target,q)<115&&visibleFrom(q,target))hit(target)
+ q.lock=null;q.ready=t+2.4
+ }
+ }else if(prey&&range<95&&t>=q.ready){
+ q.lock={id:prey.id,x:prey.x-a.x,y:prey.y-a.y,z:prey.z-a.z,at:t+1.2}
+ }
+ }
+}
+export function advanceYards(yards,crews,rocks,t,dt,patrols=[]){
+ const all=yards.flatMap(y=>y.ships).concat(patrols)
  for(let [i,y] of yards.entries()){
  const c=crews[i]
  for(let s of y.ships){
@@ -128,9 +201,13 @@ export function advanceYards(yards,crews,rocks,t,dt){
  }
  if(s.role==='guard'){
  let escort=y.ships.find(q=>q.role==='cargo'&&q.node===s.node&&q.hp>0&&!q.build)
- let target=all.filter(q=>q.crew!==i&&!c.treaties.includes(q.crew)&&!q.build&&q.hp>0&&distance(s,q)<130)
+ let target=all.filter(q=>q.crew!==i&&!c.treaties.includes(q.crew)&&!q.build&&q.hp>0&&distance(s,q)<130&&(!q.center||visibleFrom(q,s)))
  .sort((a,b)=>distance(s,a)-distance(s,b))[0]
- if(target&&s.cool<=t){target.hp-=Math.min(30,7*s.plan.guns);s.cool=t+.8;s.fire=target.id}
+ if(target&&s.cool<=t){
+ const power=Math.min(30,7*s.plan.guns)
+ if(target.center)patrolHit(target,power,t)
+ else target.hp-=power
+ s.cool=t+.8;s.fire=target.id}
  if(s.cool<t+.6)s.fire=0
  let q=escort||rocks[s.node]
  steer(s,target||{x:q.x+8,y:q.y+8+(q.r||0),z:q.z-6},dt,target?25:1)
@@ -151,7 +228,7 @@ export function aimTarget(p,m,ships,crew){
  for(let q of ships){
  if(q.crew===p.crew||crew.treaties.includes(q.crew)||q.docked||q.build||q.hp<=0)continue
  let u=(q.x-p.x)*m.dx+(q.y-p.y)*m.dy+(q.z-p.z)*m.dz
- if(u>0&&u<best&&distance(q,p)**2-u*u<12){best=u;hit=q}
+ if(u>0&&u<best&&distance(q,p)**2-u*u<12&&(!q.center||visibleFrom(q,p))){best=u;hit=q}
  }
  return hit
 }

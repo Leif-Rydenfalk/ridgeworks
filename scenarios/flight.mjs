@@ -114,6 +114,27 @@ const scenario=`
  let hello={id:8,rocks:[{x:300,y:50,z:0,r:12}]}
  let fleetPacket={t:240,crystal:15,remaining:[22],yard:{count:0},fleet:[[8,0,0,2,0,0,100]]}
  packet(hello);packet(fleetPacket)
+ const sight=core.m.position.clone().add(vec(0,0,-45))
+ const contact=['patrol-1-0',...sight.toArray(),36,spaceID,core.m.position.toArray(),1]
+ packet({...fleetPacket,patrols:[contact]})
+ glidePeers(.016,core.m.position)
+ const foe=closePatrol(core.m.position)
+ assert.ok(foe?.beam.visible&&foe.hp===36)
+ const lumen=planets[2],pole=tv(lumen.b.position).addScaledVector(up,lumen.r+10)
+ const opposite=tv(lumen.b.position).addScaledVector(up,-lumen.r-10)
+ packet({...fleetPacket,patrols:[['patrol-1-0',...opposite.toArray(),36,0,null,1]]})
+ assert.ok(!clearShot(pole,foe)&&!closePatrol(pole),'no targeting through Lumen')
+ packet({...fleetPacket,patrols:[contact]})
+ assert.equal(invaders.length,0)
+ const sent=[]
+ socket.send=d=>sent.push(JSON.parse(d))
+ nextShot=0;overhead=true;shoot()
+ assert.ok(!sent.some(d=>d.op==='salvo'))
+ shoot(null,true)
+ assert.ok(sent.some(d=>d.op==='salvo'&&d.patrol===contact[0]&&d.dz<-.99))
+ packet(fleetPacket);assert.ok(!closePatrol(core.m.position))
+ overhead=false
+ console.log('PASS shared interceptor mesh, warning line, orbit-view cannon salvo and removal')
  const emptyMass=ship.mass
  ship.velocity.set(10,0,0)
  packet({payload:3,capacity:4})

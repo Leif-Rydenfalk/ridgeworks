@@ -9,7 +9,7 @@ const host=fork(resolve('host.mjs'),[],{cwd:dir,env:{...process.env,RIDGE_SCENAR
 async function main(){
  const [{port}]=await once(host,'message')
  const browser=await chromium.launch({executablePath:process.env.CHROME||'/usr/bin/google-chrome',args:['--enable-unsafe-swiftshader']})
- const page=await browser.newPage({deviceScaleFactor:process.env.RIDGE_CHASSIS||process.env.RIDGE_BELT ? .55 : 1,viewport:{width:1152,height:720}})
+ const page=await browser.newPage({deviceScaleFactor:process.env.RIDGE_PATROL ? .48 : process.env.RIDGE_CHASSIS||process.env.RIDGE_BELT ? .55 : 1,viewport:{width:1152,height:720}})
  const errors=[]
  page.on('pageerror',e=>{console.error(e);errors.push(e.message)})
  const shot=name=>page.screenshot({path:join(dir,name+'.jpg'),quality:80})
@@ -17,6 +17,23 @@ async function main(){
  const press=k=>page.keyboard.press(k)
  try{
  console.log('Evidence',dir)
+ if(process.env.RIDGE_PATROL){
+ page.setDefaultTimeout(90000)
+ await page.goto('http://127.0.0.1:'+port+'/#launch')
+ await page.locator('#panel').filter({hasText:'crew ships'}).waitFor()
+ await page.locator('#atlasbtn').click()
+ await page.locator('#atlas button').filter({hasText:'Lumen · Guarded'}).click()
+ await page.locator('#patrol-guide').waitFor({timeout:360000})
+ await shot('patrol')
+ await page.keyboard.down('e')
+ try{await page.locator('#panel').filter({hasText:'Kills 1'}).waitFor({timeout:45000})}
+ finally{await page.keyboard.up('e')}
+ await page.locator('#patrol-guide').waitFor({state:'hidden'})
+ await shot('victory')
+ assert.deepEqual(errors,[])
+ console.log('PASS guarded chart, piloted flight to Lumen and shared patrol defense')
+ return
+ }
  if(process.env.RIDGE_BELT){
  page.setDefaultTimeout(90000)
  await page.goto('http://127.0.0.1:'+port+'/#launch')

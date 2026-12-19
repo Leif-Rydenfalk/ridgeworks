@@ -2,7 +2,7 @@
 import {list,moveKit,runPlant,govern,equip,prepare,use,privateState} from './rules/index.mjs'
 import {stages,fabricate} from './rules/chips.mjs'
 import {cruiseLimit,packMotion,motionPatch,withDistant} from './rules/snapshot.mjs'
-import {reroute,contacts,freshYard,describe,commission,advanceYards,aimTarget} from './rules/orbital.mjs'
+import {makePatrols,advancePatrols,patrolHit,reroute,contacts,freshYard,describe,commission,advanceYards,aimTarget} from './rules/orbital.mjs'
 import {flow,sailing,order,labor,charter,freight,helm,berth} from './rules/maritime.mjs'
 import {cutsPier,deckHeight,landing,harborContacts} from './rules/harbor.mjs'
 import {parking,bookFerry,recall} from './rules/ferry.mjs'
@@ -45,7 +45,7 @@ for(let ring=0;ring<5;ring++)for(let i=0;i<8*(1+ring);i++){
  if(ring>=2)monsters.push({...pos(island.x,island.z+8),island:island.id,hp:ring*15,at:0})
 }
 for(let i=0;i<8;i++)crews.push({id:i,name:tags[i],leader:0,stock:[0,0,0,0,0],tech:0,known:[],tools:[],food:0,jobs:[0,0,0,0],built:[],robots:0,policy:0,trust:70,treaties:[],offers:[],votes:{},score:0})
-let yards=crews.map(freshYard)
+let yards=crews.map(freshYard),patrols=makePatrols(worlds)
 const personal=process.env.RIDGE_SCENARIO==='midgame'
 let save=process.env.RIDGE_SAVE||(personal?'midgame-world.json':'shore-world.json')
 function midgame(){
@@ -59,7 +59,7 @@ if(process.argv.includes('--test'))save=''
 if(save&&existsSync(save)){
  let d=JSON.parse(readFileSync(save,'utf8'));t=d.t;personalKit=d.personalKit||null;priorRocks=d.rocks||[]
  for(const [i,r] of (d.surface||[]).entries())if(sitesOnPlanets[i])Object.assign(sitesOnPlanets[i],r)
- yards=d.yards??yards
+ yards=d.yards??yards;patrols=makePatrols(worlds,d.patrols)
  for(let c of d.crews){
  for(let b of c.built)if(b.lifted){b.off=!!b.wasOff;delete b.lifted;delete b.wasOff}
  Object.assign(crews[c.id],c,{leader:0,votes:{}})}
@@ -111,7 +111,7 @@ function remember(p){
 function checkpoint(){
  if(!save)return
  if(personal)remember([...players.values()].find(p=>!p.space))
- writeFileSync(save+'.new',JSON.stringify({t,crews,islands,personalKit,rocks,yards,surface:sitesOnPlanets}))
+ writeFileSync(save+'.new',JSON.stringify({t,crews,islands,personalKit,rocks,yards,patrols:patrols.map(({id,hp,ready})=>({id,hp,ready})),surface:sitesOnPlanets}))
  renameSync(save+'.new',save)
 }
 const nearestCache=new WeakMap()
@@ -149,9 +149,13 @@ function lower(p){
  if(!p.carry)return
  p.carry.off=!!p.carry.wasOff;delete p.carry.wasOff;delete p.carry.lifted;delete p.carry
 }
-function leave(p){
- // Unreturned ore goes back to the deposit if the pilot disconnects.
+function restoreOre(p){
+ // Return unbanked cargo on disconnect or rescue.
  for(const i of p.hold||[])rocks[i].left=Math.min(30,rocks[i].left+1)
+ p.hold=[]
+}
+function leave(p){
+ restoreOre(p)
  releaseHull(p);lower(p);remember(p);players.delete(p.id);peers.delete(p.id);let c=crews[p.crew];delete c.votes[p.id];elect(c)}
 function act(p,m){
  if(!m||typeof m!=='object')return
@@ -372,8 +376,29 @@ function economy(){
  }
  for(let a of islands)a.ore=Math.min(40,a.ore+2)
 }
+function damagePilot(p){
+ p.shield-=12;p.recharge=t+6
+ if(p.shield>0){peers.get(p.id)?.send(JSON.stringify({hit:true,shield:p.shield}));return false}
+ restoreOre(p);sendHold(p)
+ Object.assign(p,{shield:100,docked:true,piloting:false,x:0,y:2,z:0,velocity:null})
+ peers.get(p.id)?.send('{"down":true}')
+ return true
+}
+function spaceBattle(dt){
+ const targets=[]
+ for(const p of players.values())if(p.space){
+ if(t>p.recharge)p.shield=Math.min(100,p.shield+3*dt)
+ if(p.positioned&&!p.docked&&t-p.last<1)targets.push(p)
+ }
+ for(const y of yards)for(const q of y.ships)if(q.hp>0&&!q.build)targets.push(q)
+ if(targets.length)advancePatrols(patrols,worlds,sitesOnPlanets,targets,t,dt,q=>{
+ if(q.space)damagePilot(q)
+ else q.hp-=12
+ })
+ advanceYards(yards,crews,targetsForFleet,t,dt,targets.length?patrols:[])
+}
 function step(dt){
- let old=t;t+=dt;advanceSites(sitesOnPlanets,worlds,t);advanceYards(yards,crews,targetsForFleet,t,dt);for(let c of crews){if(c.routes.length)freight(c,dt,islands,beachHeight,crews);if(c.hands.length||c.jobs[0]+c.jobs[2]+c.robots)labor(c,dt,t,islands,gatherAt,beachHeight,crews)}if(Math.floor(t/6)!==Math.floor(old/6))economy()
+ let old=t;t+=dt;advanceSites(sitesOnPlanets,worlds,t);spaceBattle(dt);for(let c of crews){if(c.routes.length)freight(c,dt,islands,beachHeight,crews);if(c.hands.length||c.jobs[0]+c.jobs[2]+c.robots)labor(c,dt,t,islands,gatherAt,beachHeight,crews)}if(Math.floor(t/6)!==Math.floor(old/6))economy()
  for(let p of players.values()){
  if(!p.awake||p.space)continue
  if(t-p.last>=.6)p.keys=''
@@ -543,13 +568,16 @@ function orbitCommand(p,m){
  if(![m.dx,m.dy,m.dz].every(Number.isFinite)||Math.abs(Math.hypot(m.dx,m.dy,m.dz)-1)>.01)return
  p.next=t+.22
  if(p.docked||p.piloting&&!p.plan.guns)return
- let targets=[...players.values()].filter(q=>q.space).concat(yards.flatMap(y=>y.ships))
+ let targets=[...players.values()].filter(q=>q.space).concat(yards.flatMap(y=>y.ships),patrols.filter(q=>q.center))
  let q=aimTarget(p,m,targets,c)
- if(!q)return
+ if(!q||m.patrol!==undefined&&(!q.center||q.id!==m.patrol))return
+ if(q.center){
+ const down=patrolHit(q,p.piloting?18:12,t)
+ if(down){p.work+=10;c.stock[1]+=2}
+ peers.get(p.id)?.send(JSON.stringify({patrolHit:q.id,disabled:down,remainingHP:q.hp}))
+ return}
  if(q.id<0){q.hp-=18;if(q.hp<=0)tell(p,'Rival drone disabled');return}
- q.shield-=12
- if(q.shield<=0){p.work+=30;peers.get(q.id)?.send('{"down":true}');q.shield=100;q.docked=true;tell(p,'Rival ship disabled')}
- else peers.get(q.id)?.send('{"hit":true}')
+ if(damagePilot(q)){p.work+=30;tell(p,'Rival ship disabled')}
  }
 }
 const tickHz=personal?240:120, motionHz=personal?120:60
@@ -625,6 +653,8 @@ function broadcast(){
  for(let r of rocks)if(!r.left&&r.t<t&&!pilots.some(p=>p.hold.includes(rocks.indexOf(r))))r.left=30
  const landRows=land.map(landRow)
  const vessels=yards.flatMap(y=>y.ships)
+ const patrolView=pilots.length?patrols.filter(q=>q.hp>0&&q.center&&pilots.some(p=>spaceD2(q,p)<450**2)).map(q=>
+ [q.id,q.x,q.y,q.z,q.hp,q.lock?.id||0,q.beam?[q.beam.x,q.beam.y,q.beam.z]:null,q.world]):[]
  const fleet=pilots.map(q=>[q.id,q.crew,q.x,q.y,q.z,q.face,q.shield,q.piloting?q.rotation:null,q.piloting?q.version:0])
  for(let q of vessels)fleet.push([q.id,q.crew,q.x,q.y,q.z,Math.atan2(q.vx,-q.vz),q.hp,null,1,q.role,q.load,1-q.build/q.plan.duration,q.fire||0,Math.atan2(q.vy,Math.hypot(q.vx,q.vz))])
  const designs=new Map()
@@ -637,7 +667,7 @@ function broadcast(){
  if(!packets.has(key)){
  let region=pos((Math.floor(p.x/55)+.5)*55,(Math.floor(p.z/55)+.5)*55)
  if(p.space){
- packets.set(key,{motion:serialize({fleet,t,surface,yard:yardViews[c.id],remaining:rocks.map(r=>r.left),crystal:c.stock[4]})})
+ packets.set(key,{motion:serialize({fleet,patrols:patrolView,t,surface,yard:yardViews[c.id],remaining:rocks.map(r=>r.left),crystal:c.stock[4]})})
  }else{
  // The sector owns positions and labels. Crew stock, members and parking
  // permissions must stay separate even for two people standing together.
@@ -851,6 +881,11 @@ if(process.argv.includes('--test')){
  let enemy=player(2);crews[2].tech=5;orbitCommand(enemy,{op:'flight'})
  orbitCommand(p,{op:'flight'});enemy.z=-8;p.next=t;orbitCommand(p,{op:'salvo',dx:0,dy:0,dz:-1})
  check(enemy.shield===88,'ship damage')
+ p.next=t;orbitCommand(p,{op:'salvo',patrol:'patrol-1-0',dx:0,dy:0,dz:-1})
+ check(enemy.shield===88,'patrol auto-aim cannot hit intervening pilot')
+ enemy.docked=true;enemy.recharge=t-1;spaceBattle(.1)
+ check(enemy.shield>88,'docked shield recharge')
+ enemy.docked=false;enemy.shield=88
  c.treaties.push(2);p.next=t;orbitCommand(p,{op:'salvo',dx:0,dy:0,dz:-1});check(enemy.shield===88,'allied protection');leave(enemy);p.next=t
  for(let i=0;i<500;i++)player(i%8)
  orbitCommand(p,{op:'flight'});Object.assign(p,pos(rocks[0].x,rocks[0].z),{y:rocks[0].y});let v=c.stock[4];orbitCommand(p,{op:'mine'});check(c.stock[4]>v,'space mining')

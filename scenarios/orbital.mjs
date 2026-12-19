@@ -1,5 +1,37 @@
-import {contacts,impact,freshYard,describe,commission,advanceYards,aimTarget} from '../rules/orbital.mjs'
+import {systemLayout,surfaceSites,advanceSites} from '../rules/surface.mjs'
+import {makePatrols,advancePatrols,patrolHit,contacts,impact,freshYard,describe,commission,advanceYards,aimTarget} from '../rules/orbital.mjs'
 import assert from 'node:assert/strict'
+for(const hz of [60,120,240]){
+ const worlds=systemLayout(),sites=surfaceSites(worlds)
+ const patrols=makePatrols(worlds),q=patrols[0]
+ assert.ok(patrols.every(v=>v.world>0))
+ const p={id:1,hp:100,crew:0},crew={treaties:[]}
+ let t=0,hits=0
+ function run(seconds,shift=0){
+ for(let i=0;i<seconds*hz;i++){
+ t+=1/hz;advanceSites(sites,worlds,t)
+ Object.assign(p,{x:sites[3].x+shift,y:sites[3].y+4,z:sites[3].z})
+ advancePatrols(patrols,worlds,sites,[p],t,1/hz,()=>hits++)
+ assert.ok(Math.hypot(q.x-q.center.x,q.y-q.center.y,q.z-q.center.z)>worlds[1].r+5.9)
+ }}
+ run(.5);assert.equal(q.lock.id,1)
+ run(1,12);assert.equal(hits,0)
+ run(4);assert.equal(hits,1)
+ const below={...p,y:q.center.y-q.center.r-5}
+ const d=Math.hypot(q.x-below.x,q.y-below.y,q.z-below.z)
+ assert.equal(aimTarget(below,{dx:(q.x-below.x)/d,dy:(q.y-below.y)/d,dz:(q.z-below.z)/d},[q],crew),undefined)
+ assert.ok(patrolHit(q,36,t));assert.ok(!patrolHit(q,36,t))
+ const restored=makePatrols(worlds,JSON.parse(JSON.stringify(patrols)))
+ assert.equal(restored[0].hp,0)
+ advancePatrols(restored,worlds,sites,[],t+91,1/hz,()=>{})
+ assert.equal(restored[0].hp,36)
+ const guard={crew:0,role:'guard',node:3,hp:100,build:0,plan:{engines:2,guns:3,weight:25,speed:80},...p,vx:0,vy:0,vz:0,cool:0,load:0}
+ guard.id=-17
+ const yard={...freshYard(),ships:[guard]}
+ for(let i=0;i<hz*2;i++)advanceYards([yard],[crew],sites,t+92+i/hz,1/hz,restored)
+ assert.equal(restored[0].hp,0)
+ console.log('PASS',hz,'Hz telegraph, dodge, hit, planetary cover, patrol cooldown and escort defense')
+}
 const crews=[0,1].map(id=>({id,stock:[0,80,0,0,0],mill:{steel:10},parts:{CPU:10},treaties:[]}))
 let yards=crews.map(freshYard)
 const rocks=[{x:0,y:65,z:-315,r:8,left:7}]

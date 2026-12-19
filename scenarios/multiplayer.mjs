@@ -41,6 +41,7 @@ async function connect(legacy=!!process.env.RIDGE_LEGACY){
  if(d.correct)c.correction=d.correct
  if(Number.isInteger(d.payload))c.load=d.payload
  if(d.impulse)c.impulse=d.impulse
+ if(d.patrolHit)c.hit=d
  if(d.design){c.designs??=new Map();c.designs.set(d.design,d)}
  if(d.people||d.fleet){
  if(d.people&&!c.snap)c.initial=d
@@ -256,6 +257,34 @@ try{
  await until(()=>returning.snap?.surface?.[0]?.[2]>0,'restored working drill')
  assert.deepEqual(returning.snap.surface[0],[44,0,1])
  console.log('PASS shared vein, concurrent drill order billed once, saved production')
+ const wing=await connect()
+ wing.send('flight')
+ await until(()=>wing.snap?.fleet,'second pilot in orbit')
+ advanceSites(sites,worlds,returning.snap.t)
+ const landing={...pose,x:sites[3].x,y:sites[3].y+6,z:sites[3].z}
+ for(const v of [returning,wing]){
+ v.send('hull',{cells})
+ v.send('pose',landing)
+ }
+ const foe=v=>v.snap.patrols?.find(q=>q[0]==='patrol-1-0')
+ await until(()=>foe(wing)?.[5]&&foe(returning)?.[5],'shared patrol charge')
+ assert.equal(foe(wing)[5],foe(returning)[5])
+ function fire(v){
+ const [,x,y,z]=foe(v)
+ const d=Math.hypot(x-landing.x,y-landing.y,z-landing.z)
+ v.send('salvo',{patrol:'patrol-1-0',dx:(x-landing.x)/d,dy:(y-landing.y)/d,dz:(z-landing.z)/d})
+ }
+ fire(returning)
+ await until(()=>foe(wing)?.[4]===18,'shared damage')
+ fire(wing)
+ await until(()=>wing.hit?.disabled&&!foe(wing)&&!foe(returning),'shared defeat')
+ assert.equal(returning.hit.disabled,false)
+ await stop();await start('midgame')
+ const scout=await connect()
+ scout.send('flight');scout.send('pose',landing)
+ await until(()=>scout.snap?.fleet?.some(q=>q[0]===scout.id&&q[2]===landing.x),'return to battlefield')
+ assert.ok(!foe(scout))
+ console.log('PASS shared patrol lock, two-pilot damage, defeat and save recovery')
  await stop()}
  await start()
  const count=Number(process.env.RIDGE_TEST_PLAYERS||32)
