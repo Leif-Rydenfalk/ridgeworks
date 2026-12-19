@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {C,T,mergeGeometries,base,section,built,read} from './engine.mjs'
 import {cruiseLimit} from '../rules/snapshot.mjs'
 import {systemLayout,surfaceSites,minerals} from '../rules/surface.mjs'
-import {switchPlan,evaluateGate,trailPlan} from '../rules/rover.mjs'
+import {tipperPlan,roverSpec,switchPlan,evaluateGate,trailPlan} from '../rules/rover.mjs'
 import {describe} from '../rules/orbital.mjs'
 const source=read('src/orbit.js')
 if(built.includes('id="game-source"'))assert.ok(built.includes(source),'stale orbit payload')
@@ -304,7 +304,18 @@ const scenario=`
  assert.ok(ship.position.z < -1,'heavy vehicle drive '+n)
  stop()}
  console.log('PASS six and eight-wheel workshop drives')
+ example(11);start();run(90)
+ const hoistPart=map.get('-1,3,1')
+ assert.ok(hoistPart.hoist&&hoistPart.joint)
+ assert.ok(Math.abs(hoistPart.angle)<.06,'rest angle '+hoistPart.angle)
+ sw=true;run(180)
+ assert.ok(Math.abs(hoistPart.angle-Math.PI/3)<.06,'tilt angle '+hoistPart.angle)
+ assert.ok(pos(map.get('0,3,-1')).y>pos(map.get('0,3,1')).y+1)
+ sw=false;run(180)
+ assert.ok(Math.abs(hoistPart.angle)<.06,'lowering '+hoistPart.angle)
+ stop()
+ console.log('PASS hinged cargo bed at rest, powered rise, end stop and return')
 `
 const code=source.replace(' requestAnimationFrame(render)\n}',scenario+'\n}')
 assert.notEqual(code,source)
-new Function('switchPlan','evaluateGate','trailPlan','T','C','mergeGeometries','assert','describe','cruiseLimit','systemLayout','surfaceSites','minerals',harness+shared+code+'\nsandbox()')(switchPlan,evaluateGate,trailPlan,T,C,mergeGeometries,assert,describe,cruiseLimit,systemLayout,surfaceSites,minerals)
+new Function('tipperPlan','roverSpec','switchPlan','evaluateGate','trailPlan','T','C','mergeGeometries','assert','describe','cruiseLimit','systemLayout','surfaceSites','minerals',harness+shared+code+'\nsandbox()')(tipperPlan,roverSpec,switchPlan,evaluateGate,trailPlan,T,C,mergeGeometries,assert,describe,cruiseLimit,systemLayout,surfaceSites,minerals)

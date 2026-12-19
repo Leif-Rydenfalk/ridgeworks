@@ -233,6 +233,7 @@ function act(p,m){
  if(node>=18||a.id!==b.island)return tell(p,'Use E at a timber or ore deposit')
  if(distance(p,hit)>4.5)return tell(p,'Drive within 4.5 m to load')
  const before=loadSize(b),amount=loadRover(b,c,a,node,t)
+ if(b.design.bed&&b.tilt>.08)return tell(p,'Lower the bed before loading')
  if(!amount)return tell(p,'Return to the marked camp to unload')
  p.harvest=t+.45;p.work+=amount
  return tell(p,'Loaded '+(loadSize(b)-before)+' '+resources[a.tier])}
@@ -683,7 +684,7 @@ function broadcast(){
  const ranking=crews.map(c=>[c.name,c.score,c.leader,c.tech,c.trust])
  const packets=new Map(),rosters=crews.map(c=>members(c.id).map(a=>[a.id,a.name,a.work])),bases=crews.flatMap(w=>w.built)
  const sites=crews.flatMap(c=>c.sites)
- const rovers=crews.flatMap(c=>c.hulls.filter(b=>b.type===6&&b.driver).map(({driver,design,bins,island,powered,switchOn,phase,drumSpeed,drumOn,cut,tools})=>({driver,design,bins,island,powered,switchOn,phase,drumSpeed,drumOn,cut,tools})))
+ const rovers=crews.flatMap(c=>c.hulls.filter(b=>b.type===6&&b.driver).map(({driver,design,bins,island,powered,switchOn,phase,drumSpeed,drumOn,cut,tools,tilt,lifting,stalled})=>({driver,design,bins,island,powered,switchOn,phase,drumSpeed,drumOn,cut,tools,tilt,lifting,stalled})))
  const deckPlans=crews.flatMap(c=>c.hulls.filter(b=>b.atSea).map(b=>({crew:c.id,id:b.id,design:b.design,island:b.island,bins:b.bins,atSea:true})))
  const parked=crews.flatMap(c=>c.hulls.filter(b=>!b.driver&&!b.atSea).map(b=>({...b,crew:c.id})))
  const operations=crews.map(()=>[])

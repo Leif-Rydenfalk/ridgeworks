@@ -37,6 +37,7 @@ export function park(p,ground){
  trackHull(p)
  if(b.id<0){delete b.out;delete b.back;b.leg=0}
  if(b.design?.drum)stopDrums(b)
+ if(b.design?.bed){b.tiltRate=0;b.lifting=false;b.atDepot=false}
  b.driver=0
  b.y=Math.max(b.type>=4?0:.34,ground)
  p.hull=null;p.course=null;p.kit.autopilot=false;p.kit.anchor=false;p.mode=0;p.vx=p.vy=p.vz=p.pitch=p.roll=p.spin=p.omega=0

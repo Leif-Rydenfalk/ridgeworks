@@ -20,6 +20,7 @@ export function bookFerry(c,w,b,islands){
  if(w.ferry||b.transfer!=null||w.driver||b.driver)return 'Vehicle already in use'
  if(b.island!==c.id&&b.island!==w.target)return 'Route does not serve this camp'
  if(islands[w.target].owner!==c.id)return 'Reclaim the island first'
+ if(b.design.bed&&b.tilt>.08)return 'Lower the tipper bed before shipping'
  if(loadSize(b)||b.hauling||distance(b,depot(islands[b.island]))>9)return 'Park an empty rover within 9 m of camp'
  w.ferry={id:b.id,from:b.island,to:b.island===c.id?w.target:c.id,aboard:false}
  b.transfer=w.target;w.off=false;w.partialRun=true;resetCourse(w)

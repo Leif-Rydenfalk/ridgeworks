@@ -144,6 +144,32 @@ async function main(){
  console.log('PASS browser automated asteroid delivery and island freight report')
  return
  }
+ if(process.env.RIDGE_CHASSIS==='tipper'){
+ page.setDefaultTimeout(90000)
+ await page.goto('http://127.0.0.1:'+port+'/#trail')
+ await page.locator('#launch').filter({hasText:'Reset'}).waitFor()
+ await press('Enter');await press('m')
+ await page.getByRole('button',{name:'Tipper · hinged bed'}).click()
+ await page.locator('#desc').filter({hasText:'G raises the bed'}).waitFor()
+ await page.locator('#islebtn').click()
+ const panel=page.locator('#info')
+ await panel.filter({hasText:'Board Motorboat'}).waitFor()
+ await page.getByRole('button',{name:'Vehicles',exact:true}).click()
+ await page.getByRole('button',{name:/Build Trail rover/}).click()
+ await panel.filter({hasText:'Q tip at camp'}).waitFor()
+ await page.keyboard.down('e')
+ // Helpers can harvest the same deposit before boarding. Accept partial loads.
+ await panel.filter({hasText:/Tipper · [1-9]\d*\/36/}).waitFor()
+ await page.keyboard.up('e')
+ await press('q')
+ await panel.filter({hasText:'Bed 60°'}).waitFor()
+ await shot('tipper')
+ await press('q')
+ await panel.filter({hasText:'Bed 0°'}).waitFor()
+ assert.deepEqual(errors,[])
+ console.log('PASS browser tipper blueprint, construction, lift and lower')
+ return
+ }
  if(['drum','twin'].includes(process.env.RIDGE_CHASSIS)){
  const twin=process.env.RIDGE_CHASSIS==='twin'
  page.setDefaultTimeout(60000)

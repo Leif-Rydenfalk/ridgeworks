@@ -322,13 +322,22 @@ const clouds=group(s),heavens=group(s)
  const frame=group(g)
  g.rotors=(b.design.drums||[]).map(d=>group(g,d.x*.7,1.13,d.z*.7))
  const [cx,base,cz]=b.design.origin
- const top=Math.max(...b.design.cells.map(row=>row[1]-base))
+ const top=Math.max(...b.design.cells.map(row=>row[1]-base)),bed=b.design.bed
+ if(bed)g.bed=group(g,bed.x*.7,bed.y*.7+.43,bed.z*.7)
  for(const [a,yCell,d,k,dir] of b.design.cells){
  const u=(a-cx)*.7,w=(d-cz)*.7,h=yCell-base
  const index=b.design.drums?.findIndex(drum=>d-cz===drum.z&&h===1&&(a-cx-drum.x)*drum.sign>0&&(a-cx-drum.x)*drum.sign<=drum.length)
- if(k===3){
- box(frame,0x1b4053,u,1.13,w,.68,.65,.65)
- cyl(frame,0xffaf26,u,1.13,w,.21,.75).rotation.z=pi/2
+ if(bed&&bed.x===a-cx&&bed.y===h&&bed.z>=d-cz&&bed.z-(d-cz)<bed.length){
+ const offset=w-bed.z*.7
+ box(g.bed,k===12?0x78d7df:k===13?0x4b5263:0xe69e27,0,0,offset,.68,.64,.69)
+ for(const side of [-1,1]){
+ box(g.bed,0xffbc4b,side*.33,.45,offset,.06,.39,.69)
+ box(g.bed,0x283b44,side*.34,.13,offset,.04,.08,.69)
+ box(g.bed,0xfff2b6,side*.36,.47,offset,.025,.085,.42)
+ }
+ }else if(k===3||k===14){
+ box(frame,0x1b4053,u,h*.7+.43,w,.68,.65,.65)
+ cyl(frame,k===14?0x94c7c5:0xffaf26,u,h*.7+.43,w,.21,.75).rotation.z=pi/2
  }else if(index>=0){
  const rotor=g.rotors[index],along=u-b.design.drums[index].x*.7
  box(rotor,k===13?0x565369:k===12?0x87dfe5:0xf2a623,along,0,0,.68,.65,.65)
@@ -345,13 +354,19 @@ const clouds=group(s),heavens=group(s)
  }else if(k!==15){
  const color=k===8?0x31d5ff:k===16?0x39d28a:k>=17?0x8e77d9:k===1?0x15405b:k===13?0x4a5462:k===12?0x79c8d6:0xffac48
  box(frame,color,u,h*.7+.43,w,.67,.64,.68)
+ if(bed&&k===12){
+ box(frame,0x254858,u,h*.7+.13,w,.68,.12,.7)
+ box(frame,0xffd25c,u,h*.7+.77,w,.7,.09,.71)}
  if(k===1){box(frame,0xfff1cf,u,h*.7+.76,w,.76,.09,.78);box(frame,0x6fe8ff,u,h*.7+.42,w-.345,.51,.35,.04)}
  }}
  batch(frame)
  g.beacon=group(g)
  cyl(g.beacon,0x2efcc3,0,top*.7+.91,-.8,.14,.23)
- g.cargo=group(g)
- for(let i=0;i<b.design.contacts.length;i++)box(g.cargo,0xab632b,(i%2-.5)*.32,(b.design.rack??top*.7+.94)+Math.floor(i/4)*.34,(Math.floor(i%4/2)-.5)*.58,.31,.31,.56)
+ g.cargo=group(g.bed||g)
+ if(bed){
+ g.beacon.position.set(bed.x*.7+.7,bed.y*.7+.98,bed.z*.7)
+ for(let i=0;i<Math.ceil(b.design.capacity/6);i++)box(g.cargo,0xaa5d30,(Math.floor(i/bed.length)-.5)*.32,.51,-(i%bed.length)*.7,.31,.32,.61)
+ }else for(let i=0;i<b.design.contacts.length;i++)box(g.cargo,0xab632b,(i%2-.5)*.32,(b.design.rack??top*.7+.94)+Math.floor(i/4)*.34,(Math.floor(i%4/2)-.5)*.58,.31,.31,.56)
  }
  const island=world.islands[b.island],dx=x-g.position.x,dz=z-g.position.z
  g.position.set(x,y,z);g.rotation.set(pitch,-r,roll,'YXZ')
@@ -364,6 +379,7 @@ const clouds=group(s),heavens=group(s)
  const delta=((i?b.tools?.[i-1]:b)?.phase||0)-rotor.rotation.x
  rotor.rotation.x+=Math.atan2(Math.sin(delta),Math.cos(delta))*.55
  }
+ if(g.bed)g.bed.rotation.x+=((b.tilt||0)-g.bed.rotation.x)*.45
  g.beacon.visible=!!b.hauling
  g.cargo.children.forEach((q,i)=>q.visible=loadSize(b)>i*6)
  visible.add(id);g.visible=true;return g
@@ -725,6 +741,7 @@ const clouds=group(s),heavens=group(s)
  let slots=[]
  try{slots=JSON.parse(localStorage.getItem('rw-plans'))||[]}catch{}
  for(let i=0;i<3;i++)if(slots[i])designButton(slots[i],'blueprint '+(i+1))
+ designButton(tipperPlan(),'Tipper · Q raises cargo bed')
  designButton(twinPlan(),'Twinfin · Q spins both cutters')
  designButton(reaperPlan(),'Reaper · Q harvests on contact')
  designButton(switchPlan(),'Switchback · Q toggles motors')
@@ -929,7 +946,9 @@ const clouds=group(s),heavens=group(s)
  const before=me?.[7];snap=d;snapshotAt=performance.now();me=d.people.find(p=>p[0]===id);if(!me)return
  if(before&&!me[7]){first=oldFirst;zoom=oldZoom;pitch=-.18;$('cross').hidden=!first}
  if(me[7]&&!before){$('toast').hidden=true;oldFirst=first;oldZoom=zoom;placement=null;yaw=me[13];lastBearing=yaw;pitch=-.14;locator=0
- if(me[7]>=3){first=false;zoom=me[7]===5?7:me[7]===3?13:19;pitch=-.29;$('cross').hidden=true}}
+ if(me[7]>=3){first=false;zoom=me[7]===5?7:me[7]===3?13:19;pitch=-.29;
+ if(me[7]===5&&d.rovers?.find(q=>q.driver===id)?.design.bed){yaw-=.85;zoom=8;pitch=-.33}
+ $('cross').hidden=true}}
  historyBuffer.push(d,snapshotAt);if(sessionStorage.getItem('crew')!==String(me[2]))sessionStorage.setItem('crew',me[2]);if(d.local!==world.lastLocal)for(let [i,n,c,empty] of d.local){world.islands[i].empty=empty;world.islands[i].ore=n;world.islands[i].owner=c}
  world.lastLocal=d.local
  }
@@ -1144,7 +1163,7 @@ if(!mode&&hovered)$('info').textContent=hovered.range>(extra.kit.lens?20:12)?'Ap
  else if(mode&&extra.kit.autopilot)$('info').textContent='Autopilot · P to take the helm'
  else if(mode===5){
  const rover=snap.rovers?.find(q=>q.driver===id)
- $('info').textContent='Trail rover · '+(rover?loadSize(rover):0)+'/'+(rover?.design.capacity||24)+(rover?.design.circuit?' · '+(rover.powered??0)+' powered'+(rover.design.switchable?' · Q switch '+(rover.switchOn?'ON':'OFF'):''):'')+(rover?.design.drums?.length>1?' · Cutters '+rover.design.drums.map((_,i)=>{const d=i?rover.tools?.[i-1]:rover;return !d?.drumOn?'OFF':d.cut?Math.floor(d.cut/1.3*100)+'%':'ON'}).join(' / '):rover?.design.drum?' · Drum '+(rover.drumOn?(rover.cut?'cutting '+Math.floor(rover.cut/1.3*100)+'%':'ON · touch timber or ore'):'OFF'):'')+' · WASD drive · E load · Slow at camp to unload · F exit'}
+ $('info').textContent=(rover?.design.bed?'Tipper · ':'Trail rover · ')+(rover?loadSize(rover):0)+'/'+(rover?.design.capacity||24)+(rover?.design.circuit?' · '+(rover.powered??0)+' powered'+(rover.design.switchable?' · Q switch '+(rover.switchOn?'ON':'OFF'):''):'')+(rover?.design.drums?.length>1?' · Cutters '+rover.design.drums.map((_,i)=>{const d=i?rover.tools?.[i-1]:rover;return !d?.drumOn?'OFF':d.cut?Math.floor(d.cut/1.3*100)+'%':'ON'}).join(' / '):rover?.design.drum?' · Drum '+(rover.drumOn?(rover.cut?'cutting '+Math.floor(rover.cut/1.3*100)+'%':'ON · touch timber or ore'):'OFF'):'')+(rover?.design.bed?' · Bed '+Math.round((rover.tilt||0)*180/pi)+'° · '+(rover.stalled?'Hoist stalled':rover.design.bed.wired?'Wired hoist':rover.lifting?'Q lower':'Q tip at camp')+' · E load · F exit':' · WASD drive · E load · Slow at camp to unload · F exit')}
  else if(mode)$('info').textContent=(mode===4?'Rocket · Space or O to launch':mode===3?'Throttle '+(extra.throttle||0)+'% · '+extra.speed+' m/s · '+Math.round(y)+' m · W/S power · A/D bank · ↓/↑ pitch · Q/E rudder · Space brake · Z center':world.tech[mode]+' · W throttle · A/D steer')+' · V view · F exit'
  if(placement)$('info').textContent=placement.name+(placement.valid?' · Click to place':' · Site blocked')+' · R rotate · Esc cancel'
  nav.children[2].dataset.ready=ready?'yes':''

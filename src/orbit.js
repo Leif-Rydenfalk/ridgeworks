@@ -732,8 +732,8 @@ function battle(dt){
  for(let x=-4;x<=3;x++)put(x,0,0,6,1)
  put(-4,0,1,5);put(-4,1,1,7,0);put(2,1,1,8,0)
  put(4,0,1,5);put(4,1,1,9,0,2,false,['2,1,1'])
- }else if(n>=5&&n<=10){
- for(const row of n===10?twinPlan():n===9?reaperPlan():n===8?switchPlan():trailPlan(n-3))put(...row)
+ }else if(n>=5&&n<=11){
+ for(const row of n===11?tipperPlan():n===10?twinPlan():n===9?reaperPlan():n===8?switchPlan():trailPlan(n-3))put(...row)
  }else if(n===3){
  put(0,0,0,5);put(0,1,0,3,4);for(let x=-3;x<=3;x++)put(x,2,0,x===3?13:0)
  }
@@ -746,7 +746,8 @@ const xyz=p=>vec(p.x,p.y+.5,p.z),axis=p=>axes[p.d],neighbor=(p,v)=>map.get([p.x+
  function start(){
  if(!map.size)return toast('Place a block first')
  running=true;wiring=false;wireFrom=null;simTime=0;netTime=0;resetCombat();resetFleet();sw=false;seen=false;core=null;ship=null;hideGhost()
- for(let p of map.values()){p.b=null;p.out=false;p.buffer=[];p.next=0;p.joint=null;p.wheelSpeed=0;p.slide=null;if(p.k===1&&!core)core=p}
+ const hoist=[...map.values()].some(p=>p.k===14)?roverSpec(JSON.parse(stamp()))?.bed:null
+ for(let p of map.values()){p.hoist=hoist?.key===p.id;p.b=null;p.out=false;p.buffer=[];p.next=0;p.joint=null;p.wheelSpeed=0;p.slide=null;if(p.k===1&&!core)core=p}
  for(let p of map.values()){
  if(p.b)continue
  let list=[p],sum=0,c=vec(),fixed=false;p.b=true
@@ -1023,6 +1024,13 @@ const xyz=p=>vec(p.x,p.y+.5,p.z),axis=p=>axes[p.d],neighbor=(p,v)=>map.get([p.x+
  let step=(desired===0?12:6)*dt
  p.wheelSpeed+=T.MathUtils.clamp(desired-p.wheelSpeed,-step,step)
  desired=p.wheelSpeed}
+ if(p.hoist){
+ const local=new T.Quaternion().copy(p.joint.bodyA.quaternion).invert().multiply(new T.Quaternion().copy(p.joint.bodyB.quaternion))
+ const angle=Math.atan2(2*local.w*local.x,1-2*local.x*local.x)
+ p.angle=angle
+ desired=-axis(p).x*T.MathUtils.clamp(6*((active?pi/3:0)-angle),-1.15,1.15)
+ p.joint.setMotorMaxForce(800)
+ }
  p.joint.setMotorSpeed(desired)}
  if(p.k===6&&active){
  let r=pos(p),d=direction(p).multiplyScalar(p.rev?-1:1),u=up.clone().applyQuaternion(p.b.quaternion)
@@ -1165,7 +1173,7 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  function toggleJet(){if(piloting)return pilot();jet=!jet;ui();toast(jet?'Jetpack • Space lifts, Shift boosts':'Walking')}
  $('manual').onclick=$('back').onclick=guide;$('bird').onclick=changeView;$('launch').onclick=()=>running?stop():start();$('buildmode').onclick=toggleJet
  $('valley').onclick=()=>{location.hash='valley';location.reload()}
- for(let [i,name] of ['Starling ship','Scout rover','Sorting line','Rotary arm','Empty pad','Trail rover','Six-wheel hauler','Eight-wheel hauler','Switchback · wired hauler','Reaper · rotary harvester','Twinfin · paired cutters'].entries()){
+ for(let [i,name] of ['Starling ship','Scout rover','Sorting line','Rotary arm','Empty pad','Trail rover','Six-wheel hauler','Eight-wheel hauler','Switchback · wired hauler','Reaper · rotary harvester','Twinfin · paired cutters','Tipper · hinged bed'].entries()){
  let b=document.createElement('button');b.textContent=name;b.onclick=()=>{if(running)stop();record();example(i);homeView();hideGhost();guide();ui()};$('designs').append(b)}
  const aimRay=new T.Raycaster(),padPlane=new T.Plane(up,0)
  let arrow=new T.ArrowHelper(front,vec(),1.05,0xffb432,.22,.17);s.add(arrow)
@@ -1430,11 +1438,12 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  if(slides.length){
  const compression=Math.max(0,...slides.map(j=>1-j.travel))
  $('panel').innerHTML+='<br>Max compression '+Math.round(compression*100)+' cm'+(compression>=.415?' · BOTTOMED OUT':'')
- $('desc').textContent=[...map.values()].some(p=>p.k===16)?'G · Switch '+(sw?'ON':'OFF')+' · Arrows drive · Enter resets':'Arrow keys drive and steer wheels. Enter resets. Add weight to test the suspension.'}}
+ const lift=[...map.values()].find(p=>p.hoist&&p.joint)
+ $('desc').textContent=lift?'Bed '+Math.round((lift.angle||0)*180/pi)+'° · G toggles switch · Enter resets':[...map.values()].some(p=>p.k===16)?'G · Switch '+(sw?'ON':'OFF')+' · Arrows drive · Enter resets':'Arrow keys drive and steer wheels. Enter resets. Add weight to test the suspension.'}}
  if(!running&&scenario==='trail'){
  const feedback={},spec=roverSpec([...map.values()].map(p=>[p.x,p.y,p.z,p.k,p.d,p.ch,p.rev,p.inputs]),feedback)
  $('goal').textContent=spec?spec.contacts.length+' wheels · '+spec.mass+' kg':'Campaign design'
- $('desc').textContent=spec?(spec.drum?(spec.drums.length>1?spec.drums.length+' independent drums. ':spec.drum.wired?'Wired drum. ':spec.drum.channel?'G tests the drum. ':'Always-on drum. '):'')+spec.wood+' wood + '+spec.iron+' iron · '+spec.capacity+' cargo. K saves a slot. Build under Vehicles on the islands.':feedback.reason
+ $('desc').textContent=spec?(spec.bed?(spec.bed.wired?'Wired hoist. ':'G raises the bed. '):spec.drum?(spec.drums.length>1?spec.drums.length+' independent drums. ':spec.drum.wired?'Wired drum. ':spec.drum.channel?'G tests the drum. ':'Always-on drum. '):'')+spec.wood+' wood + '+spec.iron+' iron · '+spec.capacity+' cargo. K saves a slot. Build under Vehicles on the islands.':feedback.reason
  }
  if(trip){$('goal').textContent=trip.body.name+' · '+['Climbing','Cruising','Approach','Mining','Unloading'][trip.stage]
  $('desc').textContent=trip.stage===3?'Loading '+payload+'/'+capacity+' · automatic return · WASD cancels':(trip.sortie?'Mine & return · ':'')+Math.round(center.distanceTo(trip.body.b.position)-trip.body.r)+' m to surface · WASD cancels'}

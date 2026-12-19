@@ -20,6 +20,15 @@ export function twinPlan(){
  }
  return plan
 }
+export function tipperPlan(){
+ const plan=trailPlan()
+ plan[0][2]=-2
+ plan.push([0,1,-2,0])
+ for(const x of [-1,1])plan.push([x,2,1,0],[x,1,0,0],[x,1,-2,0],[x,2,-2,12])
+ plan.push([-1,3,1,3,1,1,true],[1,3,1,14,3])
+ for(let z=1;z>=-1;z--)plan.push([0,3,z,0])
+ return plan
+}
 export function switchPlan(){
  const plan=trailPlan(3)
  plan.push([0,2,1,16],[0,2,-1,19,0,0,false,['0,2,1']])
@@ -42,13 +51,13 @@ export function evaluateGate(p,vals,sw,time,fallback){
  default:return vals.length?vals.some(Boolean):fallback
  }
 }
-const partMass={0:5,1:8,3:4,4:3,12:2,13:26,15:2,8:2,16:1,17:1,18:1,19:1,20:1,21:1,22:1,23:1}
+const partMass={0:5,1:8,3:4,4:3,12:2,13:26,14:3,15:2,8:2,16:1,17:1,18:1,19:1,20:1,21:1,22:1,23:1}
 export function roverSpec(plan,feedback={},legacy=false){
  const fail=message=>{feedback.reason=message}
  if(!Array.isArray(plan)||!plan.length||plan.length>96)return fail('Use 1–96 parts.')
  const blocks=new Map(),wheels=[],springs=new Set()
  const drives=[],drums=[]
- let mass=0,core,weights=0
+ let mass=0,core,weights=0,bed,bearing
  for(const row of plan){
  if(!Array.isArray(row))return fail('Invalid part.')
  const [x,y,z,k,d=0,ch=0,rev=false,inputs=[]]=row
@@ -64,9 +73,12 @@ export function roverSpec(plan,feedback={},legacy=false){
  blocks.set(id,part)
  if(k===1){if(core)return fail('Use just one Core.');core=part}
  if(k===3){
- if(![1,3].includes(d)||(!inputs.length&&ch!==0&&ch!==1))return fail('Use an East or West drum motor on Always, Switch or a wire.')
+ if(![1,3].includes(d)||(!inputs.length&&ch!==0&&ch!==1))return fail('Use an East or West motor on Always, Switch or a wire.')
  drives.push(part)}
  if(k===4)wheels.push(part)
+ if(k===14){
+ if(bearing)return fail('Use one support Hinge opposite the tipper motor.')
+ bearing=part}
  if(k===13)weights++
  if(k===15)springs.add(part)
  mass+=partMass[k]
@@ -106,7 +118,31 @@ export function roverSpec(plan,feedback={},legacy=false){
  const rotating=new Set()
  for(const motor of drives){
  const [x,y,z,,d,ch,rev,inputs]=motor,sign=d===1?1:-1
- if(y!==base+1||z>min-2)return fail('Place the motor one block above wheel height and two rows ahead of the front axle.')
+ if(y>=base+2&&z>=max){
+ const u=x+sign
+ if(bed||!bearing||at(u+sign,y,z)!==bearing||bearing[4]!==4-d)
+ return fail('Face a Motor and Hinge inward across the rear bed block.')
+ if(!inputs&&ch!==1)return fail('Set the tipper to Switch or wire the motor.')
+ if(rev!==(sign===1))return fail('Press X on the bed motor to lift the front edge.')
+ let length=0,moment=0,inertia=0
+ while(at(u,y,z-length)){
+ const v=z-length,cell=at(u,y,v)
+ if(![0,12,13].includes(cell[3]))return fail('Use Hull, Glass or Weight for the bed.')
+ if(at(u,y-1,v)||!length&&at(u,y,v+1)||length&&(at(u-1,y,v)||at(u+1,y,v)))
+ return fail('Keep the tipper bed free of side and bottom welds.')
+ const kg=partMass[cell[3]],arm=length*.7
+ moment+=kg*arm;inertia+=kg*(arm*arm+.49/6)
+ rotating.add(cell);length++
+ }
+ if(length<2||length>5)return fail('Extend the bed forward for two to five blocks.')
+ for(const [i,j,k] of blocks.values())if(i===u&&j>y&&k<=z+1&&k>=z-length)
+ return fail('Clear the space above the tipping bed.')
+ const rated=Math.floor((75-moment)/(2*Math.hypot((length-1)*.35,.51)))
+ if(rated<1)return fail('Bed too heavy for the hoist. Use lighter blocks or a shorter bed.')
+ bed={rated,x:u-cx,y:y-base,z:z-cz,length,moment,inertia,key:[x,y,z].join(),wired:!!inputs}
+ continue
+ }
+ if(y!==base+1||z>min-2)return fail('Mount a cutter ahead of the front axle or a tipper above the rear axle.')
  let inertia=0,length=0
  for(let i=1;at(x+sign*i,y,z);i++){
  const u=x+sign*i,part=at(u,y,z)
@@ -117,6 +153,7 @@ export function roverSpec(plan,feedback={},legacy=false){
  if(!length)return fail('Attach a drum block to the motor output.')
  drums.push({x:x-cx,z:z-cz,sign,length,inertia,reverse:rev,channel:ch,wired:!!inputs})
  }
+ if(bearing&&!bed)return fail('Fit a Motor opposite the rear Hinge.')
  const frame=new Set([core])
  const neighbors=[[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]]
  for(const part of frame){
@@ -148,9 +185,9 @@ export function roverSpec(plan,feedback={},legacy=false){
  }
  if(!legacy&&(Math.abs(mz)>=(max-min)*.35||Math.abs(mx)>=support))return fail('Move the weight inside the wheelbase.')
  const count=wheels.length,drum=drums[0]
- return {...(drum?{drum,drums}:{}),circuit:!!drum||cells.some(q=>q[3]===8||q[3]>=16),switchable:drums.some(d=>!d.wired&&d.channel===1)||cells.some(q=>q[3]===16),cells,contacts,origin:[cx,base,cz],mass,mx,my:my/mass,mz,rack:Math.max(...cells.map(row=>row[1]-base))*.7+.94,
+ return {...(bed?{bed}:{}),...(drum?{drum,drums}:{}),circuit:!!bed||!!drum||cells.some(q=>q[3]===8||q[3]>=16),switchable:!!(bed&&!bed.wired)||drums.some(d=>!d.wired&&d.channel===1)||cells.some(q=>q[3]===16),cells,contacts,origin:[cx,base,cz],mass,mx,my:my/mass,mz,rack:Math.max(...cells.map(row=>row[1]-base))*.7+.94,
  rollInertia:Math.max(.4,ix/mass-mx*mx+.65),pitchInertia:Math.max(.4,iz/mass-mz*mz+.65),
- axleMean:contacts.reduce((sum,q)=>sum+q[1]*.7,0)/count,radius,capacity:count*6,wood:Math.max(4,plan.length-count*2),iron:count+2+weights*2+3*drums.length}
+ axleMean:contacts.reduce((sum,q)=>sum+q[1]*.7,0)/count,radius,capacity:bed?Math.min(count*9,bed.length*12,bed.rated):count*6,wood:Math.max(4,plan.length-count*2),iron:count+2+weights*2+3*drums.length+(bed?5:0)}
 }
 export const depot=a=>({x:a.x,z:a.z-a.radius+5})
 export const loadSize=b=>b.bins.reduce((a,v)=>a+v,0)
@@ -211,6 +248,9 @@ function motors(p,dt,ground,blocked,c,s){
  for(const q of net.nodes.values())q.out=q.state
  let i=0
  for(const q of net.nodes.values())if(q.k===3){
+ if(design.bed&&net.nodes.get(design.bed.key)===q){
+ b.lifting=design.bed.wired?q.out:b.hauling?!!b.atDepot:!!b.switchOn
+ continue}
  const d=design.drums[i]
  shaft(b,i++).drumOn=d.wired?q.out:d.channel===0||!!b.switchOn
  }
@@ -218,10 +258,35 @@ function motors(p,dt,ground,blocked,c,s){
  }
  return net.wheels
 }
+// A geared hoist acts about the transverse axle. Include the cargo's
+// parallel-axis term and apply the opposite angular impulse to the chassis.
+function tipBed(p,dt,bed,kg){
+ const b=p.hull,angle=b.tilt||0,old=b.tiltRate||0
+ const arm=(bed.length-1)*.35,h=.51
+ const inertia=bed.inertia+kg*(arm*arm+h*h+.49/6)
+ const world=angle+p.pitch
+ const gravity=9.81*((bed.moment+kg*arm)*Math.cos(world)-kg*h*Math.sin(world))
+ const target=b.lifting?Math.PI/3:0
+ const demand=Math.max(-1.15,Math.min(1.15,5*(target-angle)))
+ const motor=Math.max(-800,Math.min(800,gravity+inertia*(demand-old)*12))
+ b.tiltRate=Math.max(-1.5,Math.min(1.5,old+dt*(motor-gravity)/inertia))
+ b.tilt=Math.max(0,Math.min(Math.PI/3,angle+dt*b.tiltRate))
+ if(!b.tilt||b.tilt>=Math.PI/3)b.tiltRate=0
+ b.stalled=!!b.lifting&&gravity>=800&&b.tiltRate<=0
+ return -(b.tiltRate-old)*inertia/dt
+}
 export function driveRover(p,dt,gas,turn,ground,blocked){
  const b=p.hull,design=b.design,cargo=loadSize(b),m=design.mass+cargo*2
  const count=design.contacts.length,share=design.mass/m
- const mx=design.mx*share,mz=design.mz*share
+ const bed=design.bed,tilt=b.tilt||0
+ const mx=design.mx*share+(bed?bed.x*.7*(1-share):0)
+ let mz=design.mz*share,bedRise=0
+ if(bed){
+ const arm=(bed.length-1)*.35
+ const moment=bed.moment+cargo*2*arm
+ mz+=((bed.z*.7-arm)*cargo*2+moment*(1-Math.cos(tilt))+.51*cargo*2*Math.sin(tilt))/m
+ bedRise=(moment*Math.sin(tilt)+.51*cargo*2*(Math.cos(tilt)-1))/m
+ }
  let compression=0,baseline=0
  const c=Math.cos(p.bearing),s=Math.sin(p.bearing)
  const wheels=design.circuit?motors(p,dt,ground,blocked,c,s):null
@@ -258,7 +323,8 @@ export function driveRover(p,dt,gas,turn,ground,blocked){
  const scale=demand?Math.min(1,1.1*lift/demand):0
  const forward=drive*scale,side=corner*scale
  // Four six-unit crates fit per layer on the roof rack.
- const centre=(design.my??.7)*share+((design.rack??.7)*cargo+.34*Math.max(0,cargo-24))*2/m
+ const centre=(design.my??.7)*share+bedRise+((design.rack??.7)*cargo+(bed?0:.34*Math.max(0,cargo-24)))*2/m
+ if(bed)torque+=tipBed(p,dt,bed,cargo*2)
  const arm=Math.max(.1,centre-(lift?compression/lift:0))
  torque+=arm*forward;bank+=arm*side
  const accel=forward/m-9.81*grade/baseline*grip
@@ -303,11 +369,13 @@ export function setHauling(b,c,enabled){
  }
  if(!!b.hauling!==enabled){
  if(!enabled&&b.design.drum)stopDrums(b)
+ b.atDepot=false
  drivers.delete(b)
  b.hauling=enabled;b.job=enabled?'Finding route':'Parked'
  }
 }
 export function loadRover(b,c,a,node,t){
+ if(b.design.bed&&b.tilt>.08)return 0
  const amount=Math.min(b.design.capacity-loadSize(b),a.ore,12)
  if(amount<=0||a.empty[node]>t)return 0
  a.ore-=amount;a.empty[node]=t+42
@@ -346,6 +414,7 @@ function cutShaft(p,b,d,c,a,t,dt,height,gatherAt){
 export function unloadRover(p,c,a){
  const b=p.hull,n=loadSize(b)
  if(!n||dist(p,depot(a))>5||Math.hypot(p.vx,p.vz)>=2)return 0
+ if(b.design.bed&&(!b.tilt||b.tilt+p.pitch<Math.PI/4))return 0
  if(a.tier&&a.id!==c.id){
  c.wharves??={}
  c.wharves[a.id]=(c.wharves[a.id]||0)+n
@@ -401,6 +470,7 @@ export function haul(b,c,a,t,dt,height,gatherAt,crews){
  drivers.set(b,p)}
  const ground=(x,z)=>height(a,x,z)
  let gas=0,turn=0
+ b.atDepot=false
  if(p.route&&p.route.goal.node!==undefined&&(a.empty[p.route.goal.node]>t||!a.ore))p.route=null
  if(!p.route&&t>=p.retry){
  const targets=[],load=loadSize(b)
@@ -437,9 +507,15 @@ export function haul(b,c,a,t,dt,height,gatherAt,crews){
  }
  }else if(arrived(p,goal,ground)){
  if(Math.hypot(p.vx,p.vz)<1.8){
- if(loaded)unloadRover(p,c,a)
- else{if(!loadSize(b))p.firstLoad=t;loadRover(b,c,a,goal.node,t)}
+ if(loaded&&loadSize(b)&&!unloadRover(p,c,a)){
+ b.atDepot=true
+ b.job=b.stalled?'Hoist overloaded':b.design.bed.wired&&!b.lifting?'Waiting for hoist signal':'Tipping'
+ }else if(!loaded&&b.design.bed&&b.tilt>.08){
+ b.job='Lowering bed'
+ }else{
+ if(!loaded){if(!loadSize(b))p.firstLoad=t;loadRover(b,c,a,goal.node,t)}
  p.route=null;p.retry=t+.55;b.job=loaded?'Unloading':'Loading'
+ }
  }
  }else{
  while(path.length>1&&dist(p,path[0])<.65){path.shift();p.best=Infinity}

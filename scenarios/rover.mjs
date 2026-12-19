@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {twinPlan,reaperPlan,cutDeposit,switchPlan,driveRover,roverObstacles,roverSpec,trailPlan} from '../rules/rover.mjs'
+import {tipperPlan,unloadRover,loadRover,twinPlan,reaperPlan,cutDeposit,switchPlan,driveRover,roverObstacles,roverSpec,trailPlan} from '../rules/rover.mjs'
 const make=n=>({hull:{bins:[n],design:roverSpec(trailPlan())},y:2,x:0,z:0,pitch:0,roll:0,vx:0,vy:0,vz:0,bearing:0,spin:0})
 const flat=()=>2,clear=()=>false
 for(const hz of [60,120,240]){
@@ -171,6 +171,53 @@ console.log('PASS airborne suspension, overhead flight, escape overlap, cargo in
 
 import {haul,setHauling,loadSize} from '../rules/rover.mjs'
 import {board,park} from '../rules/vehicles.mjs'
+for(const hz of [60,120,240]){
+ const q=make(0),plan=tipperPlan(),feedback={}
+ let b=q.hull
+ b.design=roverSpec(plan,feedback)
+ assert.ok(b.design,feedback.reason)
+ assert.equal(b.design.capacity,36)
+ assert.deepEqual(roverSpec(b.design.cells),b.design)
+ assert.ok(!roverSpec(plan.filter(r=>r[3]!==14)))
+ assert.ok(!roverSpec([...plan,[0,2,0,0]]))
+ const heavy=tipperPlan()
+ heavy.at(-1)[3]=13
+ assert.ok(roverSpec(heavy).capacity<36,'longer moment arm reduces payload')
+ const a={id:1,owner:0,tier:1,x:0,z:20,radius:25,ore:72,empty:{}}
+ const c={id:0,stock:[0,0],gov:{levy:false,vault:[0,0]},hulls:[b],built:[]}
+ b.bins=[0,0]
+ const run=n=>{for(let i=0;i<n;i++)driveRover(q,1/hz,0,0,flat,clear)}
+ for(let node=0;node<3;node++)assert.equal(loadRover(b,c,a,node,0),12)
+ run(hz)
+ assert.equal(unloadRover(q,c,a),0)
+ b.switchOn=true;run(Math.floor(hz/3))
+ assert.ok(b.tilt>0&&b.tilt<.5)
+ assert.equal(unloadRover(q,c,a),0)
+ q.hull=b=JSON.parse(JSON.stringify(b))
+ run(hz*2)
+ assert.ok(Math.abs(b.tilt-Math.PI/3)<.01)
+ q.vx=3;assert.equal(unloadRover(q,c,a),0);q.vx=0
+ assert.equal(unloadRover(q,c,a),36)
+ assert.equal(unloadRover(q,c,a),0)
+ assert.equal(c.wharves[1],36)
+ assert.equal(loadRover(b,c,a,3,0),0)
+ b.switchOn=false;run(2*hz)
+ assert.equal(loadRover(b,c,a,3,0),12)
+ const wired=tipperPlan(),motor=wired.find(r=>r[3]===3)
+ wired.push([1,2,0,16]);motor[7]=['1,2,0']
+ q.hull=b={design:roverSpec(wired),bins:[0,0],switchOn:true}
+ run(hz*2);assert.ok(b.tilt>1)
+ b={x:0,z:0,y:2,r:Math.PI,type:6,controller:true,design:roverSpec(plan),bins:[0,0],switchOn:false,tilt:0}
+ c.hulls=[b];a.ore=36;a.empty={}
+ setHauling(b,c,true)
+ for(let i=0;i<80*hz&&!b.delivered;i++){
+ haul(b,c,a,i/hz,1/hz,()=>2,(_,j)=>({x:j%2,z:14}),[c])
+ assert.equal(a.ore+loadSize(b)+c.wharves[1],72)
+ }
+ assert.equal(b.delivered,36,'auto delivery '+b.job)
+ assert.ok(b.tilt>.7)
+ console.log('PASS',hz,'Hz tipper geometry, loaded hoist, save, wiring and automatic delivery')
+}
 function routeTest(rate){
  const a={id:1,owner:1,x:0,z:0,tier:1,radius:25,ore:40,empty:{}}
  const b={...make(0).hull,bins:[0,0,0,0,0],id:1,type:6,x:0,y:2,z:-20,r:Math.PI,driver:0}
