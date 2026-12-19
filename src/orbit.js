@@ -652,12 +652,7 @@ function battle(dt){
  put(-4,0,1,5);put(-4,1,1,7,0);put(2,1,1,8,0)
  put(4,0,1,5);put(4,1,1,9,0,2,false,['2,1,1'])
  }else if(n===5){
- for(let z=-1;z<=1;z++)put(0,1,z,0)
- put(0,2,0,1)
- for(let x of [-1,1])for(let z of [-1,1]){
- put(x,1,z,15,5,2)
- put(x,0,z,0)
- put(x*2,0,z,4,x>0?1:3,4,x<0)}
+ for(const row of trailPlan())put(...row)
  }else if(n===3){
  put(0,0,0,5);put(0,1,0,3,4);for(let x=-3;x<=3;x++)put(x,2,0,x===3?13:0)
  }

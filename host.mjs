@@ -5,6 +5,7 @@ import {cruiseLimit,packMotion,motionPatch,withDistant} from './rules/snapshot.m
 import {reroute,contacts,freshYard,describe,commission,advanceYards,aimTarget} from './rules/orbital.mjs'
 import {flow,sailing,order,labor,charter,freight,helm,berth} from './rules/maritime.mjs'
 import {cutsPier,deckHeight,landing,harborContacts} from './rules/harbor.mjs'
+import {trailPlan,roverSpec,roverObstacles,driveRover,depot,loadSize} from './rules/rover.mjs'
 import {hullTypes,reach,launchHull,board,trackHull,park} from './rules/vehicles.mjs'
 import {systemLayout,surfaceSites,advanceSites,extract} from './rules/surface.mjs'
 import {integrate,fly} from './rules/motion.mjs'
@@ -171,6 +172,21 @@ function act(p,m){
  if(m.op==='join'&&crews[arg]&&arg!==p.crew){let old=p.crew;p.crew=arg;p.work=0;equip(p);delete crews[old].votes[p.id];elect(crews[old]);spawn(p);elect(crews[arg]);return}
  if(m.op==='home'){if(p.homeAt>t)return tell(p,'Rescue cooldown');let hp=p.hp,h=p.hunger;spawn(p);p.hp=hp;p.hunger=h;p.homeAt=t+60;return}
  if(m.op==='orbit'){if(c.tech<5)return tell(p,'Research rockets first');if(p.mode)return tell(p,'Exit before boarding the rocket');return act(p,{op:'vehicle',n:5,walk:true})}
+ if(m.op==='rover'){
+ if(p.mode||p.carry||!c.known.includes(3))return tell(p,'Research Workshop and step out first')
+ const design=roverSpec(m.plan)
+ if(!design)return tell(p,'Use the Trail layout with four guided shocks')
+ if(c.hulls.filter(b=>b.type===6).length>=5)return tell(p,'Five rovers already built')
+ if(c.stock[0]<design.wood||c.stock[1]<design.iron)return tell(p,'Need '+design.wood+' wood and '+design.iron+' iron')
+ if(a.owner!==c.id||distance(p,a)>a.radius+10)return tell(p,'Build at a beach your tribe owns')
+ const home=a,site=depot(home)
+ for(let i=0;i<24;i++){
+ const r=i*Math.PI/12,x=site.x+6*Math.cos(r),z=site.z+6*Math.sin(r),y=beachHeight(home,x,z)
+ if(y<1||crews.some(w=>[...w.built,...w.hulls,...w.sites].some(o=>distance(o,{x,z})<3)))continue
+ const b={id:c.hulls.length+1,type:6,design,island:a.id,x,y,z,r:Math.PI,driver:0,bins:[0,0,0,0,0]}
+ c.stock[0]-=design.wood;c.stock[1]-=design.iron;c.hulls.push(b)
+ return act(p,{op:'vehicle',id:b.id})}
+ return tell(p,'Clear space around the camp')}
  if(m.op==='gather'){
  const targeted=Number.isInteger(m.node)&&m.node>=0&&m.node<(islands[m.island]?.tier?36:53)&&Number.isInteger(m.island)&&islands[m.island]
  if(targeted)a=targeted
@@ -179,9 +195,19 @@ function act(p,m){
  let node=targeted?m.node:Array.from({length:18},(_,i)=>i).filter(i=>!(a.empty[i]>t)).sort((i,j)=>distance(p,gatherAt(a,i))-distance(p,gatherAt(a,j)))[0]
  if(node===undefined||a.empty[node]>t)return tell(p,'Depleted · try another deposit')
  let hit=gatherAt(a,node)
- if(Math.hypot(distance(p,hit),p.y-beachHeight(a,hit.x,hit.z))>(targeted?p.kit.lens?20:12:4.5))return tell(p,'Move within 12 m of the deposit')
+ if(Math.hypot(distance(p,hit),p.y-beachHeight(a,hit.x,hit.z))>(targeted?p.kit.lens?20:12:4.5))return tell(p,p.mode===5?'Drive within 4.5 m to load':'Move within 12 m of the deposit')
  
  if(a.owner>=0&&a.owner!==c.id&&!c.treaties.includes(a.owner))return tell(p,'Trade treaty needed here')
+ if(p.mode===5&&!m.assign){
+ const b=p.hull
+ if(node>=18||a.id!==b.island)return tell(p,'Use E at a timber or ore deposit')
+ if(distance(p,hit)>4.5)return tell(p,'Drive within 4.5 m to load')
+ const amount=Math.min(24-loadSize(b),a.ore,12)
+ if(amount<=0)return tell(p,'Return to the marked camp to unload')
+ a.ore-=amount;a.empty[node]=t+42;p.harvest=t+.45;p.work+=amount
+ const duty=c.gov.levy?Math.floor(amount/4):0
+ c.gov.vault[a.tier]+=duty;b.bins[a.tier]+=amount-duty
+ return tell(p,'Loaded '+(amount-duty)+' '+resources[a.tier])}
  if(m.assign){
  if(!c.jobs[0]&&!c.jobs[2]&&!c.robots)return tell(p,'Recruit a helper first')
  if(c.harvests.length>=20||c.harvests.some(q=>q.node===node&&q.island===a.id))return tell(p,'Queue full or already assigned')
@@ -283,8 +309,8 @@ function act(p,m){
  p.approach=null
  if(board(p,b))seatsChanged=true
  else{
- if(m.walk||m.id){p.approach=b;p.bestRange=Infinity;p.until=t+12;return tell(p,'Walking to '+tech[b.type]+' · WASD cancels')}
- return tell(p,'Walk closer to the '+tech[b.type]+' · '+Math.ceil(distance(b,p))+' m')}
+ if(m.walk||m.id){p.approach=b;p.bestRange=Infinity;p.until=t+12;return tell(p,'Walking to '+(b.type===6?'Trail rover':tech[b.type])+' · WASD cancels')}
+ return tell(p,'Walk closer to the '+(b.type===6?'Trail rover':tech[b.type])+' · '+Math.ceil(distance(b,p))+' m')}
  return}
  if(m.op==='eat'&&c.food>0&&p.hunger>0){c.food--;p.hunger=Math.max(0,p.hunger-40);p.hp=Math.min(100,p.hp+(p.kit.pouch?35:10));return}
  if(m.op==='shoot'&&p.next<=t){
@@ -339,7 +365,14 @@ function step(dt){
  else if(board(p,b)){seatsChanged=true;p.approach=null}
  else{f=1;heading=Math.atan2(b.x-p.x,p.z-b.z)}
  }
- if(p.mode===3)fly(p,dt,beachHeight(a,p.x,p.z))
+ if(p.mode===5){
+ const b=p.hull
+ driveRover(p,dt,f,side,(x,z)=>beachHeight(a,x,z),roverObstacles(p,crews))
+ if(loadSize(b)&&distance(p,depot(islands[b.island]))<=5&&Math.hypot(p.vx,p.vz)<2){
+ tell(p,'Unloaded '+loadSize(b)+' resources at camp')
+ b.bins.forEach((n,i)=>c.stock[i]+=n);b.bins.fill(0)}
+ }
+ else if(p.mode===3)fly(p,dt,beachHeight(a,p.x,p.z))
  else if(p.mode!==4){
  if(p.hull&&(f||side)&&p.kit.autopilot){
  p.kit.autopilot=false;p.course=null;p.kit.cruise=false;tell(p,'Manual steering')}
@@ -538,6 +571,7 @@ function broadcast(){
  const ranking=crews.map(c=>[c.name,c.score,c.leader,c.tech,c.trust])
  const packets=new Map(),rosters=crews.map(c=>members(c.id).map(a=>[a.id,a.name,a.work])),bases=crews.flatMap(w=>w.built)
  const sites=crews.flatMap(c=>c.sites)
+ const rovers=crews.flatMap(c=>c.hulls.filter(b=>b.type===6&&b.driver).map(({driver,design,bins,island})=>({driver,design,bins,island})))
  const parked=crews.flatMap(c=>c.hulls.filter(b=>!b.driver).map(b=>({...b,crew:c.id})))
  const operations=crews.map(()=>[])
  for(const [i,r] of sitesOnPlanets.entries())if(r.owner>=0){
@@ -560,7 +594,7 @@ function broadcast(){
  let p=players.get(id),c=crews[p.crew],key=p.space?'orbit'+p.crew:[p.crew,Math.floor(p.x/55),Math.floor(p.z/55)].join(',')
  if(!packets.has(key)){
  let region=pos((Math.floor(p.x/55)+.5)*55,(Math.floor(p.z/55)+.5)*55)
- let data=p.space?{fleet,t,surface,yard:yardViews[c.id],remaining:rocks.map(r=>r.left),crystal:c.stock[4]}:{t,parked:parked.filter(b=>b.crew===c.id||distance(region,b)<215),...actorSample(region),sites:sites.filter(q=>distance(region,q)<180),built:bases.filter(q=>distance(region,players.get(q.lifted)??q)<200),crew:crewView[c.id],ranking,people:landRows.filter(x=>(x[3]-region.x)**2+(x[5]-region.z)**2<255**2),shots:shots.filter(m=>distance(region,m)<200).map(m=>[m.x,m.y,m.z]),local:islands.filter(a=>distance(region,a)<205).map(a=>[a.id,a.ore,a.owner,a.empty]),members:rosters[c.id]}
+ let data=p.space?{fleet,t,surface,yard:yardViews[c.id],remaining:rocks.map(r=>r.left),crystal:c.stock[4]}:{t,rovers:rovers.filter(b=>players.has(b.driver)&&distance(region,players.get(b.driver))<300),parked:parked.filter(b=>b.crew===c.id||distance(region,b)<215),...actorSample(region),sites:sites.filter(q=>distance(region,q)<180),built:bases.filter(q=>distance(region,players.get(q.lifted)??q)<200),crew:crewView[c.id],ranking,people:landRows.filter(x=>(x[3]-region.x)**2+(x[5]-region.z)**2<255**2),shots:shots.filter(m=>distance(region,m)<200).map(m=>[m.x,m.y,m.z]),local:islands.filter(a=>distance(region,a)<205).map(a=>[a.id,a.ore,a.owner,a.empty]),members:rosters[c.id]}
  // Only omit unchanged fields from a baseline this socket actually received.
  // Reliable ordered messages let idle sectors reuse the previous state after a skipped tick.
  const state={},variants=new Map(),near=[],far=[]
@@ -570,7 +604,7 @@ function broadcast(){
  if((row[3]-region.x)**2+(row[5]-region.z)**2<130**2){near.push(row);data.names[row[0]]=row[1]}
  else far.push(row)}
  delete data.people
- for(let field of ['names','parked','built','crew','ranking','members','local','sites']){
+ for(let field of ['names','parked','rovers','built','crew','ranking','members','local','sites']){
  state[field]=serialize(data[field]);delete data[field]}}
  packets.set(key,{region,state,variants,near,far,distant:new Map(),motion:serialize(data)})
  }
@@ -661,6 +695,32 @@ if(process.argv.includes('--test')){
  check(cargo.load===load&&cargo.deliveries===trips,'no duplicate cargo payout under manual command')
  act(p,{op:'vehicle'})
  check(!cargo.driver&&!cargo.out,'release cargo helm and invalidate old path')
+ spawn(p)
+ const plan=trailPlan(),wood=c.stock[0]=40,iron=c.stock[1]=40
+ act(p,{op:'rover',plan:plan.slice(1)})
+ check(!p.approach&&c.stock[0]===wood,'reject incomplete chassis without billing')
+ act(p,{op:'rover',plan})
+ check(c.stock[0]===wood-8&&c.stock[1]===iron-6,'rover materials charged once')
+ for(let i=0;i<600&&p.mode!==5;i++)step(1/60)
+ check(p.mode===5,'walk to constructed Trail rover')
+ const rover=p.hull,home=islands[0],node=1
+ home.empty[node]=0;home.ore=30;p.harvest=0
+ check(distance(p,gatherAt(home,node))<4.5,'driveway within reach of timber')
+ const saved=c.stock[0]
+ act(p,{op:'gather',node,island:0})
+ check(loadSize(rover)===12&&home.ore===18&&c.stock[0]===saved,'cargo leaves deposit before camp credit')
+ const partner=player(0)
+ releaseHull(p);Object.assign(partner,{x:rover.x,z:rover.z,y:rover.y})
+ act(partner,{op:'vehicle',id:rover.id})
+ check(partner.hull===rover&&loadSize(rover)===12,'crew inherits parked payload')
+ const camp=depot(home),from=distance(partner,camp)
+ partner.bearing=Math.atan2(camp.x-partner.x,partner.z-camp.z)
+ for(let i=0;i<240&&loadSize(rover);i++){
+ act(partner,{op:'move',keys:distance(partner,camp)>4.9?'w':''})
+ step(1/120)}
+ step(1/120)
+ check(from>5&&distance(partner,camp)<5&&!loadSize(rover)&&c.stock[0]===saved+12,'drive cargo to camp and unload once')
+ releaseHull(partner)
  spawn(p);act(p,{op:'orbit'})
  for(let i=0;i<300&&!p.mode;i++)step(1/60)
  check(p.mode===4&&p.hull.type===5,'walk to launch pad and board rocket')

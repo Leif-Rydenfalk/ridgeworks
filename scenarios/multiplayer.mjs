@@ -1,4 +1,5 @@
 // Node 22+. Separate disposable server process, actual WebSocket traffic, no browser.
+import {trailPlan} from '../rules/rover.mjs'
 import {systemLayout,surfaceSites,advanceSites} from '../rules/surface.mjs'
 import {unpackMotion} from '../rules/snapshot.mjs'
 import {fork} from 'node:child_process'
@@ -112,6 +113,18 @@ try{
  mooring=motor(mate)
  console.log('PASS exclusive seat, no remote boarding, speed lock and parked boat')
  assert.ok(pilot.snap.crew.robots>0&&pilot.snap.crew.known.includes(5))
+ const chassis=trailPlan()
+ chassis.push([0,3,0,13])
+ mate.send('rover',{plan:chassis})
+ await until(()=>mode(mate)===5&&pilot.snap.rovers?.some(r=>r.driver===mate.id),'remote rover seat')
+ assert.equal(pilot.snap.rovers[0].design.cells.length,17)
+ const initialRover=mate.snap.people.find(p=>p[0]===mate.id)
+ for(let i=0;i<6;i++){mate.send('move',{keys:'w'});await pause(140)}
+ mate.send('move',{keys:''})
+ await until(()=>pilot.snap.people.some(p=>p[0]===mate.id&&Math.hypot(p[3]-initialRover[3],p[5]-initialRover[5])>.25),'remote rover motion')
+ await pause(720);mate.send('vehicle')
+ await until(()=>mode(mate)===0&&pilot.snap.parked.some(b=>b.type===6),'park rover')
+ console.log('PASS modified Trail blueprint, shared driver, motion and parking')
  const startBoards=pilot.snap.crew.mill.boards
  await until(()=>pilot.snap.crew.mill.boards>startBoards&&mate.snap.crew.mill.generation>0&&mate.snap.crew.parts.CPU>0,'live power and production')
  for(let c of clients)c.send('flight')
@@ -148,7 +161,8 @@ try{
  const newcomer=await connect()
  await until(()=>newcomer.snap?.parked,'saved vehicles')
  assert.equal(motor(newcomer).z,mooring.z)
- console.log('PASS restored boat position')
+ assert.equal(newcomer.snap.parked.find(b=>b.type===6).design.cells.length,17)
+ console.log('PASS restored boat position and modified Trail chassis')
  newcomer.send('flight')
  await until(()=>newcomer.snap?.yard?.count===1&&newcomer.designs?.has(copy[0]),'restore active convoy')
  assert.deepEqual(newcomer.designs.get(copy[0]).cells,cells)

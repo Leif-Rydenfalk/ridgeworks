@@ -8,6 +8,7 @@ function check(args,scenario='islands'){
 check(['scenarios/expedition.mjs'])
 check(['scenarios/motion.mjs'])
 check(['scenarios/harbor.mjs'])
+check(['scenarios/rover.mjs'])
 check(['scenarios/maritime.mjs'])
 check(['scenarios/chips.mjs'])
 check(['scenarios/orbital.mjs'])

@@ -295,6 +295,43 @@ const clouds=group(s),heavens=group(s)
  if(!g||g.k!==k){if(g)s.remove(g);g=templates[k].clone();g.k=k;s.add(g);models.set(id,g)}
  g.visible=show;g.position.set(x,y,z);g.rotation.y=angle;return g
  }
+ function hullName(type){return type===6?'Trail rover':world.tech[type]}
+ function drawRover(id,b,x,y,z,r,pitch=0,roll=0){
+ const signature=JSON.stringify(b.design.cells)
+ let g=models.get(id)
+ if(g?.k!==signature){
+ if(g)s.remove(g)
+ g=group(s);models.set(id,g);g.k=signature;g.axles=[]
+ const frame=group(g)
+ for(const [a,h,d,k,,ch] of b.design.cells){
+ const u=a*.7,w=d*.7
+ if(k===4){
+ const axle=group(g,u,.43,w),wheel=group(axle)
+ cyl(wheel,0x213042,0,0,0,.434,.54,1,18).rotation.z=pi/2
+ cyl(wheel,0xff9a34,0,0,0,.27,.57).rotation.z=pi/2
+ box(wheel,0x273c4b,0,0,0,.59,.11,.42)
+ const spring=group(g,u*.5,.47,w)
+ for(let i=0;i<6;i++)cyl(spring,0xffc23f,0,i*.11,0,.2,.055)
+ g.axles.push({axle,wheel,spring,u,w})
+ }else if(k!==15){
+ const color=k===1?0x15405b:k===13?0x4a5462:k===12?0x79c8d6:0xffac48
+ box(frame,color,u,h*.7+.43,w,.67,.64,.68)
+ if(k===1){box(frame,0xfff1cf,u,h*.7+.76,w,.76,.09,.78);box(frame,0x6fe8ff,u,h*.7+.42,w-.345,.51,.35,.04)}
+ }}
+ batch(frame)
+ g.cargo=group(g)
+ for(let i=0;i<4;i++)box(g.cargo,0xab632b,(i%2-.5)*.32,1.64+Math.floor(i/2)*.34,.7,.31,.31,.56)
+ }
+ const island=world.islands[b.island],dx=x-g.position.x,dz=z-g.position.z
+ g.position.set(x,y,z);g.rotation.set(pitch,-r,roll,'YXZ')
+ for(const {axle,wheel,spring,u,w} of g.axles){
+ const h=beachHeight(island,x+u*Z(r)-w*X(r),z+u*X(r)+w*Z(r))
+ axle.position.y=clamp(.43+h-y-u*roll+w*pitch,.18,.73)
+ wheel.rotation.x+=(dz*Z(r)-dx*X(r))/.434
+ spring.position.y=axle.position.y;spring.scale.y=(1.13-axle.position.y)/.7}
+ g.cargo.children.forEach((q,i)=>q.visible=loadSize(b)>i*6)
+ visible.add(id);g.visible=true;return g
+ }
  const mineRay=new T.Raycaster(),aimPoint=new T.Vector2(),oreBox=new T.Box3(),outline=new T.Box3Helper(oreBox,0xffe472)
  outline.visible=false;s.add(outline)
  let hovered=null
@@ -321,7 +358,7 @@ const clouds=group(s),heavens=group(s)
  function clickMine(x,y,assign=false){
  let h=mineTarget(x,y)
  if(!h)return false
- if(h.range>(extra.kit.lens?20:12)+.15){toast('Move closer to gather');return true}
+ if(h.range>(me[7]===5?4.5:extra.kit.lens?20:12)+.15){toast('Move closer to gather');return true}
  send('gather',{island:h.island,node:h.node,...(assign?{assign:true}:{})});return true
  }
  let hints=false,snapshotAt=0,historyBuffer,lastBearing,locator=0,nextAction=0,awake=false,waitingLook=false,freeLook=false,prevPoint=null,ws,id,world,snap,me,first=true,dragging=null,yaw=.88,pitch=-.14,zoom=16,near,dialog='',nextInput=0,lastUI=0,cameraPos=new V(),last=0
@@ -553,7 +590,21 @@ const clouds=group(s),heavens=group(s)
  line('Choose a seat to walk there. Move to cancel.')
  const range=b=>Math.hypot(me[3]-b.x,me[5]-b.z)
  for(const b of [...snap.parked,...snap.ships].filter(b=>b.crew===me[2]).sort((a,b)=>range(a)-range(b)))
- btn((b.id<0?'Cargo raft · '+b.load+' ore':world.tech[b.type])+' · '+Math.ceil(range(b))+' m',()=>walkTo(b))
+ btn((b.id<0?'Cargo raft · '+b.load+' ore':hullName(b.type))+' · '+Math.ceil(range(b))+' m',()=>walkTo(b))
+ line('Trail rover','h2')
+ if(snap.crew.known.includes(3)){
+ let plan=trailPlan()
+ try{const saved=localStorage.getItem('ridge-workshop-'+(Number(localStorage.getItem('rw-system'))||731)+'_trail')
+ if(saved)plan=JSON.parse(saved)}catch{}
+ const spec=roverSpec(plan)
+ if(spec){
+ line(spec.cells.length+' parts · '+spec.mass+' kg · capacity 24. Build on an owned island. E loads timber and ore. Slow down by camp to unload.')
+ btn('Build Trail rover · '+spec.wood+' wood + '+spec.iron+' iron',()=>{send('rover',{plan:spec.cells});openPanel('')})}
+ else{
+ line('Restore the four powered wheels, guided springs and core. Add hull, glass or weights above the frame.')
+ btn('Build standard rover · 8 wood + 6 iron',()=>{send('rover',{plan:trailPlan()});openPanel('')})}
+ btn('Edit in suspension lab',()=>goScenario('trail'))
+ }else line('Research Workshop to build a rover.')
  btn('Craft a vehicle',()=>openPanel('craft'));return}
  if(which==='craft'){
  line('Craft','h2')
@@ -664,7 +715,7 @@ const clouds=group(s),heavens=group(s)
  canvas.onpointerup=()=>{if(dragging&&!dragging.moved){if(placement){if(dragging.b===2)placement=null;else placePlan()}
  else if(dragging.b===2)send('shoot')
  else if(!me?.[7]&&clickVehicle(dragging.x,dragging.y)){}
- else if((me?.[7]||!clickMine(dragging.x,dragging.y,dragging.assign))&&!document.pointerLockElement)grab()}dragging=null}
+ else if((me?.[7]&&me[7]!==5||!clickMine(dragging.x,dragging.y,dragging.assign))&&!document.pointerLockElement)grab()}dragging=null}
  canvas.onpointerleave=null;canvas.onpointercancel=release;canvas.ondblclick=null
  canvas.addEventListener('wheel',e=>{if(dialog)return;e.preventDefault();let factor=e.deltaMode===1?12:1
  if(e.ctrlKey||!first&&!e.deltaX)zoom=clamp(zoom*Math.exp(e.deltaY*.005*factor),5,64)
@@ -717,7 +768,7 @@ const clouds=group(s),heavens=group(s)
  const before=me?.[7];snap=d;snapshotAt=performance.now();me=d.people.find(p=>p[0]===id);if(!me)return
  if(before&&!me[7]){first=oldFirst;zoom=oldZoom;pitch=-.18;$('cross').hidden=!first}
  if(me[7]&&!before){$('toast').hidden=true;oldFirst=first;oldZoom=zoom;placement=null;yaw=me[13];lastBearing=yaw;pitch=-.14;locator=0
- if(me[7]>=3){first=false;zoom=me[7]===3?13:19;pitch=-.29;$('cross').hidden=true}}
+ if(me[7]>=3){first=false;zoom=me[7]===5?7:me[7]===3?13:19;pitch=-.29;$('cross').hidden=true}}
  historyBuffer.push(d,snapshotAt);if(sessionStorage.getItem('crew')!==String(me[2]))sessionStorage.setItem('crew',me[2]);if(d.local!==world.lastLocal)for(let [i,n,c,empty] of d.local){world.islands[i].empty=empty;world.islands[i].ore=n;world.islands[i].owner=c}
  world.lastLocal=d.local
  }
@@ -728,7 +779,7 @@ const clouds=group(s),heavens=group(s)
  // A timed practice course offshore. These visual markers never block normal shipping.
  const trialButton=document.createElement('button')
  trialButton.textContent='Y · Buoy run';trialButton.style.cssText='position:fixed;right:22px;bottom:112px;padding:9px 14px;background:#176057;font:18px C'
- trialButton.hidden=true;document.body.append(trialButton)
+ trialButton.style.display='none';document.body.append(trialButton)
  let trial=null
  const gates=group(s)
  for(const side of [-1,1]){
@@ -762,7 +813,7 @@ const clouds=group(s),heavens=group(s)
  send('move',{yaw,keys:[...keys].filter(k=>['a','w','s','d','c'].includes(k)).join('')+(keys.has('shift')||me[7]===3&&keys.has('arrowdown')?'u':'')+(me[7]===3?(['q','e'].filter(k=>keys.has(k)).join('')+(keys.has(' ')?'b':'')+(keys.has('arrowup')?'c':'')):'')})
  }
  if(now>nextAction){nextAction=now+90
- if(!me[7]&&keys.has('e')&&!clickMine())send('gather');if(me[7]<3&&keys.has(' '))send('shoot')}
+ if(keys.has('e')&&(me[7]===5||!me[7]&&!clickMine()))send('gather');if(me[7]<3&&keys.has(' '))send('shoot')}
  const sample=historyBuffer.sample(now),people=snap.people.map(sample)
  const rider=sample(me)
  let [,,crew,x,y,z,,mode,hp,hunger]=rider,c=snap.crew
@@ -786,7 +837,7 @@ const clouds=group(s),heavens=group(s)
  cam.fov=extra.kit.scope?29:68;cam.updateMatrixWorld();cam.updateProjectionMatrix()
  heavens.position.copy(cam.position);clouds.position.copy(cam.position);clouds.rotation.y=snap.t*.001
  sun.position.copy(cameraPos).add(v(9,14,-24));sun.target.position.copy(cameraPos)
- trialButton.hidden=mode!==1&&mode!==2
+ trialButton.style.display=mode===1||mode===2?'flex':'none'
  if(trial&&trial.mode!==mode){trial=null;gates.visible=false}
  if(trial){
  const g=trial.course[trial.index]
@@ -839,12 +890,17 @@ const clouds=group(s),heavens=group(s)
  for(const b of snap.parked){
  if(dist(b)<215){
  const y=b.type>=4?b.y:Math.max(b.y-.12,b.y+.1*X(b.x*.36+tide*1.4)+.07*Z(b.z*.64+tide))
- draw('hull'+b.crew+'-'+b.id,b.type===5?11:Math.min(3,b.type),b.x,y,b.z,-b.r).userData.vehicle=b}
+ if(b.type===6)drawRover('hull'+b.crew+'-'+b.id,b,b.x,y,b.z,b.r).userData.vehicle=b
+ else draw('hull'+b.crew+'-'+b.id,b.type===5?11:Math.min(3,b.type),b.x,y,b.z,-b.r).userData.vehicle=b}
  if(b.crew!==crew)continue
  if(Math.abs(b.y-y)<=2.2&&(!closest||dist(b)<dist(closest)))closest=b
  if(b.id===locator&&(!marked||dist(b)<dist(marked)))marked=b
  }
  for(let [n,name,team,px,py,pz,theta,k,hp,hn,asleep,hullPitch,hullRoll,heading] of people){
+ if(k===5){
+ const rover=snap.rovers?.find(q=>q.driver===n)
+ if(rover)drawRover('p'+n,{...rover,crew:team},px,py,pz,heading,hullPitch,hullRoll).visible=n!==id||!first
+ continue}
  let g=draw('p'+n,k===4?11:k,px,py,pz,-theta,n!==id||!first||k>0);if(!k){g.rotation.z=asleep?0:1.54;g.position.y+=asleep?0:.22}
  if(k===1&&n===id&&first)g.visible=false
  if(k){g.rotation.order='YXZ';g.rotation.set(hullPitch,-heading,k===3?-hullRoll:hullRoll,'YXZ')}
@@ -884,7 +940,7 @@ const clouds=group(s),heavens=group(s)
  visible.add(id);g.visible=true;g.position.set(...p)}
  for(let [i,g] of models)if(!visible.has(i))g.visible=false
  if(now>lastUI){
- hovered=mode||placement?null:mineTarget(prevPoint?.x,prevPoint?.y)
+ hovered=mode&&mode!==5||placement?null:mineTarget(prevPoint?.x,prevPoint?.y)
  outline.visible=!!hovered
  if(hovered)oreBox.setFromObject(hovered.m).expandByScalar(.045)
  canvas.style.cursor=hovered?'pointer':'default'
@@ -905,10 +961,13 @@ const clouds=group(s),heavens=group(s)
  
 if(!mode&&hovered)$('info').textContent=hovered.range>(extra.kit.lens?20:12)?'Approach · '+Math.round(hovered.range)+' m':'Click · Gather '+(hovered.resource||world.resources[world.islands[hovered.island].tier])
  const ready=!mode&&closest&&dist(closest)<=(closest.type===4?5.5:world.reach)
- nav.children[2].querySelector('span').textContent=mode?'Exit':ready?world.tech[closest.type]:'Board'
- if(ready)$('info').textContent='F · Board '+world.tech[closest.type]+'  ·  '+dist(closest).toFixed(1)+' m'
+ nav.children[2].querySelector('span').textContent=mode?'Exit':ready?hullName(closest.type):'Board'
+ if(ready)$('info').textContent='F · Board '+hullName(closest.type)+'  ·  '+dist(closest).toFixed(1)+' m'
  if(mode&&extra.kit.anchor&&mode!==3)$('info').textContent='Anchored · J to sail · F to step out'
  else if(mode&&extra.kit.autopilot)$('info').textContent='Autopilot · P to take the helm'
+ else if(mode===5){
+ const rover=snap.rovers?.find(q=>q.driver===id)
+ $('info').textContent='Trail rover · '+(rover?loadSize(rover):0)+'/24 · WASD drive · E load · Slow at camp to unload · F exit'}
  else if(mode)$('info').textContent=(mode===4?'Rocket · Space or O to launch':mode===3?'Throttle '+(extra.throttle||0)+'% · '+extra.speed+' m/s · '+Math.round(y)+' m · W/S power · A/D bank · ↓/↑ pitch · Q/E rudder · Space brake · Z center':world.tech[mode]+' · W throttle · A/D steer')+' · V view · F exit'
  if(placement)$('info').textContent=placement.name+(placement.valid?' · Click to place':' · Site blocked')+' · R rotate · Esc cancel'
  nav.children[2].dataset.ready=ready?'yes':''
@@ -921,11 +980,17 @@ if(!mode&&hovered)$('info').textContent=hovered.range>(extra.kit.lens?20:12)?'Ap
  const point=trial.course[trial.index],a=Math.atan2(point.x-x,z-point.z)-yaw
  route.hidden=false;route.style.top='29%';route.style.left=clamp(50+X(a)*40,16,84)+'%'
  route.textContent=(Z(a)<0?'↶ ':'◆ ')+(trial.index?trial.index+'/9 · '+(snap.t-trial.start).toFixed(1)+' s':'Start')+' · '+Math.ceil(dist(point))+' m'
+ }else if(mode===5){
+ const rover=snap.rovers?.find(q=>q.driver===id)
+ const camp=depot(near),node=rover&&!loadSize(rover)&&near.ore>0&&Array.from({length:18},(_,i)=>i).filter(i=>!(near.empty[i]>snap.t)).map(i=>gatherAt(near,i)).sort((a,b)=>dist(a)-dist(b))[0]
+ const point=node||camp,a=Math.atan2(point.x-x,z-point.z)-yaw
+ route.hidden=false;route.style.top='28%';route.style.left=clamp(50+X(a)*40,16,84)+'%'
+ route.textContent=(Z(a)<0?'↶ ':'◆ ')+(node?world.resources[near.tier]+' · E':'Camp')+' · '+Math.ceil(dist(point))+' m'
  }else if(marked){
  route.hidden=false
  const a=Math.atan2(marked.x-x,z-marked.z)-yaw
  route.style.left=clamp(50+X(a)*42,14,86)+'%';route.style.top='38%'
- route.textContent=(Z(a)<0?'↶ ':'◆ ')+world.tech[marked.type]+' · '+Math.ceil(dist(marked))+' m'
+ route.textContent=(Z(a)<0?'↶ ':'◆ ')+hullName(marked.type)+' · '+Math.ceil(dist(marked))+' m'
  }else if(dest&&hints){
  let a=Math.atan2(dest.x-x,z-dest.z)-yaw,d=dist(dest)
  route.style.left=clamp(50+X(a)*42,14,86)+'%';route.style.top=first?'34%':clamp(50-Z(a)*28,25,73)+'%'

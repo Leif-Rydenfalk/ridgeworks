@@ -55,6 +55,10 @@ Press T and click a colored island on the chart. Board a boat and press P to fol
 
 In Scenarios choose Trail rover for a separate saved suspension experiment. Use the arrows to drive and drag to orbit. Enter returns to the editor. Put a Weight on top of the Core, press Enter again and compare the compression reading. M opens the design library to restore the original rover.
 
+In the island campaign, research Workshop and choose Vehicles → Build Trail rover on an island your crew owns. The build uses the suspension lab save from this browser. Keep the original four wheel mounts, drive settings, frame and Core. Choose guided springs and add connected Hull, Glass or Weight blocks above the frame. The standard vehicle costs 8 wood and 6 iron. Extra blocks cost 1 wood each, plus 2 iron per Weight.
+
+Use WASD to drive. Follow the resource marker and hold E or click a deposit within 4.5 m to load up to 24 units. Slow below 2 m/s within 5 m of the marked camp to credit the crew. F parks the rover with its cargo for another driver. The server simulates terrain forces at four tyre contacts, spring damping, slope and load. The workshop retains the full rigid-body assembly for local experiments.
+
 A Spring points toward the moving block. With Spring selected, press T to choose Free for an unguided spring or Soft, Trail or Heavy for a sliding shock. Guided springs have 42 cm of compression and 35 cm of extension. Keep the moving block clear of any other welded path back to the frame. Attach a Wheel to the side of that block with its arrow pointing outward.
 
 In the workshop click a face to attach a part. Right-click removes a part. Q cycles tool sets. R changes orientation. B connects a signal source to a destination. T selects a trigger. Enter runs or resets the experiment. J enables the jetpack. F pilots the first free Core. K manages blueprints, fleets and food. Click to fire in simulation. In connected orbit, click a turquoise deposit or use Y nearby. Press P for a raid.
