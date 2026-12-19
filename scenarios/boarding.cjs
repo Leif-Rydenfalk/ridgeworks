@@ -9,7 +9,7 @@ const host=fork(resolve('host.mjs'),[],{cwd:dir,env:{...process.env,RIDGE_SCENAR
 async function main(){
  const [{port}]=await once(host,'message')
  const browser=await chromium.launch({executablePath:process.env.CHROME||'/usr/bin/google-chrome',args:['--enable-unsafe-swiftshader']})
- const page=await browser.newPage({deviceScaleFactor:process.env.RIDGE_CHASSIS ? .55 : 1,viewport:{width:1152,height:720}})
+ const page=await browser.newPage({deviceScaleFactor:process.env.RIDGE_CHASSIS||process.env.RIDGE_BELT ? .55 : 1,viewport:{width:1152,height:720}})
  const errors=[]
  page.on('pageerror',e=>{console.error(e);errors.push(e.message)})
  const shot=name=>page.screenshot({path:join(dir,name+'.jpg'),quality:80})
@@ -17,6 +17,28 @@ async function main(){
  const press=k=>page.keyboard.press(k)
  try{
  console.log('Evidence',dir)
+ if(process.env.RIDGE_BELT){
+ page.setDefaultTimeout(90000)
+ await page.goto('http://127.0.0.1:'+port+'/#launch')
+ await page.locator('#panel').filter({hasText:'crew ships'}).waitFor()
+ await press('k')
+ await page.getByRole('button',{name:'Auto-prospect OFF'}).click()
+ await page.getByRole('button',{name:'Auto-prospect ON'}).waitFor()
+ await page.getByRole('button',{name:'Build hauler'}).click()
+ await page.locator('#beltReport').filter({hasText:'Crystal 1'}).waitFor()
+ const control=await page.locator('#prospect').elementHandle()
+ await page.locator('#beltReport').filter({hasText:/[1-9]\d* crystal delivered/}).waitFor()
+ assert.ok(await control.evaluate(el=>el.isConnected),'shipyard controls persist while loading')
+ await shot('hauler')
+ await press('k');await page.locator('#islebtn').click()
+ await info('Board Motorboat')
+ await press('b');await page.getByRole('button',{name:'Cargo routes',exact:true}).click()
+ await page.locator('#freightReport').filter({hasText:'Auto-prospect on'}).waitFor()
+ await shot('belt')
+ assert.deepEqual(errors,[])
+ console.log('PASS browser automated asteroid delivery and island freight report')
+ return
+ }
  if(process.env.RIDGE_CHASSIS){
  page.setDefaultTimeout(60000)
  await page.goto('http://127.0.0.1:'+port+'/#trail')

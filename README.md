@@ -97,6 +97,8 @@ F pilots the first unanchored core with engines. Hold Space to climb at least 25
 
 In connected orbit, K opens the crew shipyard. Select an asteroid and build a hauler or an armed escort. The yard copies the piloted core's welded blocks. Engines and weight affect acceleration and speed. Feeder modules increase cargo space. A cannon is required for an escort. Each build consumes island iron, steel and a CPU. The crew can maintain up to eight vessels. Automatic replacement spends the same resources on each new copy. Haulers deplete shared asteroids, and the crew receives crystals when the ship returns. A crew's fleet keeps working while someone is in the world. The host saves outstanding orders and cargo.
 
+Each asteroid hauler brakes using its available thrust and collects up to three crystals every 0.65 seconds. More cargo means more inertia. Turn on Auto-prospect in K to move on after a rock runs dry. Haulers finish deliveries first, then choose an unassigned asteroid with a short round trip per available crystal. Escorts move with the last hauler on the old route. Turn it off to keep the current routes and wait for regrowth. Check K or B → Cargo routes for remaining ore, hold levels and completed deliveries.
+
 Other pilots see the orientation and layout of a ship with up to 384 welded blocks. Nearby ships outside the launch zone exchange impulses on contact. Connected pilots have a 320 m/s speed limit and a 7 km system boundary. This uses rounded part contacts and client-reported motion. Separate articulated assemblies and loose cargo remain local. The offline workshop keeps its separate experiment inventory and fleet simulation.
 
 ![Island navigation](evidence/iron-island.jpg)

@@ -44,7 +44,7 @@ function glidePeers(dt,center){
  }}
 function spaceSend(data){
  if(orbitalWS?.readyState===1)orbitalWS.send(JSON.stringify(data))
- else if(['replace','commission','mine','surface','drill','reroute'].includes(data.op)&&scenario==='launch')toast('Waiting for the orbital link')}
+ else if(['prospect','replace','commission','mine','surface','drill','reroute'].includes(data.op)&&scenario==='launch')toast('Waiting for the orbital link')}
 function correctPosition(at){
  let target=vec(...at)
  if(piloting&&ship){
@@ -94,7 +94,8 @@ function connectedSpace(){
  }
  let restored=!orbitActive
  if(restored||Math.abs(planetTime-d.t)>1)alignClock(d.t)
- if(JSON.stringify(sharedYard?.haulers)!==JSON.stringify(d.yard?.haulers))refresh=true
+ const routes=y=>JSON.stringify(y?.haulers?.map(([id,node])=>[id,node]))
+ if(routes(sharedYard)!==routes(d.yard))refresh=true
  orbitActive=true;spaceOre=d.crystal;sharedYard=d.yard;clockTarget=d.t
 
  oreBodies.forEach((r,i)=>{r.left=d.remaining[i];r.g.visible=r.left>0;r.b.collisionFilterMask=r.g.visible?-1:0})
@@ -493,10 +494,20 @@ function colonyPanel(){
  const vein=veins[node-oreBodies.length]
  return vein?vein.body.name+' · '+minerals[vein.kind]:'Crystal '+(node+1)}
  const target=document.createElement('h3');target.textContent='Route to '+destination(freightNode);el.append(target)
- for(const [id,node,load] of sharedYard?.haulers||[])if(node!==freightNode)
- btn('Reassign #'+(-id)+' from '+destination(node)+(load?' after delivery':''),()=>spaceSend({op:'reroute',id,node:freightNode}))
+ for(const [id,node,load] of sharedYard?.haulers||[])if(node!==freightNode){
+ const label='Reassign #'+(-id)+' from '+destination(node)
+ btn(label+(load?' after delivery':''),()=>spaceSend({op:'reroute',id,node:freightNode}))
+ el.lastElementChild.id='assign'+id;el.lastElementChild.dataset.label=label
+ }
  for(let role of ['cargo','guard'])btn(role==='cargo'?'Build hauler':'Build escort',()=>orderShip(role))
  btn('Toggle automatic replacement',()=>spaceSend({op:'replace'}))
+ btn('Auto-prospect '+(sharedYard?.belt?.auto?'ON':'OFF'),()=>spaceSend({op:'prospect',enabled:!sharedYard?.belt?.auto}))
+ el.lastElementChild.id='prospect'
+ const hint=document.createElement('p')
+ hint.textContent='When a rock runs dry, send free haulers to unassigned crystals. Escorts follow the last hauler.'
+ el.append(hint)
+ const report=document.createElement('div');report.id='beltReport';el.append(report)
+ beltReport(report,sharedYard?.belt)
  }else{
  btn('Auto-build '+(autoBuild?'on':'off'),()=>autoBuild=!autoBuild)
  btn('Route · '+bodies[route].name,()=>route=route%(planets.length-1)+1)
@@ -1226,6 +1237,14 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  if(scenario==='launch'&&!orbitActive)$('panel').innerHTML+='<br>Orbital link offline · waiting for crew'
  else if(sharedYard){
  let y=sharedYard
+ if(!$('colony').hidden&&$('prospect')){
+ $('prospect').textContent='Auto-prospect '+(y.belt?.auto?'ON':'OFF')
+ beltReport($('beltReport'),y.belt)
+ for(const [id,,load] of y.haulers||[]){
+ const button=$('assign'+id)
+ if(button)button.textContent=button.dataset.label+(load?' after delivery':'')
+ }
+ }
  if(!$('colony').hidden)for(const op of y.operations||[]){
  const button=$('mine-'+op.node)
  if(button)button.textContent=(freightNode===op.node+oreBodies.length?'✓ ':'')+op.planet+' · '+minerals[op.kind]+' · '+op.bin+'/16 stored · '+op.inTransit+' flying · '+op.delivered+' delivered'

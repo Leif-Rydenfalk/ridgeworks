@@ -19,6 +19,12 @@ function advance(n){for(let i=0;i<n;i++){t+=.05;advanceYards(yards,crews,rocks,t
 advance(15)
 assert.ok(yards[0].ships[0].build>0)
 for(let i=0;i<1000&&!yards[0].ships[0].load;i++)advance(1)
+assert.equal(rocks[0].left,4)
+assert.equal(yards[0].ships[0].load,3)
+yards=JSON.parse(JSON.stringify(yards))
+advance(12)
+assert.equal(rocks[0].left,4)
+advance(3)
 assert.equal(rocks[0].left,1)
 assert.equal(crews[0].stock[4],0)
 yards=JSON.parse(JSON.stringify(yards))
@@ -27,6 +33,53 @@ assert.equal(yards[0].delivered,7)
 assert.equal(crews[0].stock[4],7)
 assert.ok(rocks[0].t>t)
 console.log('PASS connected hull validation, engine mass, CPU costs, save in transit, asteroid conservation')
+for(const hz of [60,120,240]){
+ const team={id:0,stock:[0,50,0,0,0],mill:{steel:10},parts:{CPU:10},treaties:[]}
+ const field=[5,7,6].map((left,i)=>({left,x:0,y:65,z:-315-i*80,r:8}))
+ const yard=freshYard()
+ for(const role of ['cargo','cargo','guard'])assert.equal(commission(team,yard,plan,role,0,field),'')
+ const [one,two,escort]=yard.ships
+ function run(seconds){
+ for(let i=0;i<seconds*hz;i++){
+ t+=1/hz;advanceYards([yard],[team],field,t,1/hz)
+ assert.equal(field.reduce((sum,q)=>sum+q.left,0)+one.load+two.load+team.stock[4],18)
+ }}
+ run(25)
+ assert.equal(team.stock[4],5)
+ assert.equal(one.node,0);assert.equal(two.node,0)
+ yard.prospect=true;run(.5)
+ assert.deepEqual([one.node,two.node,escort.node],[1,2,2])
+ assert.deepEqual(yard.plans.map(q=>q.node),[1,2,2])
+ run(60)
+ assert.equal(team.stock[4],18);assert.equal(yard.crystals,18)
+ assert.equal(yard.delivered,18)
+ console.log('PASS',hz,'Hz shared depletion, separate routes, escort migration, delivery conservation')
+}
+{
+ const y=freshYard(),field=[{...rocks[0],left:0},{...rocks[0],x:200,left:20}]
+ for(const role of ['cargo','cargo','guard'])assert.equal(commission(crews[0],y,plan,role,0,field),'')
+ for(const s of y.ships)s.build=0
+ y.ships[1].hp=0;y.prospect=true
+ advanceYards([y],crews,field,t,.01)
+ assert.deepEqual(y.ships.map(s=>s.node),[1,1])
+ assert.equal(y.lost,1)
+ console.log('PASS escort leaves depleted rock despite simultaneous hauler loss')
+}
+{
+ const team={id:0,stock:[0,50,0,0,0],mill:{steel:10},parts:{CPU:10},treaties:[]}
+ const y=freshYard(),rock={...rocks[0],left:6}
+ const heavy=describe([...cells,...Array.from({length:10},(_,i)=>[0,i+1,0,13,0])])
+ assert.equal(commission(team,y,heavy,'cargo',0,[rock]),'')
+ let closest=Infinity
+ for(let i=0;i<120*90&&!y.delivered;i++){
+ const s=y.ships[0]
+ advanceYards([y],[team],[rock],i/120,1/120)
+ closest=Math.min(closest,Math.hypot(s.x-rock.x,s.y-rock.y,s.z-rock.z)-rock.r)
+ }
+ assert.ok(closest>6,'insufficient braking distance '+closest)
+ assert.equal(team.stock[4],6)
+ console.log('PASS heavy single-engine hauler brakes outside asteroid and returns full')
+}
 const a={x:0,y:0,z:0,crew:0},dir={dx:0,dy:0,dz:-1}
 const near={...a,z:-8,crew:1},far={...near,z:-15}
 assert.equal(aimTarget(a,dir,[far,near],crews[0]),near)

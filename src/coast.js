@@ -1,3 +1,20 @@
+function beltReport(el,belt){
+ if(!el||!belt)return
+ const key=JSON.stringify(belt)
+ if(el.report===key)return
+ el.report=key;el.replaceChildren()
+ const title=document.createElement('strong')
+ title.textContent='Asteroid freight · '+belt.delivered+' crystal delivered'
+ el.append(title)
+ for(const q of belt.ships){
+ const row=document.createElement('p'),gauge=document.createElement('meter')
+ row.textContent='#'+(-q.id)+' · Crystal '+(q.node+1)+' · '+q.left+' left · '+q.state+' '
+ gauge.max=q.capacity;gauge.value=q.load;gauge.style.width='60px'
+ gauge.setAttribute('aria-label','Crystal cargo')
+ row.append(gauge,' '+q.load+'/'+q.capacity)
+ el.append(row)
+ }
+}
 function islandRun(){
  const s=new T.Scene(),cam=new T.PerspectiveCamera(68,1,.06,3800),sun=lights(s)
  const v=(...a)=>new V(...a),X=Math.sin,Z=Math.cos,clamp=T.MathUtils.clamp
@@ -574,7 +591,15 @@ const clouds=group(s),heavens=group(s)
  send('place',{n:placement.n,turn:placement.turn,yaw:placement.yaw,delegate})
  }
  function showFreight(c,el){
- el.replaceChildren()
+ const id=JSON.stringify([c.belt,c.operations])
+ if(el.lastReport===id)return
+ el.lastReport=id;el.replaceChildren()
+ if(c.belt){
+ const div=document.createElement('div');el.append(div);beltReport(div,c.belt)
+ const label=document.createElement('p')
+ label.textContent=c.belt.ships.length?'Auto-prospect '+(c.belt.auto?'on':'off')+' · K in orbit to change':'Pilot a ship and press K in orbit to build a crystal hauler.'
+ el.append(label)
+ }
  for(const r of c.operations||[]){
  const row=document.createElement('p')
  const state=!r.ships?'Needs hauler':r.bin>=16?'Storage full':!r.left?'Regrowing':r.ships+' haulers'
@@ -721,7 +746,7 @@ const clouds=group(s),heavens=group(s)
  if(c.known.includes(5)){
  line('Planetary freight','h2')
  if(!c.operations?.length)line('Fly to a planet and step outside. U installs a drill near a vein. Pilot your ship and open K to send a hauler.')
- else{
+ {
  const report=document.createElement('div');report.id='freightReport';el.append(report)
  showFreight(c,report)}
  }

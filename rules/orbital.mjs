@@ -47,9 +47,10 @@ export function reroute(yard,id,node,targets,crew){
  return s.load?'Delivering current cargo before switching routes':'Hauler reassigned'
 }
 function steer(s,to,dt,stop){
- const d=distance(s,to),speed=Math.min(s.plan.speed,Math.sqrt(2*32*Math.max(0,d-stop)))
+ const thrust=Math.min(90,s.plan.engines*1250/(s.plan.weight+6*s.load))
+ const d=distance(s,to),speed=Math.min(s.plan.speed,Math.sqrt(2*Math.min(32,.8*thrust)*Math.max(0,d-stop)))
  const scale=speed/Math.max(.001,d),ax=(to.x-s.x)*scale-s.vx,ay=(to.y-s.y)*scale-s.vy,az=(to.z-s.z)*scale-s.vz
- const k=Math.min(1,dt*Math.min(90,s.plan.engines*1250/(s.plan.weight+6*s.load))/Math.max(.001,Math.hypot(ax,ay,az)))
+ const k=Math.min(1,dt*thrust/Math.max(.001,Math.hypot(ax,ay,az)))
  s.vx+=ax*k;s.vy+=ay*k;s.vz+=az*k
  s.x+=s.vx*dt;s.y+=s.vy*dt;s.z+=s.vz*dt
  return d<=stop+2&&Math.hypot(s.vx,s.vy,s.vz)<12
@@ -67,6 +68,51 @@ function haulSurface(s,r,c,y,dt){
  s.load=Math.min(r.bin,s.plan.capacity)
  r.bin-=s.load;s.leg=0
  }
+}
+// Reassign a depleted route only when its cargo has reached port. Let
+// other ships finish deliveries and keep manually assigned drills intact.
+function prospect(y,s,rocks,t){
+ if(s.scanAt>t)return
+ s.scanAt=t+1
+ const reserved=new Set(y.plans.filter(o=>o.role==='cargo').map(o=>o.node))
+ let best=-1,score=Infinity
+ for(const [i,r] of rocks.entries()){
+ if(r.kind||!r.left||reserved.has(i))continue
+ const cost=(distance(s,r)+distance(r,s.port))/Math.min(s.plan.capacity,r.left)
+ if(cost<score){best=i;score=cost}
+ }
+ if(best<0)return
+ const previous=s.node
+ const last=!y.ships.some(q=>q!==s&&q.hp>0&&q.role==='cargo'&&(q.pending??q.node)===previous)
+ for(const order of y.plans){
+ if(order.id!==s.id&&!(last&&order.role==='guard'&&order.node===previous))continue
+ order.node=best
+ const vessel=y.ships.find(q=>q.id===order.id)
+ if(vessel)vessel.node=best
+ }
+}
+function haulCrystal(y,s,c,rocks,t,dt){
+ let r=rocks[s.node]
+ if(s.load&&(s.pending!=null||!r.left||s.load>=s.plan.capacity||!s.mining)){
+ delete s.mining
+ if(steer(s,s.port,dt,0)){
+ c.stock[4]+=s.load;y.delivered+=s.load
+ y.crystals=(y.crystals||0)+s.load;s.load=0
+ }
+ return
+ }
+ if(!r.left&&y.prospect&&s.pending==null){
+ prospect(y,s,rocks,t)
+ r=rocks[s.node]
+ }
+ if(!steer(s,r,dt,r.r+7)||!r.left||s.nextCut>t)return
+ const take=Math.min(3,r.left,s.plan.capacity-s.load)
+ const before=s.plan.weight+6*s.load
+ s.load+=take;r.left-=take
+ const ratio=before/(before+6*take)
+ s.vx*=ratio;s.vy*=ratio;s.vz*=ratio
+ s.nextCut=t+.65;s.mining=s.load<s.plan.capacity&&r.left>0
+ if(!r.left)r.t=t+140
 }
 export function advanceYards(yards,crews,rocks,t,dt){
  const all=yards.flatMap(y=>y.ships)
@@ -90,14 +136,7 @@ export function advanceYards(yards,crews,rocks,t,dt){
  steer(s,target||{x:q.x+8,y:q.y+8+(q.r||0),z:q.z-6},dt,target?25:1)
  }else if(rocks[s.node].kind){
  haulSurface(s,rocks[s.node],c,y,dt)
- }else if(s.load){
- if(steer(s,s.port,dt,0)){c.stock[4]+=s.load;y.delivered+=s.load;s.load=0}
- }else{
- let r=rocks[s.node]
- if(steer(s,r,dt,r.r+7)&&r.left){
- s.load=Math.min(r.left,s.plan.capacity);r.left-=s.load
- if(!r.left)r.t=t+140}
- }
+ }else haulCrystal(y,s,c,rocks,t,dt)
  }
  for(let s of y.ships)if(s.hp<=0)y.lost++
  y.ships=y.ships.filter(s=>s.hp>0)

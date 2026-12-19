@@ -490,6 +490,7 @@ function orbitCommand(p,m){
  if(m.op==='commission'){
  if(!p.piloting||!p.plan)return tell(p,'Pilot your blueprint before ordering')
  return tell(p,commission(c,yard,p.plan,m.role,m.node,targetsForFleet)||'Crew shipyard started · paid from island stores')}
+ if(m.op==='prospect'&&typeof m.enabled==='boolean'){yard.prospect=m.enabled;return}
  if(m.op==='replace'){yard.replace=!yard.replace;return}
  if(m.op==='pose'){
  if(![m.x,m.y,m.z,m.face].every(Number.isFinite))return
@@ -597,7 +598,15 @@ function broadcast(){
  const cargo=yards[r.owner].ships.filter(q=>q.node===rocks.length+i&&q.role==='cargo')
  operations[r.owner].push({node:i,planet:worlds[r.world].name,kind:r.kind,bin:r.bin,left:r.left,delivered:r.delivered||0,ships:cargo.length,inTransit:cargo.reduce((n,q)=>n+q.load,0)})
  }
- const crewView=crews.map(({hands,routes,hulls,...c})=>({...c,operations:operations[c.id],owned:islands.filter(a=>a.owner===c.id&&a.tier).map(a=>a.id),routes:routes.map(({target,load,off,deliveries,ferry})=>({target,load,off,deliveries,ferry}))}))
+ const belt=yards.map(y=>({
+ auto:!!y.prospect,delivered:y.crystals||0,
+ ships:y.ships.filter(s=>s.role==='cargo'&&s.node<rocks.length).map(s=>{
+ const r=rocks[s.node]
+ const state=s.build?'Building':s.load&&!s.mining||s.load&&(s.pending!=null||!r.left)?'Returning':s.mining?'Mining':!r.left?'Depleted':'Outbound'
+ return {id:s.id,node:s.node,state,load:s.load,capacity:s.plan.capacity,left:r.left}
+ })
+ }))
+ const crewView=crews.map(({hands,routes,hulls,...c})=>({...c,belt:belt[c.id],operations:operations[c.id],owned:islands.filter(a=>a.owner===c.id&&a.tier).map(a=>a.id),routes:routes.map(({target,load,off,deliveries,ferry})=>({target,load,off,deliveries,ferry}))}))
  const serialize=JSON.stringify
  for(let r of rocks)if(!r.left&&r.t<t&&!pilots.some(p=>p.hold.includes(rocks.indexOf(r))))r.left=30
  const landRows=land.map(landRow)
@@ -607,7 +616,7 @@ function broadcast(){
  const designs=new Map()
  for(let q of [...pilots,...vessels])if(q.plan&&(q.id<0||q.piloting))designs.set(q.id,[q.version||1,q.plan.cells])
  const surface=pilots.length?sitesOnPlanets.map(r=>[r.left,r.owner,r.bin]):[]
- const yardViews=yards.map((y,i)=>({haulers:y.ships.filter(s=>s.role==='cargo').map(s=>[s.id,s.pending??s.node,s.load]),operations:operations[i],iron:crews[i].stock[1],steel:crews[i].mill.steel,cpu:crews[i].parts.CPU,delivered:y.delivered,lost:y.lost,replace:y.replace,count:y.ships.length}))
+ const yardViews=yards.map((y,i)=>({belt:belt[i],haulers:y.ships.filter(s=>s.role==='cargo').map(s=>[s.id,s.pending??s.node,s.load]),operations:operations[i],iron:crews[i].stock[1],steel:crews[i].mill.steel,cpu:crews[i].parts.CPU,delivered:y.delivered,lost:y.lost,replace:y.replace,count:y.ships.length}))
  for(let [id,sock] of peers){
  if(sock.bufferedAmount>128000)continue
  let p=players.get(id),c=crews[p.crew],key=p.space?'orbit'+p.crew:[p.crew,Math.floor(p.x/55),Math.floor(p.z/55)].join(',')
