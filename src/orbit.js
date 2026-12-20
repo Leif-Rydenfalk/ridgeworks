@@ -86,11 +86,12 @@ function correctPosition(at){
 }
 function connectedSpace(){
  if(!location.host)return
- orbitalWS=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/mp?orbit=4')
- let baseline
+ orbitalWS=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/mp?orbit=4&flow=1')
+ let baseline,receipt
  orbitalWS.binaryType='arraybuffer'
  orbitalWS.onmessage=e=>{
  const payload=typeof e.data==='string'?e.data:expandFleet(e.data,inflateFleet)
+ if(typeof payload!=='string')receipt?.()
  if(typeof payload!=='string'&&!isOrbitFrame(payload))return
  let d=typeof payload==='string'?JSON.parse(payload):unpackOrbit(payload,baseline)
  if(d.fleet)baseline=d
@@ -108,6 +109,7 @@ function connectedSpace(){
  if(d.patrolHit){if(d.disabled){score++;toast('Patrol disabled · +2 iron')}else toast('Patrol · '+d.remainingHP+' shield');return}
  if(d.down){stop();toast('Rescued at Juniper · cargo returned to deposits');return}
  if(d.id){
+ if(d.flowControl)receipt=snapshotReceipt(orbitalWS)
  orbitHz=d.orbitHz===60?60:30;binaryPilot=d.pilotPose===1;nextPose=0
  spaceID=d.id
  if(!d.resumed){

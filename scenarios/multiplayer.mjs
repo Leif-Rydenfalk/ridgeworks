@@ -2,7 +2,7 @@
 import {cranePlan,switchPlan} from '../rules/rover.mjs'
 import {systemLayout,surfaceSites,advanceSites} from '../rules/surface.mjs'
 import {inflateRawSync} from 'node:zlib'
-import {expandFleet,isOrbitFrame,unpackOrbit,packPilotPose,packControls,unpackMotion} from '../rules/snapshot.mjs'
+import {snapshotReceipt,expandFleet,isOrbitFrame,unpackOrbit,packPilotPose,packControls,unpackMotion} from '../rules/snapshot.mjs'
 import {Worker,workerData,parentPort} from 'node:worker_threads'
 import {fork,execFileSync} from 'node:child_process'
 import {once} from 'node:events'
@@ -11,7 +11,12 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {setTimeout as pause} from 'node:timers/promises'
 import assert from 'node:assert/strict'
-if(process.argv.includes('--classroom')){
+if(process.argv.includes('--crowd128')){
+ process.env.RIDGE_TEST_PLAYERS='128'
+ process.env.RIDGE_CLIENT_THREADS='4'
+ }
+ if(process.argv.includes('--unpaced'))process.env.RIDGE_UNPACED='1'
+ if(process.argv.includes('--classroom')){
  process.env.RIDGE_CLASSROOM='1'
  process.env.RIDGE_INPUT_HZ??='30'
  process.env.RIDGE_SPREAD??='1'
@@ -63,15 +68,22 @@ async function until(fn,label){
  for(let i=0;i<480;i++){if(fn())return;await pause(25)}
  throw Error('Timed out waiting for '+label)
 }
-async function connect(legacy=!!process.env.RIDGE_LEGACY,fastOrbit=false,cookie,format){
- let ws=new WebSocket(origin.replace('http','ws')+(fastOrbit?(fastOrbit==='text'?'/mp?patch&orbit':process.env.RIDGE_ORBIT_V2?'/mp?patch&orbit=2' :process.env.RIDGE_ORBIT_V3?'/mp?patch&orbit=3':'/mp?patch&orbit=4'):legacy?'/mp':format?'/mp?patch='+format:process.env.RIDGE_WIDE?'/mp?patch':process.env.RIDGE_V2?'/mp?patch=2':process.env.RIDGE_V3?'/mp?patch=3':'/mp?patch=4'),{headers:{Origin:origin,...(cookie?{Cookie:cookie}:{})}})
- let c={ws,deltas:0,frames:0,bytes:0,gaps:[],send:(op,data={})=>ws.send(JSON.stringify({op,...data}))}
+async function connect(legacy=!!process.env.RIDGE_LEGACY,fastOrbit=false,cookie,format,hold=false){
+ let ws=new WebSocket(origin.replace('http','ws')+(fastOrbit?(fastOrbit==='text'?'/mp?patch&orbit':process.env.RIDGE_ORBIT_V2?'/mp?patch&orbit=2' :process.env.RIDGE_ORBIT_V3?'/mp?patch&orbit=3':'/mp?patch&orbit=4'):legacy?'/mp':format?'/mp?patch='+format:process.env.RIDGE_WIDE?'/mp?patch':process.env.RIDGE_V2?'/mp?patch=2':process.env.RIDGE_V3?'/mp?patch=3':'/mp?patch=4')+(process.env.RIDGE_UNPACED||legacy&&!fastOrbit?'':'&flow=1'),{headers:{Origin:origin,...(cookie?{Cookie:cookie}:{})}})
+ let c={ws,hold,received:0,compressed:0,deltas:0,frames:0,bytes:0,gaps:[],send:(op,data={})=>ws.send(JSON.stringify({op,...data}))}
  ws.binaryType='arraybuffer';clients.push(c)
  ws.onmessage=({data})=>{
  const wireBytes=Buffer.byteLength(data)
- if(typeof data!=='string'&&fastOrbit)data=expandFleet(data,inflateRawSync)
+ if(typeof data!=='string'){
+ c.received++
+ const raw=expandFleet(data,inflateRawSync)
+ if(raw!==data)c.compressed++
+ data=raw
+ if(!c.hold)c.receipt?.()
+ }
  const packed=typeof data!=='string'&&isOrbitFrame(data)
  const d=typeof data==='string'?JSON.parse(data):packed?unpackOrbit(data,c.snap):unpackMotion(data,c.snap)
+ if(d.id&&d.flowControl)c.receipt=snapshotReceipt(ws)
  if(d.id){c.resumed=d.resumed;c.awake=d.awake;c.saved=d.saved;c.id=d.id;c.rocks=d.rocks;c.motionHz=d.motionHz;c.orbitHz=d.orbitHz;c.binaryPilot=d.pilotPose===1;c.controls=d.controls}
  if(d.orbitMotion!==undefined){
  if(packed&&new DataView(data).getUint16(0,true)===0x6003)c.flightPatches=(c.flightPatches||0)+1
@@ -138,6 +150,23 @@ async function connect(legacy=!!process.env.RIDGE_LEGACY,fastOrbit=false,cookie,
 }
 try{
  if(!parentPort&&!mixed&&!formation&&!process.argv.includes('--load')){
+ if(!process.env.RIDGE_UNPACED){
+ await start('islands','slow-reader')
+ const slow=await connect(false,false,undefined,'4',true),fast=await connect(true)
+ await until(()=>slow.received>=8&&fast.snap?.people,'browser credit fills')
+ const before=fast.frames,stale=slow.snap.t
+ slow.ws.send(Uint8Array.of(99,0))
+ await until(()=>fast.frames>=before+12,'legacy player advances while peer stalled')
+ assert.equal(slow.received,8)
+ assert.ok(slow.compressed>0&&slow.receipt&&!fast.receipt)
+ fast.send('wake')
+ slow.hold=false
+ for(let i=0;i<8;i++)slow.receipt()
+ await until(()=>slow.received>=20&&slow.snap.t>stale&&slow.snap.people.some(r=>r[0]===fast.id&&r[10]),'fresh delta after backpressure')
+ assert.ok(slow.inventory>=1)
+ console.log('PASS paused browser bounded to eight snapshots, invalid credit ignored, independent legacy peer and delta recovery')
+ await stop()
+ }
  {
  await flightWorld()
  const shipwright=await connect(false,true),dockhand=await connect(),outsider=await connect()

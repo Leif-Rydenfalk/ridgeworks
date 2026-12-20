@@ -992,11 +992,18 @@ function orbitFrame(bytes){
  }
  return binaryFrame(bytes)
 }
+// The OS can accept writes well ahead of a slow browser. Bound that
+// backlog per connection and reserve the last two slots for world state.
+function snapshot(sock,bytes,messages=1){
+ if(!sock.sendFrame(bytes,messages))return false
+ if(sock.flow)sock.flow.pending++
+ return true
+}
 function orbitMotion(){
  const groups=new Map()
  for(const [id,sock] of peers){
  const p=players.get(id)
- if(!p?.space||!p.fastOrbit||!p.orbitReady||sock.bufferedAmount>64000)continue
+ if(!p?.space||!p.fastOrbit||!p.orbitReady||sock.flow?.pending>=6||sock.bufferedAmount>64000)continue
  const x=Math.round(p.x/240)*240,y=Math.round(p.y/240)*240,z=Math.round(p.z/240)*240
  const key=x+','+y+','+z
  let sector=groups.get(key)
@@ -1028,17 +1035,17 @@ function orbitMotion(){
  if(patch){
  if(delta.length){
  const bytes=binaryFrame(patch)
- for(const sock of delta)sock.sendFrame(bytes)
+ for(const sock of delta)snapshot(sock,bytes)
  }
  if(compressed.length){
  const bytes=orbitFrame(patch)
- for(const sock of compressed)sock.sendFrame(bytes)
+ for(const sock of compressed)snapshot(sock,bytes)
  }
  }else compact.push(...delta,...compressed)
  }
  if(compact.length){
  const bytes=binaryFrame(packOrbit(t,ships,guards))
- for(const sock of compact)sock.sendFrame(bytes)
+ for(const sock of compact)snapshot(sock,bytes)
  }
  if(!sockets.length)continue
  const message=textFrame(JSON.stringify({orbitMotion:t,ships,guards}))
@@ -1058,7 +1065,7 @@ function motionOnly(){
  for(const q of players.values())if(!q.space)current.set(q.id,landRow(q))
  for(const [id,sock] of peers){
  const p=players.get(id)
- if(p.space||!p.sent||sock.bufferedAmount>64000)continue
+ if(p.space||!p.sent||sock.flow?.pending>=6||sock.bufferedAmount>64000)continue
  // Only players who received the same rows can share a relative update.
  let packet=cache.get(p.sent)
  if(!packet){
@@ -1071,9 +1078,9 @@ function motionOnly(){
  const details=p.sent.actors===stamp?'':stamp
  packet={rows,details,actors}
  cache.set(p.sent,packet)}
- const kind=p.sparse?'sparse':p.roster?'roster':p.short?'short':p.patches?'patch':'full'
- packet[kind]??=binaryFrame((p.patches&&motionPatch(packet.rows,p.sent,t,packet.details,p.short,p.roster,p.sparse))||packMotion(packet.rows,JSON.stringify({t,...packet.actors,names:p.sparse?Object.fromEntries(packet.rows.map(r=>[r[0],r[1]])):undefined})))
- if(sock.sendFrame(packet[kind]))p.sent=packet.rows
+ const kind=(sock.flow?'paced-':'')+(p.sparse?'sparse':p.roster?'roster':p.short?'short':p.patches?'patch':'full')
+ packet[kind]??=(sock.flow?orbitFrame:binaryFrame)((p.patches&&motionPatch(packet.rows,p.sent,t,packet.details,p.short,p.roster,p.sparse))||packMotion(packet.rows,JSON.stringify({t,...packet.actors,names:p.sparse?Object.fromEntries(packet.rows.map(r=>[r[0],r[1]])):undefined})))
+ if(snapshot(sock,packet[kind]))p.sent=packet.rows
  }}
 function landRow(x){
  return [x.id,x.name,x.crew,x.x,x.y,x.z,x.face,x.mode,x.hp,x.hunger,x.awake,x.pitch,x.roll,x.bearing??x.face]
@@ -1184,7 +1191,7 @@ function broadcast(){
  const surface=pilots.length?sitesOnPlanets.map(r=>[r.left,r.owner,r.bin]):[]
  const yardViews=yards.map((y,i)=>({schedule:schedules[i],freight:orders[i],belt:belt[i],haulers:y.ships.filter(s=>s.role==='cargo').map(s=>[s.id,s.pending??s.node,s.load]),operations:operations[i],iron:crews[i].stock[1],steel:crews[i].mill.steel,cpu:crews[i].parts.CPU,delivered:y.delivered,lost:y.lost,replace:y.replace,count:y.ships.length}))
  for(let [id,sock] of peers){
- if(sock.bufferedAmount>128000)continue
+ if(sock.flow?.pending>=8||sock.bufferedAmount>128000)continue
  const p=players.get(id),c=crews[p.crew]
  const ix=Math.floor(p.x/55),iz=Math.floor(p.z/55)
  const key=p.space?'orbit'+p.crew:((ix+16)*32+iz+16)*crews.length+p.crew
@@ -1237,7 +1244,7 @@ function broadcast(){
  if(p.space){
  const format=p.compressFleet?'compressed':p.compactOrbit?'compact':'text'
  packet[format]??=p.compactOrbit?(p.compressFleet?orbitFrame:binaryFrame)(packFleet(packet.state)):textFrame(serialize(packet.state))
- if(sock.sendFrame(packet[format])){p.orbitReady=true;p.fleetTime=t}
+ if(p.compactOrbit?snapshot(sock,packet[format]):sock.sendFrame(packet[format])){p.orbitReady=true;p.fleetTime=t}
  }
  else{
  // Legacy names belong to the exact delivered baseline, including
@@ -1267,7 +1274,7 @@ function broadcast(){
  const base=p.patches?p.sent:undefined
  if(!packet.variants.has(base))packet.variants.set(base,new Map())
  const variants=packet.variants.get(base)
- const variant=mask*32+Number(labelsChanged)*16+(p.sparse?8:p.roster?6:p.short?4:p.patches?2:0)+Number(refresh)
+ const variant=mask*64+(sock.flow?32:0)+Number(labelsChanged)*16+(p.sparse?8:p.roster?6:p.short?4:p.patches?2:0)+Number(refresh)
  if(!variants.has(variant)){
  let more=''
  for(let bits=mask;bits;bits&=bits-1){
@@ -1297,7 +1304,7 @@ function broadcast(){
  distantFrames.set(prior,patch||packet.farFull)}
  distant=distantFrames.get(p.farSent)
  }
- if(!item.frames.has(distant))item.frames.set(distant,binaryFrame(distant?withDistant(item.movement,distant):item.movement))
+ if(!item.frames.has(distant))item.frames.set(distant,(sock.flow?orbitFrame:binaryFrame)(distant?withDistant(item.movement,distant):item.movement))
  let bytes=item.frames.get(distant)
  const privatePeriod=Math.floor((counter+tickHz/10*(id%5))/(tickHz/2))
  // Deliver seat instruments with the first frame after boarding or
@@ -1311,7 +1318,7 @@ function broadcast(){
  const inventory={flightKg:skipper?.mode===3?flightMass(skipper):undefined,afloat:p.mode===3&&p.afloat||undefined,landingSpeed:p.mode===3?p.landingSpeed:undefined,airHit:p.mode===3&&p.lastImpact?.until>t?p.lastImpact:undefined,deck,...privateState(p,groundAt(p,nearby(p))),boat,flow:flow(p.x,p.z)}
  bytes=Buffer.concat([bytes,textFrame(serialize({private:inventory}))])
  }
- if(!sock.sendFrame(bytes,inventoryDue?2:1))continue
+ if(!snapshot(sock,bytes,inventoryDue?2:1))continue
  if(!p.sparse)p.lastNames=packet.names
  if(inventoryDue){p.privateAt=privatePeriod;p.privateMode=p.mode;p.privateMate=p.hull?.passenger}
  if(refresh&&p.patches)p.farSent=packet.far
@@ -1827,10 +1834,18 @@ function connect(sock,url,profile){
  const p=resume(profile)
  const options=new URL(url,'http://x').searchParams
  p.sparse=options.get('patch')==='4';p.roster=p.sparse||options.get('patch')==='3';p.short=p.roster||options.get('patch')==='2';p.patches=options.has('patch');p.fastOrbit=options.has('orbit');p.compressFleet=options.get('orbit')==='4';p.deltaOrbit=p.compressFleet||options.get('orbit')==='3';p.compactOrbit=p.deltaOrbit||options.get('orbit')==='2';peers.set(p.id,sock)
- sock.send(JSON.stringify({id:p.id,resumed:!!p.resumed,awake:p.awake,saved:!!p.profile,yaw:p.face,islands,resources,tech,recipes,rocks,personal,motionHz,orbitHz,pilotPose:1,controls:1,reach,prereq,stages,actions:list}))
- let n=0
+ if(!personal&&options.get('flow')==='1'&&(p.sparse||p.compressFleet))sock.flow={acked:0,pending:0}
+ sock.send(JSON.stringify({flowControl:!!sock.flow,id:p.id,resumed:!!p.resumed,awake:p.awake,saved:!!p.profile,yaw:p.face,islands,resources,tech,recipes,rocks,personal,motionHz,orbitHz,pilotPose:1,controls:1,reach,prereq,stages,actions:list}))
+ let n=0,receipts=0
  sock.on('message',(data,binary)=>{
- if(!sock.open||players.get(p.id)!==p||(!threaded&&++n>96))return
+ if(!sock.open||players.get(p.id)!==p)return
+ if(binary&&data.length===2){
+ if(!sock.flow||(!threaded&&++receipts>32))return
+ const seq=data[0]|data[1]<<8,advance=(seq-sock.flow.acked)&65535
+ if(advance&&advance<=sock.flow.pending){sock.flow.acked=seq;sock.flow.pending-=advance}
+ return
+ }
+ if(!threaded&&++n>96)return
  if(binary){
  if(p.space){const pose=readPilotPose(data);if(pose)orbitCommand(p,pose)}
  else{const m=readControls(data);if(m)act(p,m)}
@@ -1847,7 +1862,7 @@ function connect(sock,url,profile){
  })
  // The socket worker applies the input limit before forwarding messages.
  if(!threaded){
- const timer=setInterval(()=>{n=0},1000)
+ const timer=setInterval(()=>{n=receipts=0},1000)
  sock.once('close',()=>clearInterval(timer))
  }
 }

@@ -2398,10 +2398,13 @@ const clouds=group(s),heavens=group(s)
  keys.add(k)}
  onkeyup=e=>keys.delete(e.key.toLowerCase())
  function conn(){
- ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/mp?patch=4')
+ ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/mp?patch=4&flow=1')
+ let receipt
  ws.binaryType='arraybuffer'
  ws.onmessage=e=>{
- let d=typeof e.data==='string'?JSON.parse(e.data):unpackMotion(e.data,snap)
+ let d=typeof e.data==='string'?JSON.parse(e.data):unpackMotion(expandFleet(e.data,inflateFleet),snap)
+ if(d.id&&d.flowControl)receipt=snapshotReceipt(ws)
+ if(typeof e.data!=='string')receipt?.()
  if(d.islands){nextControls=controlStream();world=d;id=d.id;historyBuffer=motionBuffer(d.motionHz||10);if(d.personal){wake(false);yaw=1.8;pitch=-.42;$('phase').textContent='PRIVATE · MIDGAME';} if(d.resumed&&d.awake){wake(false);yaw=d.yaw;toast('Welcome back · crew and equipment restored')}
  if(awake){
  if(!world.personal&&!d.resumed&&me)send('join',{n:me[2]})

@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict'
-import {packPilotPose,readPilotPose,flightBase,flightDelta,packFleet,isOrbitFrame,packOrbit,unpackOrbit,readControls,packControls,controlStream,withDistant,motionPatch,packMotion,unpackMotion} from '../rules/snapshot.mjs'
+import {snapshotReceipt,packPilotPose,readPilotPose,flightBase,flightDelta,packFleet,isOrbitFrame,packOrbit,unpackOrbit,readControls,packControls,controlStream,withDistant,motionPatch,packMotion,unpackMotion} from '../rules/snapshot.mjs'
 import {WSConn,textFrame,binaryFrame,relayWrites} from '../ws.mjs'
 import {EventEmitter} from 'node:events'
+{
+ const socket={readyState:1,send:bytes=>acks.push(bytes[0]|bytes[1]<<8)},acks=[]
+ const receive=snapshotReceipt(socket)
+ for(let i=0;i<65540;i++)receive()
+ assert.equal(acks.length,16385)
+ assert.deepEqual(acks.slice(-3),[65532,0,4])
+ socket.readyState=3
+ for(let i=0;i<4;i++)receive()
+ assert.equal(acks.length,16385)
+ console.log('PASS cumulative browser receipts wrap and stop on close')
+}
 {
  const pose={op:'pose',x:-6543.2345,y:.25,z:31,face:-1.234,pilot:true,docked:true,q:[0,0,0,1],velocity:[-2,120,0]}
  const bytes=packPilotPose(pose)

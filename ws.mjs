@@ -200,11 +200,15 @@ function serveSockets(options){
  const id=++serial
  live.set(id,sock)
  enqueue(id,{url,profile})
- let count=0,start=performance.now()
+ let count=0,receipts=0,start=performance.now()
  sock.on('message',(data,binary)=>{
  if(!sock.open)return
  const now=performance.now()
- if(now-start>=1000){count=0;start=now}
+ if(now-start>=1000){count=receipts=0;start=now}
+ if(binary&&data.length===2){
+ if(++receipts<=32)enqueue(id,Uint8Array.from(data))
+ return
+ }
  if(++count>96)return
  if(!binary)enqueue(id,data)
  else if(data.length===17||data.length===45)enqueue(id,Uint8Array.from(data))
