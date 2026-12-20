@@ -150,7 +150,17 @@ In Build → Cargo routes, a standard boat takes 1, 4 or 8 crates per trip and l
 
 To ship a rover, open Build → Cargo routes. A crew can charter one sailboat per claimed ore island for six wood. Park the empty rover within 9 m of camp, pause hauling, and choose Ship rover in Vehicles. The boat finishes any ore delivery, collects the rover and sails more slowly under its weight. A fitted controller starts at the outpost. Cancel before loading or recall the rover at sea. If the landing is blocked, clear space near camp and resume the route.
 
-On an ore island with a rover, the boat waits for rover deliveries at the wharf. The route panel shows ore ashore and aboard. Each standard boat carries up to eight units back to the home inventory. Camp-to-boat loading is automatic. Hand gathering and worker assignments retain their existing delivery rules.
+### Mining outposts
+
+Stand on a claimed ore island and build a **Power drill** in Structures. A drill spends two power to put one crate at the local wharf every six seconds. A **Charging dock** spends two power to add up to one crate per robot. Both stop at 32 crates and resume after pickup. The home island still sends wood straight into camp storage.
+
+Open **Build → Cargo routes** to see the last batch, available cargo and any stoppage. Send a six-wood sailboat or collect crates yourself with **U**. Even a paused mine makes boats wait for supplies. The ore goes into your home inventory only after unloading.
+
+Bring any rover home before giving an ally an outpost. Cession hands over wharf crates and any suspended crane load. Boats keep the crates already aboard. Your mining machines stop when you lose the claim.
+
+A monster within 14 metres stops the affected machine. Draw it away with bait, defend the mine with a powered tower, or have the leader spend five meals on **Sanctuary**. For 45 seconds creatures ignore your people and mines, and your towers stand down. The **Mines under threat** sensor counts affected islands at the start of the last production turn. Try a tower rule with Mines under threat ≥ 1 AND Ore at wharves < 32 to conserve power when storage is full. A tower only fires at a creature within 30 metres and needs one power per shot.
+
+On an ore island with a rover, the boat waits for rover or mine deliveries at the wharf. The route panel shows ore ashore and aboard. Each standard boat carries up to eight units back to the home inventory. Camp-to-boat loading is automatic. Hand gathering and worker assignments retain their existing delivery rules.
 
 ### Factory controls
 
@@ -172,7 +182,7 @@ Either leader can stop the agreement. Before exchange, the partner gets their re
 
 After Workshop research the elected leader can set limits per boat in Build → Cargo routes. For example, set the iron route to 32 at home and keep 4 ashore. Ships count iron on other boats and hooks before loading. They sail with partial loads when needed and resume when the furnace uses iron. A zero target allows continuous shipping. A zero reserve releases every crate.
 
-The reserve protects stored crates on that wharf. An unstaffed boat can still collect loose ore from the island. A staffed boat waits for the rover to bring more. Loaded cargo always finishes its trip, so other deliveries or a lower target can temporarily push the stock above target. Manual steering, pauses and rover ferries take priority.
+The reserve protects stored crates on that wharf. An unstaffed boat can still collect loose ore from the island. A staffed boat waits for the rover or mine to bring more. Loaded cargo always finishes its trip, so other deliveries or a lower target can temporarily push the stock above target. Manual steering, pauses and rover ferries take priority.
 
 ### Wind cranes on sailing routes
 

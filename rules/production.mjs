@@ -6,7 +6,7 @@ import {order,output} from './maritime.mjs'
 // inventory that the next batch can spend, after any earlier station ran.
 export const machineNames={9:'Orchard',11:'Charcoal kiln',12:'Blast furnace',15:'Irrigation pump',16:'Electronics bench',17:'Power drill',18:'Sawmill',19:'Clinic',20:'Defense tower',21:'Reclaimer',22:'Charging dock',...Object.fromEntries(stages.map(([name],i)=>[27+i,name]))}
 const raw=['wood','iron','copper','titanium','crystal']
-export const readings=[...raw,'coal','fuel','steel','boards','planks','scrap','power','food','robots','quartz',...stages.map(row=>row[3]),'ashore','aboard','on hook']
+export const readings=[...raw,'coal','fuel','steel','boards','planks','scrap','power','food','robots','quartz',...stages.map(row=>row[3]),'ashore','aboard','on hook','mine alarms']
 export function readMeter(c,key){
  const i=raw.indexOf(key)
  if(i>=0)return c.stock[i]
@@ -51,12 +51,12 @@ export function production(add){
  station('bank','Battery bank','Store up to 40 excess grid units.',[1,2,4],14)
  station('pump','Irrigation pump','Spend one power to water all gardens on this island.',[2,2,3],15)
  station('lab','Electronics bench','Turn copper and steel into boards. Keeps four steel available for construction.',[4,2,4],16)
- station('quarry','Power drill','Automatically mine the current island with two power.',[4,4,2],17)
+ station('quarry','Power drill','Use two power per turn. On ore islands, send crates to the wharf for collection. Keep monsters 14 m away.',[4,4,2],17)
  station('sawmill','Sawmill','Mill three timber into six planks for construction.',[6,2],18)
  station('medic','Clinic','Spend a meal to heal a nearby injured resident.',[6,2,2,0,0,2],19)
  station('tower','Defense tower','Protect a 30 m perimeter with powered shots.',[4,4,3],20)
  station('recycler','Reclaimer','Process recovered wreckage into iron and copper.',[3,3,2],21)
- station('charger','Charging dock','Trade power for a second robotic mining cycle.',[2,2,3],22)
+ station('charger','Charging dock','Use two power for one extra crate per robot. Ore islands supply the wharf.',[2,2,3],22)
  for(let [id,title,tip,k] of [['current','Tidal rotor','Generate power from the current beneath your boat.',23],['wave','Wave buoy','Harvest the rise and fall of waves off the coast.',24]]){
  add(id,'Marine power',title,tip,[3,3,2],({p,c,a,height,dist,delegate})=>{
  if(a.owner!==c.id||height>-.15||dist(a,p)>a.radius+24)return 'Move into open water near a claimed coast'
@@ -86,10 +86,63 @@ export function production(add){
  add('scrap','Production','Scavenge battlefield','Collect scrap near defeated monsters.',[],({p,c,dist,monsters})=>{
  let m=monsters.find(m=>m.hp<=0&&dist(p,m)<10&&!m.looted);if(!m)return 'No nearby wreck';m.looted=true;c.mill.scrap+=3})
 }
+// Timber and ore use the same economy turn. Only the home beach
+// has direct access to the camp store. Returning cranes can set down a
+// sling even when automatic extraction has stopped at the storage limit.
+export const mineLimit=32
+export function mineReports(c,islands){
+ const ports=new Map()
+ for(const b of c.built){
+ const a=islands[b.source]
+ if(!a?.tier||b.lifted||![17,22].includes(b.k))continue
+ let port=ports.get(a.id)
+ if(!port){
+ const total=c.wharves?.[a.id]||0,route=c.routes?.find(w=>w.target===a.id)
+ port={id:a.id,tier:a.tier,total,available:Math.max(0,total-(route?.reserve||0)),mined:0,
+ route:!!route,waiting:[],machines:0,owned:c.owned?c.owned.includes(a.id):a.owner===c.id}
+ ports.set(a.id,port)
+ }
+ port.machines++
+ port.mined+=b.off?0:b.mined||0
+ const reason=b.off?'paused':b.wait||(!b.busy?'starting':'')
+ if(reason&&!port.waiting.includes(reason))port.waiting.push(reason)
+ }
+ return [...ports.values()]
+}
+function extractBatch(c,b,a,world,energy){
+ const remote=a?.tier>0
+ b.mined=0
+ if(!a||remote&&a.owner!==c.id)b.wait='claim lost'
+ else if(b.k===22&&!c.robots)b.wait='needs robot'
+ else if(remote&&(c.wharves?.[a.id]||0)>=mineLimit)b.wait='wharf full'
+ else if(!a.ore)b.wait='deposit empty'
+ else if(remote&&!(c.gov?.peace>world.t)&&world.monsters?.some(m=>m.hp>0&&world.dist(m,b)<14))b.wait='monster nearby'
+ else if(energy<2)b.wait='needs 2 power'
+ else{
+ const room=remote?mineLimit-(c.wharves?.[a.id]||0):Infinity
+ const n=Math.min(b.k===17?1:c.robots,a.ore,room)
+ if(remote){
+ c.wharves??={}
+ c.wharves[a.id]=(c.wharves[a.id]||0)+n
+ }else c.stock[a.tier]+=n
+ a.ore-=n;b.busy=true;b.mined=n
+ return 2
+ }
+ return 0
+}
 export function runPlant(c,world){
  const {t,islands,monsters,dist,group}=world
+ for(const b of c.built)if(b.k===17||b.k===22){b.mined=0;delete b.wait}
  for(const b of c.built)if(b.off){b.busy=false;delete b.wait}
  const m=c.mill,active=c.built.filter(b=>!b.off),count=k=>active.filter(b=>b.k===k).length
+ // Snapshot alarms before any tower fires, so multiple lines see the
+ // same sensor value even when an earlier machine clears the danger.
+ const alarms=new Set()
+ if(!(c.gov?.peace>t))for(const b of active){
+ if((b.k===17||b.k===22)&&islands[b.source]?.tier&&islands[b.source].owner===c.id&&
+ monsters?.some(e=>e.hp>0&&dist(e,b)<14))alarms.add(b.source)
+ }
+ m['mine alarms']=alarms.size
  m.capacity=40*count(14);m.foodCap=500+200*count(10)
  m.generation=active.reduce((n,b)=>n+output(b),0)
  let energy=m.power+m.generation
@@ -139,12 +192,11 @@ export function runPlant(c,world){
  break}
  case 15:if(energy>=1&&active.some(x=>x.k===3&&dist(a,x)<a.radius)){c.food+=3;energy--;b.busy=true}break
  case 16:if(energy>=2&&c.stock[2]>(reserve?.[2]||0)&&m.steel>Math.max(4,bill?.steel||0)){m.steel--;c.stock[2]--;m.boards++;energy-=2;b.busy=true}break
- case 17:if(energy>=2&&a?.ore>0){a.ore--;c.stock[a.tier]++;energy-=2;b.busy=true}break
+ case 17:case 22:energy-=extractBatch(c,b,a,world,energy);break
  case 18:if(c.stock[0]>=3){c.stock[0]-=3;m.planks+=6;b.busy=true}break
  case 19:{let p=group.find(p=>p.hp<100&&dist(p,b)<14);if(p&&c.food){c.food--;p.hp=Math.min(100,p.hp+20);b.busy=true}}break
- case 20:{let m=monsters.find(e=>e.hp>0&&dist(e,b)<30);if(m&&energy>0){m.hp-=22;energy--;m.at=t+(m.hp<=0?95:2);b.busy=true}}break
+ case 20:{if(c.gov?.peace>t)break;let m=monsters.find(e=>e.hp>0&&dist(e,b)<30);if(m&&energy>0){m.hp-=22;energy--;m.at=t+(m.hp<=0?95:2);b.busy=true}}break
  case 21:if(m.scrap&&energy>0){m.scrap--;energy--;c.stock[1]++;c.stock[2]++;b.busy=true}break
- case 22:if(c.robots&&energy>=2&&a.ore){let n=Math.min(c.robots,a.ore);c.stock[a.tier]+=n;a.ore-=n;energy-=2;b.busy=true}break
  }}
  m.used=m.power+m.generation-energy;m.power=Math.min(m.capacity,energy)
 }

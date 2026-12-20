@@ -89,6 +89,9 @@ if(save&&existsSync(save)){
  Object.assign(crews[c.id],c,{leader:0,votes:{}})}
  for(let c of crews){if(!c.known.length&&c.tech)c.known=Array.from({length:c.tech},(_,i)=>i+1)}
  for(let a of d.islands)Object.assign(islands[a.id],a)
+ // Keep danger, bait and recovery clocks continuous across restarts.
+ const wildlife=new Map((d.monsters||[]).map(m=>[m.island,m]))
+ for(const m of monsters)if(wildlife.has(m.island))Object.assign(m,wildlife.get(m.island))
 }
 for(let c of crews)prepare(c)
 // Only seed an untouched second beach in the private midgame. It produces
@@ -169,7 +172,7 @@ function checkpoint(){
  if(personal)remember([...players.values()].find(p=>!p.space))
  for(const p of activeProfiles.values())remember(p)
  expireProfiles()
- writeFileSync(save+'.new',JSON.stringify({profiles:[...profiles],t,crews,islands,personalKit,rocks:rocks.map(checkpointSource),yards,patrols:patrols.map(({id,hp,ready})=>({id,hp,ready})),surface:sitesOnPlanets.map(checkpointSource)}))
+ writeFileSync(save+'.new',JSON.stringify({profiles:[...profiles],t,crews,islands,monsters,personalKit,rocks:rocks.map(checkpointSource),yards,patrols:patrols.map(({id,hp,ready})=>({id,hp,ready})),surface:sitesOnPlanets.map(checkpointSource)}))
  renameSync(save+'.new',save)
 }
 function nearby(p){

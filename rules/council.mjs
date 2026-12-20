@@ -19,7 +19,8 @@ export function council(add){
  law('relief','Release reserves','Transfer the entire public reserve to the shared stockpile.',({c})=>{
  if(!c.gov.vault.some(Boolean))return 'Reserves empty'
  c.gov.vault.forEach((n,i)=>c.stock[i]+=n);c.gov.vault.fill(0)})
- law('sanctuary','Declare sanctuary','Spend five food to pacify monsters near your people for 45 seconds.',({c,t})=>{
+ law('sanctuary','Declare sanctuary','Spend five meals for 45 seconds of safe mining and travel. Defense towers stand down.',({c,t})=>{
+ if(c.gov.peace>t)return 'Sanctuary already active'
  if(c.food<5)return 'Needs five meals';c.food-=5;c.gov.peace=t+45})
  law('referendum','Call a referendum','Vote on the new labor policy for the next 45 seconds.',({c,t})=>{
  if(c.gov.ballot?.end>t)return 'Voting already open';c.gov.ballot={end:t+45,votes:{}}})
@@ -59,8 +60,17 @@ export function council(add){
  diplomacy('market','Automate barter','Propose five voyages of two wood for one iron. Use Trade in the tribe menu to change terms or stop.',({c,islands,t,p},o)=>{
  if(c.exchange&&!c.exchange.closed)return 'Manage the current offer in Tribe → Trade'
  return offerTrade(c,o,{give:0,want:1,send:2,take:1,trips:5},islands,t,p.tradeIdentity)})
- diplomacy('cession','Cede outpost','Give an ally ownership of the outpost where you stand.',({c,a},o)=>{
+ diplomacy('cession','Cede outpost','Give an ally this outpost, including wharf and crane cargo. Boats keep loaded crates.',({c,a},o)=>{
  if(!c.treaties.includes(o.id)||a.owner!==c.id||!a.tier)return 'Requires a controlled outpost and treaty'
+ if(c.hulls?.some(b=>b.type===6&&b.island===a.id&&!b.atSea))return 'Bring the rover home before transferring the outpost'
+ const crane=c.routes?.find(w=>w.target===a.id)?.crane
+ const crates=(c.wharves?.[a.id]||0)+(crane?.hook||0)
+ if(crates){
+ o.wharves??={}
+ o.wharves[a.id]=(o.wharves[a.id]||0)+crates
+ if(c.wharves)delete c.wharves[a.id]
+ if(crane)crane.hook=crane.phase=crane.rate=0
+ }
  a.owner=o.id})
  diplomacy('reject','Reject treaty','Withdraw an incoming treaty offer.',({c},o)=>{
  if(!c.offers.includes(o.id))return 'No offer';c.offers=c.offers.filter(x=>x!==o.id)})

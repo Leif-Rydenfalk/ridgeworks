@@ -1,7 +1,93 @@
 import assert from 'node:assert/strict'
 import {cranePlan,craneSpec} from '../rules/rover.mjs'
 import {voyagePorts,coastalCourse,installCrane,flow,sailing,output,order,labor,charter,freight} from '../rules/maritime.mjs'
-import {prepare} from '../rules/index.mjs'
+import {prepare,runPlant,use} from '../rules/index.mjs'
+import {mineReports,programLine,readMeter} from '../rules/production.mjs'
+import {deckStatus,handleDeck} from '../rules/maritime.mjs'
+{
+ const home={id:0,tier:0,owner:0,radius:27,x:0,z:-130,ore:18}
+ const mine={id:1,tier:2,owner:0,radius:25,x:0,z:-272,ore:40}
+ const ports=[home,mine]
+ const crew={id:0,leader:7,known:[1,3],built:[],hulls:[],stock:[60,40,20,0,0],food:10,robots:3,treaties:[]}
+ prepare(crew)
+ const p={id:7,crew:0,x:0,z:mine.z,face:0,mode:0,kit:{anchor:true}}
+ const guardian={x:2,z:mine.z,hp:30,island:1}
+ const ctx={c:crew,p,islands:ports,a:mine,height:2,dist:(a,b)=>Math.hypot(a.x-b.x,a.z-b.z),monsters:[guardian],group:[p],t:0}
+ const tick=()=>{ctx.t+=6;runPlant(crew,ctx)}
+ const build=(kind,x)=>{p.x=x;assert.equal(use(kind,ctx),'')}
+ build('quarry',0);build('charger',3)
+ const [drill,charger]=crew.built
+ const original=crew.stock[2]
+ tick()
+ assert.equal(drill.wait,'monster nearby')
+ assert.equal(readMeter(crew,'mine alarms'),1)
+ assert.equal(mine.ore,40)
+ assert.equal(use('sanctuary',{...ctx,p:{...p,id:8}}),'Elected leader only')
+ assert.equal(use('sanctuary',ctx),'')
+ assert.match(use('sanctuary',ctx),/already active/)
+ assert.equal(crew.food,5)
+ tick()
+ assert.equal(drill.wait,'needs 2 power')
+ build('windmill',-5);build('tower',6)
+ tick()
+ assert.equal(guardian.hp,30)
+ assert.equal(crew.wharves[1],4)
+ assert.equal(crew.stock[2],original-5)
+ assert.equal(crew.mill.used,4)
+ assert.equal(mineReports(crew,ports)[0].mined,4)
+ const before=crew.stock[2]
+ ctx.t=crew.gov.peace
+ assert.equal(programLine(crew,p,20,{gate:18,inputs:[['mine alarms','>=',1],['ashore','<',32]]},0),undefined)
+ tick()
+ assert.equal(guardian.hp,8);assert.equal(crew.mill.used,1)
+ assert.equal(crew.wharves[1],4)
+ tick()
+ assert.ok(guardian.hp<=0&&guardian.at>ctx.t)
+ assert.equal(drill.mined,1)
+ assert.equal(readMeter(crew,'mine alarms'),1)
+ tick();assert.equal(readMeter(crew,'mine alarms'),0)
+ for(let i=0;i<7;i++)tick()
+ assert.equal(crew.wharves[1],32);assert.equal(mine.ore,8)
+ assert.equal(crew.mill.used,0);assert.equal(charger.wait,'wharf full')
+ assert.equal(crew.stock[2],before)
+ console.log('PASS safe mine, sanctuary costs, two-machine alarm, tower circuit, energy and full wharf')
+ assert.equal(charter(crew,mine,ports),undefined)
+ const boat=crew.routes[0];boat.reserve=32
+ const manual={id:1,driver:7,type:1}
+ crew.hulls.push(manual);p.hull=manual;p.x=0;p.z=mine.z+28
+ const load={task:'load',side:0,id:1,revision:0,island:1}
+ assert.equal(deckStatus(crew,p,mine).loose,0)
+ assert.equal(handleDeck(crew,p,mine,load),'No ore available here')
+ assert.deepEqual(voyagePorts(crew,ports)[1],[1,0,false])
+ boat.reserve=29
+ assert.equal(handleDeck(crew,p,mine,load),undefined)
+ assert.equal(crew.wharves[1],31)
+ crew.hulls.length=0
+ Object.assign(boat,boat.end);delete boat.out
+ for(let i=0;i<20000&&!boat.deliveries;i++){
+ freight(crew,1/120,ports)
+ assert.equal(mine.ore+crew.wharves[1]+boat.load+crew.stock[2]-before+1,40)
+ }
+ assert.equal(boat.deliveries,1);assert.equal(crew.stock[2],before+2)
+ assert.equal(crew.wharves[1],29)
+ tick();assert.equal(crew.wharves[1],32);assert.equal(charger.mined,2)
+ const ally={id:1,wharves:{1:2}}
+ p.partner=1;crew.treaties.push(1);ctx.crews=[crew,ally]
+ boat.crane={hook:3,phase:.3,rate:.9};crew.wharves[1]-=3
+ crew.hulls.push({type:6,island:mine.id})
+ assert.match(use('cession',ctx),/rover home/)
+ assert.equal(ally.wharves[1],2)
+ crew.hulls.pop()
+ assert.equal(use('cession',ctx),'')
+ assert.match(use('cession',ctx),/controlled outpost/)
+ assert.equal(ally.wharves[1],34);assert.equal(readMeter(crew,'ashore'),0)
+ assert.equal(boat.crane.hook,0)
+ assert.equal(mineReports(crew,ports)[0].owned,false)
+ console.log('PASS outpost treaty transfers stored and suspended crates once and keeps rover access')
+ tick()
+ assert.equal(drill.wait,'claim lost');assert.equal(mine.ore,5)
+ console.log('PASS manual pickup and wind shipment share a mine reserve, unload once and restart partial batches')
+}
 const f=flow(0,-164)
 assert.ok(sailing(f,0,-1)>sailing(f,0,1))
 assert.ok(sailing(flow(84,-164),0,-1)<sailing(flow(84,-164),0,1))

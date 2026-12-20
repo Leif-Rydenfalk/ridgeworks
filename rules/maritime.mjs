@@ -3,13 +3,20 @@ import {cranePlan,craneSpec} from './rover.mjs'
 import {homebound,transferAtPort,recall} from './ferry.mjs'
 import {floatLayout,carried,cargoRoll,cutsPier,payloadKg,rudderGain,driftYaw} from './harbor.mjs'
 import {hullTypes,launchHull} from './vehicles.mjs'
+// Installing a mine hands loading over to the wharf. A paused line must
+// never let a ship bypass its controller by digging loose ore instead.
+function portCrew(c,a){
+ const mine=c.built?.some(b=>(b.k===17||b.k===22)&&b.source===a.id&&!b.lifted)
+ const rover=c.hulls?.some(b=>b.type===6&&!b.atSea&&b.island===a.id)
+ return mine?(rover?'Mine and rover':'Mine'):rover?'Rover':''
+}
 function portStock(c,a,port){
  const route=port&&c.routes?.find(w=>w.target===a.id)
  const reserve=route?.reserve||0
  const stored=port?Math.max(0,(c.wharves?.[a.id]||0)-reserve):0
- const staffed=port&&c.hulls.some(h=>h.type===6&&!h.atSea&&h.island===a.id)
+ const supplier=port?portCrew(c,a):'',staffed=!!supplier
  const loose=port&&!staffed?a.ore:0
- return {reserve,stored,staffed,loose}
+ return {reserve,stored,staffed,loose,supplier}
 }
 // Chart one supply port per mineral from the tribe's home. The
 // server knows about treaties and claims beyond a player's view radius.
@@ -361,9 +368,9 @@ export function deckStatus(c,p,a){
  if(!b||b.id<1||b.driver!==p.id||![1,2].includes(b.type)||b.merchant||p.crew!==c.id)return
  const gap=Math.hypot(a.x-p.x,a.z-p.z)-a.radius
  const home=a.id===c.id&&gap<=10,port=a.owner===c.id&&a.tier>0&&gap<=10
- const {reserve,stored,staffed,loose}=portStock(c,a,port)
+ const {reserve,stored,staffed,loose,supplier}=portStock(c,a,port)
  return {id:b.id,revision:b.deckRevision||0,capacity:floatLayout(b.rig).capacity,bays:b.bays||[[],[]],anchored:!!p.kit.anchor,
- home,port,island:a.id,tier:a.tier,stored,reserve,loose,staffed,kg:carried(b)*24,
+ home,port,island:a.id,tier:a.tier,stored,reserve,loose,staffed,supplier,kg:carried(b)*24,
  roll:Math.round(cargoRoll(b,p.kit.ballast)*180/Math.PI)}
 }
 export function handleDeck(c,p,a,m){
@@ -545,7 +552,7 @@ export function freight(c,dt,islands,height,crews=[c],t=0){
  // exclusively. A small remaining lot may sail without waiting for more.
  w.leg=path.length-1;w.loading=true
  w.dockTime=(w.dockTime||0)+dt
- const staffed=c.hulls?.some(b=>b.type===6&&b.island===a.id&&!b.atSea)
+ const staffed=!!portCrew(c,a)
  if(!w.load&&(!limit||w.reserve&&!surplus(c,w)&&(staffed||!a.ore)&&!w.crane?.hook)){
  w.hold=limit?'Keeping reserve':'Target met';w.dockTime=0;continue
  }

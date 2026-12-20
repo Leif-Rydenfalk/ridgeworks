@@ -1409,7 +1409,7 @@ const clouds=group(s),heavens=group(s)
  <p id="lineStatus" role="status"></p>
  </section>`)
  const machine=$('machine'),gate=$('gate'),meters=$('meters')
- const names={fuel:'Charcoal',power:'Battery',boards:'Circuit boards',ashore:'Ore at wharves',aboard:'Ore on boats','on hook':'Ore on hooks'}
+ const names={'mine alarms':'Mines under threat',fuel:'Charcoal',power:'Battery',boards:'Circuit boards',ashore:'Ore at wharves',aboard:'Ore on boats','on hook':'Ore on hooks'}
  const rows=['A','B'].map(letter=>{
  const row=document.createElement('div')
  row.className='sense'
@@ -1615,7 +1615,7 @@ const clouds=group(s),heavens=group(s)
  const near=distance(port)<=port.radius+10
  const need=plan.missing[selected]||0
  const tip=!selected?'Unload crates at home with U. Open R to build with the shared stock.':
- chosen[1]===0&&!chosen[2]?'No cargo ready. Check the rover, route reserve and deposit.':
+ chosen[1]===0&&!chosen[2]?'No cargo ready. Check the mine, rover and reserve in Cargo routes.':
  chosen[1]===0?'Drop anchor with J if needed. Press U to load ore and balance the deck.':
  chosen[1]===1?'Treaty access lets you and your workers mine here. Cargo racks need a port your tribe owns.':
  'Land with F and build a campfire with B to claim this island. '+(c.stock[0]<3?'Gather '+(3-c.stock[0])+' more wood.':'Save 3 wood for the fire.')
@@ -1700,7 +1700,7 @@ const clouds=group(s),heavens=group(s)
  const capacity=d.capacity||[4,4]
  append(panel,'b',n+' / '+(capacity[0]+capacity[1])+' crates · '+d.kg+' kg · '+lean)
  const material=world.resources[d.tier]
- const at=d.home?'Home beach':d.port?material+' #'+d.island+' · '+d.stored+' available at wharf · '+(d.staffed?'rover supplied':d.loose+' loose ore')+(d.reserve?' · '+d.reserve+' reserved':''):'Move within 10 m of a claimed ore island or home.'
+ const at=d.home?'Home beach':d.port?material+' #'+d.island+' · '+d.stored+' available at wharf · '+(d.staffed?(d.supplier||'Rover')+' supplied':d.loose+' loose ore')+(d.reserve?' · '+d.reserve+' reserved':''):'Move within 10 m of a claimed ore island or home.'
  append(panel,'p',at)
  if(!d.anchored){
  if(pilot)action(panel,'Drop anchor',()=>send('action',{action:'anchor'}))
@@ -2046,6 +2046,43 @@ const clouds=group(s),heavens=group(s)
  line('Sailing routes','h2')
  line('Claim an ore island by building there. A cargo boat costs six wood. Smaller loads sail faster. Full boats carry more per crossing.')
  if(me?.[7]===1)btn(extra.kit.sail?'Lower sail':'Raise sail',()=>{send('action',{action:'sail'});openPanel('')})
+ const mines=document.createElement('section')
+ mines.id='outpostMines';el.append(mines)
+ const safety=document.createElement('button')
+ safety.onclick=()=>send('action',{action:'sanctuary'})
+ el.append(safety)
+ let lastMines=''
+ function refreshMines(crew){
+ const reports=mineReports(crew,world.islands)
+ const peace=Math.max(0,Math.ceil((crew.gov.peace||0)-snap.t))
+ const alarm=reports.some(q=>q.owned&&q.waiting.includes('monster nearby'))
+ safety.style.display=reports.length&&(alarm||peace)?'':'none'
+ safety.disabled=!!peace||crew.leader!==id||crew.food<5
+ safety.textContent=peace?'Sanctuary · '+peace+' s left':crew.leader!==id?'Ask the leader for sanctuary':'Sanctuary · 5 meals for 45 s ('+crew.food+' stored)'
+ const key=JSON.stringify(reports)
+ if(lastMines===key)return
+ lastMines=key;mines.replaceChildren()
+ for(const q of reports){
+ const card=document.createElement('section');card.className='voyage'
+ const heading=document.createElement('strong'),amount=document.createElement('small')
+ const gauge=document.createElement('progress');gauge.max=mineLimit;gauge.value=q.total
+ heading.textContent=world.resources[q.tier]+' mine #'+q.id+' · '+q.total+' ashore'
+ gauge.setAttribute('aria-label','Wharf stock at island '+q.id)
+ amount.textContent=q.mined+' mined last turn · '+q.available+' for pickup · '+q.machines+' machines'
+ const action=document.createElement('small')
+ if(!q.owned)action.textContent='Claim lost · extraction stopped'
+ else{
+ const notes=q.waiting.slice()
+ if(notes.includes('monster nearby'))notes.push('Draw it 14 m away, build a powered tower or declare sanctuary')
+ if(q.total>=mineLimit)notes.push('At '+mineLimit+' crates, extraction waits for pickup')
+ if(!q.route)notes.push('Collect by hand with U or send a sailboat below')
+ action.textContent=notes.join(' · ')||'Supplying the cargo route'
+ }
+ const mark=document.createElement('button');mark.textContent='Mark #'+q.id
+ mark.onclick=()=>{send('destination',{n:q.id});openPanel('')}
+ card.append(heading,gauge,amount,action,mark);mines.append(card)
+ }
+ }
  const offers=document.createElement('div');el.append(offers)
  let offered
  function charters(crew){
@@ -2073,6 +2110,7 @@ const clouds=group(s),heavens=group(s)
  let prior=''
  el.refreshFerries=()=>{
  refresh()
+ refreshMines(snap.crew)
  charters(snap.crew)
  const key=JSON.stringify([snap.crew.routes,snap.crew.wharves,snap.crew.known.includes(3),snap.crew.stock,snap.crew.leader])
  if(prior===key)return
@@ -2305,7 +2343,7 @@ const clouds=group(s),heavens=group(s)
  history.replaceState({ridgeCrew:me?.[2]},'',location.pathname+location.search+'#launch')
  location.reload();return
  }
- const priorMembers=snap?.members,before=me?.[7],priorCrew=snap?.crew,priorParked=snap?.parked;snap=d;snapshotAt=performance.now();me=d.people.find(p=>p[0]===id);if(!me)return
+ const priorTime=snap?.t,priorMembers=snap?.members,before=me?.[7],priorCrew=snap?.crew,priorParked=snap?.parked;snap=d;snapshotAt=performance.now();me=d.people.find(p=>p[0]===id);if(!me)return
  if(!awake&&!world.personal)beachMenu(d)
  if(before!==me[7])fleetButton.textContent=me[7]===1?'Raft workshop':'Vehicles'
  if(dialog==='deck'&&![1,2,6].includes(me[7]))openPanel('')
@@ -2320,7 +2358,7 @@ const clouds=group(s),heavens=group(s)
  if(dialog==='blueprints'&&priorCrew!==snap.crew)$('menu').refreshPlans?.()
  if(dialog==='trade'&&priorCrew!==snap.crew)$('menu').refreshTrade?.()
  if(dialog==='build'&&priorCrew!==snap.crew)$('menu').refreshBuild?.()
- if(dialog==='routes'&&(priorCrew!==snap.crew||priorParked!==snap.parked))$('menu').refreshFerries?.()
+ if(dialog==='routes'&&(priorCrew!==snap.crew||priorParked!==snap.parked||Math.floor(snap.t)!==Math.floor(priorTime)))$('menu').refreshFerries?.()
  if(dialog==='lines'&&priorCrew!==snap.crew)$('menu').refreshLines?.()
  if(before&&!me[7]){first=oldFirst;zoom=oldZoom;pitch=-.18;$('cross').hidden=!first}
  if(before&&before!==me[7]&&[3,6].includes(before)&&[3,6].includes(me[7])){
