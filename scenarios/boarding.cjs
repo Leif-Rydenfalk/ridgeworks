@@ -2,14 +2,32 @@ const {chromium}=require('playwright-core')
 const {fork}=require('node:child_process')
 const {once}=require('node:events')
 const {resolve,join}=require('node:path')
-const {mkdtempSync}=require('node:fs')
+const {mkdtempSync,readFileSync,writeFileSync}=require('node:fs')
 const assert=require('node:assert/strict')
 const dir=mkdtempSync('/tmp/ridge-board-')
-const host=fork(resolve('host.mjs'),[],{cwd:dir,env:{...process.env,RIDGE_SCENARIO:process.env.RIDGE_RESUME||process.env.RIDGE_WORKERS?'islands':'midgame',RIDGE_PORT:'0',RIDGE_SAVE:join(dir,'test.json')}})
+const startHost=()=>fork(resolve('host.mjs'),[],{cwd:dir,env:{...process.env,RIDGE_SCENARIO:process.env.RIDGE_RESUME||process.env.RIDGE_WORKERS?'islands':'midgame',RIDGE_PORT:'0',RIDGE_SAVE:join(dir,'test.json')}})
+let host
 async function main(){
- const [{port}]=await once(host,'message')
+ host=startHost()
+ let [{port}]=await once(host,'message')
+ if(process.env.RIDGE_HARBOR){
+ const stopped=once(host,'exit')
+ host.kill()
+ await stopped
+ const save=join(dir,'test.json'),fixture=JSON.parse(readFileSync(save,'utf8'))
+ const crew=fixture.crews[0]
+ crew.built=crew.built.filter(b=>b.k!==2)
+ for(const b of crew.hulls){
+ if(b.type===1)b.z-=50
+ if(b.type===4||b.type===2)Object.assign(b,{x:b.type===4?-5.5:2.7,z:-161.3,r:Math.PI/2})
+ }
+ writeFileSync(save,JSON.stringify(fixture))
+ host=startHost()
+ const [ready]=await once(host,'message')
+ port=ready.port
+ }
  const browser=await chromium.launch({executablePath:process.env.CHROME||'/usr/bin/google-chrome',args:['--enable-unsafe-swiftshader']})
- const page=await browser.newPage({deviceScaleFactor:process.env.RIDGE_AIR||process.env.RIDGE_LIFT||process.env.RIDGE_PATROL||process.env.RIDGE_SAMPLE||process.env.RIDGE_SORTIE ? .48 : process.env.RIDGE_CHASSIS||process.env.RIDGE_BELT||process.env.RIDGE_FREIGHT ? .55 : process.env.RIDGE_LINES||process.env.RIDGE_STOCK||process.env.RIDGE_TRADE||process.env.RIDGE_PASSENGER||process.env.RIDGE_RIG||process.env.RIDGE_DECK||process.env.RIDGE_HELM ? .6 : 1,viewport:{width:1152,height:720}})
+ const page=await browser.newPage({deviceScaleFactor:process.env.RIDGE_HARBOR ? .7 : process.env.RIDGE_AIR||process.env.RIDGE_LIFT||process.env.RIDGE_PATROL||process.env.RIDGE_SAMPLE||process.env.RIDGE_SORTIE ? .48 : process.env.RIDGE_CHASSIS||process.env.RIDGE_BELT||process.env.RIDGE_FREIGHT ? .55 : process.env.RIDGE_LINES||process.env.RIDGE_STOCK||process.env.RIDGE_TRADE||process.env.RIDGE_PASSENGER||process.env.RIDGE_RIG||process.env.RIDGE_DECK||process.env.RIDGE_HELM ? .6 : 1,viewport:{width:1152,height:720}})
  const errors=[]
  page.on('pageerror',e=>{console.error(e);errors.push(e.message)})
  const shot=name=>page.screenshot({path:join(dir,name+'.jpg'),quality:80})
@@ -17,14 +35,25 @@ async function main(){
  const press=k=>page.keyboard.press(k)
  try{
  console.log('Evidence',dir)
- if(process.env.RIDGE_AIR||process.env.RIDGE_LIFT){
+ if(process.env.RIDGE_HARBOR||process.env.RIDGE_AIR||process.env.RIDGE_LIFT){
  page.setDefaultTimeout(70000)
  await page.goto('http://127.0.0.1:'+port)
- await page.locator('#info').filter({hasText:'Board Motorboat'}).waitFor()
+ await page.locator('#info').filter({hasText:process.env.RIDGE_HARBOR?'Board':'Board Motorboat'}).waitFor()
  await page.getByRole('button',{name:'Vehicles',exact:true}).click()
  await page.locator('#menu button').filter({hasText:'Plane'}).click()
  const panel=page.locator('#info')
  await panel.filter({hasText:'Throttle'}).waitFor()
+ if(process.env.RIDGE_HARBOR){
+ await page.keyboard.down('w')
+ await panel.filter({hasText:'Fuselage impact'}).waitFor({timeout:18000})
+ await page.keyboard.up('w')
+ await page.keyboard.down('Space')
+ console.log(await panel.textContent())
+ await shot('contact')
+ assert.deepEqual(errors,[])
+ console.log('PASS browser seaplane contact at the harbor')
+ return
+ }
  await shot('runway')
  await page.keyboard.down('w');await page.keyboard.down('ArrowDown')
  await panel.filter({hasText:/Throttle 100% · [0-9]+ m\/s · [1-6][0-9] m/}).waitFor()
@@ -700,4 +729,4 @@ async function main(){
  }catch(e){console.error(await page.locator('#info').textContent());await shot('failure');throw e}
  finally{await browser.close()}
 }
-main().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>host.kill())
+main().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>host?.kill())

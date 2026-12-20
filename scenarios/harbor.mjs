@@ -205,3 +205,65 @@ function tick(ps,parked=[],built=[],land=sea,height=deep){
  assert.match(helm(p,[],6).message,/Anchored/)
  console.log('PASS blocked route cuts throttle and reports failure separately from arrival')
 }
+{
+ let empty
+ for(const cargo of [0,8]){
+ const p=pilot(1,4,0,5.18),q=pilot(2,2,0,0)
+ Object.assign(p,{y:0,vz:-10,throttle:1})
+ if(cargo)q.hull.bays=[[1,1,3,2],[4,2,2,4]]
+ tick([p,q])
+ close(520*p.vz+(760+cargo*24)*q.vz,-5200)
+ close(p.vz-q.vz,1.2)
+ assert.equal(p.impact.part,'Fuselage')
+ assert.equal(p.throttle,0)
+ close(q.impact.dv,-q.vz)
+ if(cargo)assert.ok(-q.vz<empty)
+ else empty=-q.vz
+ const after=p.vz;tick([p,q]);close(after,p.vz)
+ }
+ const p=pilot(1,4,0,5.18),q=pilot(2,2,0,0)
+ Object.assign(p,{y:0,vz:-10});q.kit.anchor=true
+ tick([p,q]);close(q.z,0);close(q.vz,0);close(p.vz,1.2)
+ park(p,0);q.kit.anchor=false;q.vz=6
+ tick([q],[{type:4,x:0,z:5.18,y:0,r:0}]);assert.ok(q.vz<0)
+ console.log('PASS pilot and helmsman momentum, cargo, anchors and parked planes')
+}
+{
+ const p=pilot(1,4,0,4.85),q=pilot(2,2,0,0)
+ q.kit.anchor=true;q.hull.bays=[[1,1,3,2],[4,2,2,4]]
+ Object.assign(p,{y:.65,vy:-5})
+ tick([p,q])
+ assert.equal(p.impact.part,'Fuselage')
+ assert.ok(p.vy>-1);close(q.vz,0)
+ console.log('PASS anchored cargo deck uses the wave-adjusted height once')
+}
+{
+ const p=pilot(1,4,4.2,-.45),q=pilot(2,1,0,0)
+ Object.assign(p,{y:1,vz:-6})
+ tick([p,q]);assert.equal(p.impact.part,'Wing')
+ close(p.yawRate,-4.2*p.impact.dv/6)
+ close(520*p.vz+260*q.vz,-3120)
+ const freight={id:-1,type:1,x:0,z:0,r:0,y:.34,load:8}
+ const inbound=pilot(3,4,0,5.05)
+ Object.assign(inbound,{y:0,vz:-7})
+ tick([inbound],[freight])
+ assert.ok(freight.vz<0&&inbound.vy>0)
+ close(520*inbound.vz+452*freight.vz,-3640)
+ assert.equal(freight.load,8)
+ console.log('PASS glancing mast strike and loaded freight deflection')
+}
+for(const hz of [60,120,240]){
+ const pier={x:0,y:.55,z:0,k:2,r:Math.PI/2}
+ const p=pilot(1,4,3.5,5)
+ Object.assign(p,{y:.1,vz:-12})
+ for(let i=0;i<hz/4;i++){p.z+=p.vz/hz;tick([p],[],[pier])}
+ assert.ok(p.z>=4.46&&p.vz>0)
+ assert.equal(p.impact.part,'Fuselage')
+ Object.assign(p,{z:0,y:4,vy:-6});delete p.impact
+ trackHull(p);assert.ok(!cutsPier(pier,p.hull))
+ for(let i=0;i<hz/2;i++){p.y+=p.vy/hz;tick([p],[],[pier])}
+ assert.equal(p.impact.part,'Float')
+ assert.ok(p.y>=1.21&&p.vy>=0)
+ p.y=0;trackHull(p);assert.ok(cutsPier(pier,p.hull))
+ console.log('PASS',hz,'Hz rotated pier, overflight, float landing and construction clearance')
+}

@@ -14,7 +14,7 @@ export function launchHull(c,type,home,height,crews=[c]){
  if(crews.some(w=>[...w.hulls,...(w.routes||[])].some(b=>!b.atSea&&Math.hypot(b.x-x,b.z-z)<(plane||b.type===4?10:5))))continue
  if(c.built.some(b=>!b.atSea&&Math.hypot(b.x-x,b.z-z)<(plane?5:2.5)))continue
  const hull={id:c.hulls.length+1,type,x,z,y:plane?y:.34,r:angle,driver:0}
- if(!plane&&crews.some(w=>w.built.some(b=>b.k===2&&cutsPier(b,hull))))continue
+ if((!plane||type===4)&&crews.some(w=>w.built.some(b=>b.k===2&&cutsPier(b,hull))))continue
  c.hulls.push(hull)
  return hull
  }
@@ -85,6 +85,7 @@ export function passHelm(driver,mate){
  return true
 }
 export function trackHull(p){
+ if(p.mode===3&&p.hull)Object.assign(p.hull,{pitch:p.pitch,roll:p.roll})
  if(p.hull)Object.assign(p.hull,{x:p.x,y:p.y,z:p.z,r:p.bearing})
 }
 export function park(p,ground){
@@ -97,6 +98,7 @@ export function park(p,ground){
  if(b.design?.drum)stopDrums(b)
  if(b.design?.bed){b.tiltRate=0;b.lifting=false;b.atDepot=false}
  b.driver=0
+ if(b.type===4)b.pitch=b.roll=0
  b.y=Math.max(b.type>=4?0:.34,ground)
  p.hull=null;p.course=null;p.kit.autopilot=false;p.kit.anchor=false;p.mode=0;p.vx=p.vy=p.vz=p.pitch=p.roll=p.spin=p.omega=0
 }

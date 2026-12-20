@@ -81,7 +81,9 @@ async function connect(legacy=!!process.env.RIDGE_LEGACY,fastOrbit=false,cookie,
  assert.equal(d.yard.delivered,40+c.team%8)
  }
  }
- if(d.private){if(d.private.airHit&&!c.airHit){
+ if(d.private){
+ if(d.private.boat?.impact&&!c.boatHit)c.boatHit=d.private.boat.impact
+ if(d.private.airHit&&!c.airHit){
  c.airHit=d.private.airHit;c.impactFrame=c.snap
  }
  c.inventory=(c.inventory||0)+1;c.kit=d.private.kit;c.deck=d.private.deck}
@@ -119,6 +121,9 @@ try{
  await stop()
  const fixture=JSON.parse(readFileSync(join(dir,'runway-seed.json'),'utf8'))
  const team=fixture.crews[0]
+ // Clear the temporary runway of unrelated marine contacts.
+ for(const b of team.hulls)if(b.type<=2)b.z-=50
+ team.built=team.built.filter(b=>b.k!==2)
  const first=team.hulls.find(q=>q.type===4)
  // Both pilots can board in the same tick. A walk to one seat would
  // leave the first plane drifting across the runway with the current.
@@ -158,6 +163,29 @@ try{
  assert.ok(Math.abs(eastbound.airHit.dv-westbound.airHit.dv)<.001,'matching collision impulses')
  console.log('PASS two opposing aircraft, matched pilot impacts and private telemetry')
  await stop()
+ {
+ const harbor=structuredClone(fixture),port=harbor.crews[0]
+ port.hulls=port.hulls.filter(b=>b.id!==other.id)
+ const motor=port.hulls.find(b=>b.type===2)
+ Object.assign(motor,{x:2.7,z:-161.3,r:Math.PI/2})
+ writeFileSync(join(dir,'taxi.json'),JSON.stringify(harbor),{flag:'wx'})
+ await start('midgame','taxi')
+ const pilot=await connect(),helm=await connect(false,false,null,3),visitor=await connect()
+ pilot.send('vehicle',{id:first.id});helm.send('vehicle',{id:motor.id})
+ await until(()=>seat(visitor,pilot.id)?.[7]===3&&seat(visitor,helm.id)?.[7]===2,'air and marine seats')
+ for(let i=0;i<35&&!(pilot.airHit&&helm.boatHit);i++){
+ pilot.send('move',{keys:'w'})
+ await pause(100)
+ }
+ pilot.send('move',{keys:'b'})
+ assert.equal(pilot.airHit?.part,'Fuselage')
+ assert.ok(helm.boatHit?.dv>.6)
+ assert.ok(helm.boatHit.dv*760<=pilot.airHit.dv*520+.01)
+ await until(()=>seat(visitor,helm.id)?.[3]>3,'observer sees boat pushed east')
+ assert.ok(!visitor.airHit&&!visitor.boatHit&&!helm.airHit&&!pilot.boatHit)
+ console.log('PASS seaplane pushes piloted motorboat, observer sees displacement and private impact reports stay separate')
+ await stop()
+ }
  Object.assign(first,{x:85,z:-138})
  team.mill.power=40
  writeFileSync(join(dir,'lift.json'),JSON.stringify(fixture),{flag:'wx'})

@@ -23,8 +23,32 @@ function overlap(a,b){
  }
  return {depth,nx,nz,a,b}
 }
+// Contact probes follow the same YXZ transform as the island aircraft.
+// Positions are in metres relative to the model origin at the wheels.
+const probes=[]
+for(let i=-4;i<=4;i++)probes.push([0,1,i*.65,.61,'Fuselage'])
+for(let i=-7;i<=7;i++)if(Math.abs(i)>1)probes.push([i*.6,1,0,.37,'Wing'])
+for(let i=-2;i<=2;i++)if(i)probes.push([i*.72,1,2.61,.36,'Tail'])
+probes.push([0,1.47,-.77,.51,'Canopy'],[0,2,2.75,.37,'Tail'])
+const marineProbes=probes.slice()
+for(const side of [-1,1])for(let i=-5;i<=4;i++)
+ marineProbes.push([side*1.09,i===-5 ? .34 : .23,i*.4,.25,'Float'])
+export function airframe(p,marine=false){
+ const c=Math.cos(p.bearing),s=Math.sin(p.bearing)
+ const cr=Math.cos(p.roll),sr=Math.sin(p.roll),cp=Math.cos(p.pitch),sp=Math.sin(p.pitch)
+ return (marine?marineProbes:probes).map(([x,y,z,r,label])=>{
+ const right=x*cr+y*sr,up=y*cr-x*sr,back=z*cp+up*sp
+ return {x:p.x+c*right-s*back,y:p.y+up*cp-z*sp,z:p.z+s*right+c*back,r,label}
+ })
+}
 export function cutsPier(b,boat){
- return !boat.atSea&&boat.type!==4&&!!overlap(hull(boat),deck(b))
+ if(boat.atSea)return false
+ if(boat.type===4){
+ if(Math.hypot(b.x-boat.x,b.z-boat.z)>13)return false
+ const frame=airframe({x:boat.x,y:boat.y??0,z:boat.z,bearing:boat.r??0,pitch:boat.pitch||0,roll:boat.roll||0},true)
+ return !!marineHit(frame,deck(b),Math.max(.06,b.y||0)+.66)
+ }
+ return !!overlap(hull(boat),deck(b))
 }
 export function deckHeight(x,z,crews,ground){
  for(const crew of crews)for(const b of crew.built){
@@ -154,19 +178,28 @@ function resolve(a,b,{nx,nz,depth,a:box,b:other},bounce){
  b.vx-=nx*impulse*(1-f);b.vz-=nz*impulse*(1-f)}
 }
 export function harborContacts(crews,players,nearby,height){
- const moving=[],fixed=[]
+ const moving=[],fixed=[],planes=[],moored=[],piers=[]
  for(const crew of crews)for(const b of [...crew.hulls,...(crew.routes||[])]){
- if(b.type>=4)continue
+ if(b.atSea)continue
  const p=players.get(b.driver)
+ if(b.type===4){
+ if((b.y??0)<6)planes.push(p?.hull===b?p:{x:b.x,y:b.y??0,z:b.z,bearing:b.r,pitch:0,roll:0,lift:b.liftFlight?.loadVelocity})
+ continue
+ }
+ if(b.type>=4)continue
  if(p&&p.hull===b&&!p.kit.anchor)moving.push(p)
  else if(!p&&(b.id<0||b.merchant)&&!b.off)moving.push({x:b.x,z:b.z,vx:b.vx||0,vz:b.vz||0,mode:1,bearing:b.r,hull:b,yawRate:b.yawRate||0,helmRate:b.helmRate||0,kit:{}})
- else fixed.push(hull(b))
+ else{fixed.push(hull(b));moored.push(b)}
  }
- if(!moving.length)return
- for(const crew of crews)for(const b of crew.built)if(b.k===2)fixed.push(deck(b))
+ if(!moving.length&&!planes.some(p=>p.mode===3))return
+ for(const crew of crews)for(const b of crew.built)if(b.k===2){
+ const box=deck(b)
+ fixed.push(box);piers.push({box,top:(b.y??.06)+.66})
+ }
  // Re-evaluate after each correction so a boat alongside a pier can transmit a push.
  for(let pass=0;pass<4;pass++){
  let changed=false
+ for(const p of planes)if(resolveSeaplane(p,moving,moored,piers))changed=true
  for(let i=0;i<moving.length;i++){
  const p=moving[i]
  const shape=()=>hull({type:p.mode,r:p.bearing,x:p.x,z:p.z})
@@ -186,5 +219,98 @@ export function harborContacts(crews,players,nearby,height){
  }
  if(!changed)break
  }
+ for(const p of planes)if(p.mode===3){
+ p.x=Math.max(-810,Math.min(810,p.x));p.z=Math.max(-810,Math.min(810,p.z))
+ p.hull.x=p.x;p.hull.y=p.y;p.hull.z=p.z
+ }
  for(const p of moving){p.hull.x=p.x;p.hull.z=p.z;if(p.hull.id<0||p.hull.merchant){p.hull.vx=p.vx;p.hull.vz=p.vz;p.hull.yawRate=p.yawRate||0}}
+}
+
+// Sphere against a solid oriented footprint capped at deck height. If the
+// centre is inside, exit through the nearest side or top, never below water.
+function marineHit(points,box,top,locked=false){
+ let best
+ const {c,s,width,length}=box
+ for(const point of points){
+ const dx=point.x-box.x,dz=point.z-box.z
+ const x=dx*c+dz*s,z=dx*s-dz*c,r=point.r
+ if(Math.abs(x)>=width+r||Math.abs(z)>=length+r||point.y>=top+r)continue
+ let u=x-Math.max(-width,Math.min(width,x)),v=z-Math.max(-length,Math.min(length,z))
+ let y=locked?0:Math.max(0,point.y-top)
+ const d2=u*u+v*v+y*y
+ if(d2>=r*r)continue
+ let depth
+ if(d2>1e-14){
+ const d=Math.sqrt(d2)
+ depth=r-d;u/=d;v/=d;y/=d
+ }else{
+ const side=width-Math.abs(x),end=length-Math.abs(z),up=locked?Infinity:top-point.y
+ if(up<=side&&up<=end){depth=r+up;y=1}
+ else if(side<end){depth=r+side;u=x<0?-1:1}
+ else{depth=r+end;v=z<0?-1:1}
+ }
+ if(!best||depth>best.depth)best={point,depth,x:c*u+s*v,y,z:s*u-c*v}
+ }
+ return best
+}
+const planeKg=520
+function resolveSeaplane(p,moving,moored,piers){
+ const flying=p.mode===3
+ let points,changed=false
+ function collide(box,top,q,boatBox=box){
+ if(p.y>top+5||Math.abs(p.x-box.x)>10||Math.abs(p.z-box.z)>10)return
+ points??=airframe(p,true)
+ const hit=marineHit(points,box,top,!flying)
+ if(!hit||hit.depth<1e-7)return
+ const {point,depth,x,y,z}=hit
+ // Buoyancy supports the boat vertically. Only the aircraft moves up.
+ // The lever arm and inverse yaw inertia give point velocity at impact.
+ const ia=flying?1/planeKg:0,ib=q?1/mass(q):0
+ const ra=(point.x-p.x)*z-(point.z-p.z)*x
+ const rb=q?(point.x-q.x)*z-(point.z-q.z)*x:0
+ const ja=ia/6,jb=q?inverseInertia(boatBox,ib):0
+ const velocity=flying?p:p.lift
+ const closing=((velocity?.vx||0)-(q?.vx||0))*x+(velocity?.vy||0)*y+
+ ((velocity?.vz||0)-(q?.vz||0))*z+ra*(p.yawRate||0)-rb*((q?.yawRate||0)+(q?.helmRate||0))
+ const weight=ia+ib*(x*x+z*z)
+ const impulse=Math.max(0,-closing)*(closing< -2?1.12:1)/(weight+ra*ra*ja+rb*rb*jb)
+ const push=depth/weight
+ if(flying){
+ p.x+=push*ia*x;p.y+=push*ia*y;p.z+=push*ia*z
+ const dv=impulse*ia
+ p.vx+=dv*x;p.vy+=dv*y;p.vz+=dv*z
+ p.yawRate=(p.yawRate||0)+impulse*ra*ja
+ if(dv>.6&&(!p.impact||p.impact.dv<dv))p.impact={dv,part:point.label}
+ if(dv>5)p.throttle=0
+ points=null
+ }
+ if(q){
+ q.x-=push*ib*x;q.z-=push*ib*z
+ q.vx-=impulse*ib*x;q.vz-=impulse*ib*z
+ const spin=-impulse*rb*jb,dv=impulse*ib*Math.hypot(x,z)
+ q.yawRate=(q.yawRate||0)+spin
+ if(q.id&&dv>.6&&(!q.impact||q.impact.dv<dv))q.impact={dv,spin}
+ }
+ changed=true
+ }
+ function vessel(b,q){
+ const body=q||b
+ if(Math.abs(p.x-body.x)>8||Math.abs(p.z-body.z)>8)return
+ const {x,z}=body,r=q?q.bearing:b.r
+ const box=hull({x,z,r,type:b.type})
+ // Occupied hull heights already include ballast and cargo, even at anchor.
+ const level=b.driver ? (q||b).y : (b.y??.34)-sinkage(b)
+ const raft=b.type===1
+ collide(box,level+(raft ? .44 : .68),q)
+ // Thin vertical obstructions rise above the deck. Use hull inertia
+ // for mast and windscreen strikes as well as direct hull impacts.
+ const upper=raft?footprint(body.x,body.z,r,.11,.11,.83):footprint(body.x,body.z,r,.84,.22,.82)
+ collide(upper,level+(raft?3.35:1.55),q,box)
+ }
+ if(flying){
+ for(const {box,top} of piers)collide(box,top,null)
+ for(const b of moored)vessel(b,null)
+ }
+ for(const q of moving)vessel(q.hull,q)
+ return changed
 }

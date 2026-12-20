@@ -1,4 +1,4 @@
-import {sinkage,cargoRoll} from './harbor.mjs'
+import {airframe,sinkage,cargoRoll} from './harbor.mjs'
 // Assisted trim, dynamic pressure lift and coordinated turns. Metres and seconds.
 export function fly(p,dt,terrain,heightAt,t=0,current){
  const key=k=>+p.keys.includes(k),limit=(x,a,b)=>Math.min(b,Math.max(a,x))
@@ -107,21 +107,6 @@ export function integrate(p,dt,t,ground,heading){
 }
 
 
-// Contact probes follow the same YXZ transform as the island aircraft.
-// Positions are in metres relative to the model origin at the wheels.
-const probes=[]
-for(let i=-4;i<=4;i++)probes.push([0,1,i*.65,.61,'Fuselage'])
-for(let i=-7;i<=7;i++)if(Math.abs(i)>1)probes.push([i*.6,1,0,.37,'Wing'])
-for(let i=-2;i<=2;i++)if(i)probes.push([i*.72,1,2.61,.36,'Tail'])
-probes.push([0,1.47,-.77,.51,'Canopy'],[0,2,2.75,.37,'Tail'])
-function airframe(p){
- const c=Math.cos(p.bearing),s=Math.sin(p.bearing)
- const cr=Math.cos(p.roll),sr=Math.sin(p.roll),cp=Math.cos(p.pitch),sp=Math.sin(p.pitch)
- return probes.map(([x,y,z,r,label])=>{
- const right=x*cr+y*sr,up=y*cr-x*sr,back=z*cp+up*sp
- return {x:p.x+c*right-s*back,y:p.y+up*cp-z*sp,z:p.z+s*right+c*back,r,label}
- })
-}
 // The yaw lever is positive for clockwise rotation seen from overhead.
 // Use the contact point on each sphere so a wing strike can turn the plane.
 function lever(p,point,n){

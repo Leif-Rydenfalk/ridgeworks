@@ -132,7 +132,12 @@ for(const c of crews){
  else launchHull(c,5,islands[c.id],beachHeight)
  }
  for(const b of c.hulls){if(b.type===6)b.design=roverSpec(b.design.cells,{},true)??b.design
- delete b.passenger;b.driver=0;if(!b.liftFlight)b.y=Math.max(b.type>=4?0:.34,beachHeight(nearbyHull(b),b.x,b.z))}
+ delete b.passenger;b.driver=0
+ if(b.type===4)b.pitch=b.roll=0
+ if(!b.liftFlight){
+ const ground=beachHeight(nearbyHull(b),b.x,b.z)
+ b.y=Math.max(b.type>=4?0:.34,b.type===4?deckHeight(b.x,b.z,crews,ground):ground)
+ }}
 }
 if(personal)clearStarterLane(crews,islands[0],beachHeight)
 function nearbyHull(b){return islands.reduce((a,q)=>distance(q,b)-q.radius<distance(a,b)-a.radius?q:a)}
@@ -145,7 +150,7 @@ function releaseHull(p){
  tell(mate,'You have the helm · W throttle · A/D steer')
  return
  }
- park(p,beachHeight(nearby(p),p.x,p.z))
+ park(p,p.mode===3?runwayHeight(p):beachHeight(nearby(p),p.x,p.z))
 }
 function remember(p){
  if(p?.profile&&activeProfiles.get(p.profile)===p){
@@ -419,7 +424,7 @@ function act(p,m){
  q.y=beachHeight(a,q.x,q.z)
  if(arg===2){
  if(q.y< -1.1)return tell(p,'Start your pier closer to shore')
- if(crews.some(w=>[...w.hulls,...w.routes].some(b=>cutsPier(q,b))))return tell(p,'Move the boat before building a pier here')
+ if(crews.some(w=>[...w.hulls,...w.routes].some(b=>cutsPier(q,b))))return tell(p,'Clear boats and planes from the pier site')
  q.y=Math.max(.06,q.y)}
  if(q.y<.1&&arg!==2||crews.some(w=>[...w.built,...w.sites,...w.hulls,...w.routes].some(b=>!b.atSea&&distance(q,b)<2)))return tell(p,'Find a clear patch of ground')
  if(a.owner>=0&&a.owner!==c.id&&!c.treaties.includes(a.owner))return tell(p,'Treaty needed to build here')
@@ -468,8 +473,7 @@ function act(p,m){
  if(p.carry)return tell(p,'Place the machine with U before boarding')
  if(p.hull||p.pilotId){
  const pilot=players.get(p.pilotId)||p
- const floor=beachHeight(a,p.x,p.z)
- if(p.mode===3&&p.y>Math.max(0,floor)+.6)return tell(p,'Land before leaving the plane')
+ if(p.mode===3&&p.y>Math.max(0,runwayHeight(p))+.6)return tell(p,'Land before leaving the plane')
  if(Math.hypot(pilot.vx,pilot.vz,pilot.vy)>3)return tell(p,'Slow down before stepping out')
  const foot=landing(pilot,crews,(x,z)=>beachHeight(a,x,z))
  if(!foot)return tell(p,'Find a clear place to step out')
@@ -576,7 +580,10 @@ function survival(p,dt,land=false){
  p.hunger=Math.min(100,p.hunger+(p.kit.coat&&land?.12:.24)*dt);if(p.hunger>=100)p.hp-=dt*2
  if(p.hp<=0){spawn(p);if(p.bed?.crew===p.crew)Object.assign(p,p.bed);tell(p,'Rescued by your tribe')}
 }
-function runwayHeight(p){return groundAt(p,nearby(p))}
+function runwayHeight(p){
+ const ground=groundAt(p,nearby(p)),deck=deckHeight(p.x,p.z,crews,ground)
+ return p.y>=deck-.05?deck:ground
+}
 function step(dt){
  let old=t;t+=dt;advanceSites(sitesOnPlanets,worlds,t);spaceBattle(dt);for(let c of crews){if(c.routes.length||c.exchange&&!c.exchange.closed)freight(c,dt,islands,beachHeight,crews,t);if(c.hands.length||c.jobs[0]+c.jobs[2]+c.robots)labor(c,dt,t,islands,gatherAt,beachHeight,crews)
  if(c.autoBuild&&Math.floor(t)!==Math.floor(old))dispatch(c)
@@ -611,7 +618,7 @@ function step(dt){
  const unloaded=unloadRover(p,c,islands[b.island])
  if(unloaded)tell(p,a.tier?'Stored '+unloaded+' at the wharf · Cargo routes in Build':'Unloaded '+unloaded+' resources at camp')
  }
- else if(p.mode===3){fly(p,dt,groundAt(p,a),runwayHeight,t,flow);aircraft.push(p)}
+ else if(p.mode===3){fly(p,dt,runwayHeight(p),runwayHeight,t,flow);aircraft.push(p)}
  else if(p.mode!==4){
  if(p.hull&&(f||side)&&p.kit.autopilot){
  p.kit.autopilot=false;p.course=null;p.kit.cruise=false;tell(p,'Manual steering')}
@@ -691,7 +698,7 @@ function step(dt){
  }
  for(const p of players.values())if(p.impact){
  p.lastImpact={...p.impact,until:t+4};delete p.impact
- if(p.mode===3)p.privateAt=undefined
+ p.privateAt=undefined
  }
  const buckets=new Map()
  for(let q of players.values())if(q.awake&&!q.space&&q.y<9&&!(q.hiddenUntil>t)&&!(crews[q.crew].gov.peace>t)){

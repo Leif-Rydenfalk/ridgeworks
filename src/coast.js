@@ -1810,10 +1810,10 @@ const clouds=group(s),heavens=group(s)
  visible.clear()
  if(placement&&!mode){
  const {n,turn}=placement,px=x+X(yaw)*2.6,pz=z-Z(yaw)*2.6,h=beachHeight(near,px,pz)
- const boats=[...snap.parked,...snap.ships,...people.filter(row=>row[7]===1||row[7]===2).map(row=>({type:row[7],x:row[3],z:row[5],r:row[13]}))]
+ const boats=[...snap.parked,...snap.ships,...people.filter(row=>row[7]===1||row[7]===2||row[7]===3).map(row=>({type:row[7]===3?4:row[7],x:row[3],y:row[4],z:row[5],pitch:row[11],roll:row[12],r:row[13]}))]
  placement.yaw=yaw
  placement.valid=dist(near)<near.radius+4&&y<6&&(near.owner<0||near.owner===crew||c.treaties.includes(near.owner))&&
- (n!==2||!boats.some(b=>cutsPier({x:px,z:pz,r:yaw+turn*pi/2},b)))&&h>=(n===2?-1.1:.1)&&c.stock[0]>=plans[n][1]&&!([...snap.built,...snap.sites,...boats].some(b=>Math.hypot(b.x-px,b.z-pz)<2))
+ (n!==2||!boats.some(b=>cutsPier({x:px,y:h,z:pz,r:yaw+turn*pi/2},b)))&&h>=(n===2?-1.1:.1)&&c.stock[0]>=plans[n][1]&&!([...snap.built,...snap.sites,...boats].some(b=>Math.hypot(b.x-px,b.z-pz)<2))
  const g=draw('preview',6+n,px,n===2?Math.max(.06,h):h,pz,-yaw-turn*pi/2)
  g.traverse(m=>{if(m.isMesh)m.material=placement.valid?validMat:invalidMat})
  }
