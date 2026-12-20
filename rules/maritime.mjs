@@ -1,3 +1,4 @@
+import {cranePlan,craneSpec} from './rover.mjs'
 import {homebound,transferAtPort,recall} from './ferry.mjs'
 import {cutsPier,payloadKg} from './harbor.mjs'
 import {hullTypes,launchHull} from './vehicles.mjs'
@@ -237,10 +238,57 @@ export function charter(c,a,islands){
  const start=berth(home,a,c.routes.length),end=port(a,home)
  c.routes.push({berth:true,id:-1-a.id,type:1,y:.34,driver:0,...start,start,end,out:passage(start,end,islands),back:passage(end,start,islands),leg:0,r:0,target:a.id,load:0,deliveries:0,sailingTime:0})
 }
+export function installCrane(c,w,a,plan=cranePlan()){
+ if(!w||!a||w.target!==a.id||a.owner!==c.id)return 'Reclaim this route first'
+ if(w.crane)return 'Crane already installed'
+ if(!c.known.includes(3))return 'Research Workshop first'
+ const spec=craneSpec(plan)
+ if(!spec)return 'Use the Crane design with its two switches and bearings'
+ if(c.stock[0]<spec.wood||c.mill.steel<spec.steel)return 'Need six wood and two steel'
+ c.stock[0]-=spec.wood;c.mill.steel-=spec.steel
+ w.crane={...spec,hook:0,phase:0,rate:0,cycles:0}
+ w.batch=16;w.dockTime=0
+}
+// A suspended lot is neither aboard nor in the wharf inventory. If the
+// ship is commandeered or leaves, set the sling back on the dock.
+function setDown(c,w){
+ const k=w.crane
+ if(k.hook){
+ const wharf=c.wharves??={}
+ wharf[w.target]=(wharf[w.target]||0)+k.hook
+ k.hook=0
+ }
+ k.phase=k.rate=0
+}
+function operateCrane(c,w,a,staffed,dt){
+ const k=w.crane,limit=w.batch||8
+ if(!k.hook&&!k.phase){
+ const stock=c.wharves?.[a.id]||0
+ const n=Math.min(limit-w.load,k.capacity,stock||(staffed?0:a.ore))
+ if(!n){if(w.load)depart(w);return}
+ if(stock)c.wharves[a.id]-=n
+ else a.ore-=n
+ k.hook=n
+ }
+ // One cycle per round trip. The load slows the outbound half and the
+ // wind at the wharf sets the speed available to the geared winch.
+ const wind=flow(w.end.x,w.end.z)
+ const speed=(.7+Math.hypot(wind.wx,wind.wz)*.045)/(1+k.hook*.09)
+ const target=speed*90/(k.swing+k.lift)
+ k.rate+=(target-k.rate)*(1-Math.exp(-dt*8))
+ k.phase+=dt*k.rate
+ if(k.hook&&k.phase>=.5){
+ w.load+=k.hook;k.hook=0;k.cycles++
+ if(w.load>=limit){depart(w);return}
+ }
+ if(k.phase>=1)k.phase=0
+}
 export function shipment(w){
  if(w.driver)return 'Manual helm'
  if(w.off)return 'Paused'
  if(w.ferry)return w.ferry.aboard?'Carrying rover':w.load?'Finishing delivery':'Collecting rover'
+ if(w.crane?.hook)return 'Hoisting '+w.crane.hook
+ if(w.crane?.phase&&w.loading)return 'Returning hook'
  if(w.loading)return w.load?'Loading':'Waiting for ore'
  return w.load?'Homebound':'Outbound'
 }
@@ -251,6 +299,17 @@ function depart(w){
 export function freight(c,dt,islands,height,crews=[c]){
  for(let w of c.routes){
  const a=islands[w.target]
+ const k=w.crane
+ if(k){
+ if(w.loading&&Math.hypot(w.x-w.end.x,w.z-w.end.z)>4.5){
+ setDown(c,w);depart(w)
+ }
+ if(k.hook&&(w.driver||w.ferry||!w.loading||a.owner!==c.id||w.load+k.hook>(w.batch||8)))setDown(c,w)
+ if(!k.hook&&k.phase&&!w.loading&&!w.off){
+ k.phase+=dt*k.rate
+ if(k.phase>=1)k.phase=k.rate=0
+ }
+ }
  if(w.driver)continue
  if(w.off){w.vx=w.vz=0;continue}
  if(!w.ferry)w.sailingTime=(w.sailingTime||0)+dt
@@ -313,6 +372,7 @@ export function freight(c,dt,islands,height,crews=[c]){
  w.leg=path.length-1;w.loading=true
  w.dockTime=(w.dockTime||0)+dt
  const staffed=c.hulls?.some(b=>b.type===6&&b.island===a.id&&!b.atSea)
+ if(w.crane){operateCrane(c,w,a,staffed,dt);continue}
  while(w.dockTime+1e-9>=.5){
  w.dockTime=Math.max(0,w.dockTime-.5)
  if(c.wharves?.[a.id]>0)c.wharves[a.id]--

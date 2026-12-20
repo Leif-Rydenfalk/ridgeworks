@@ -1,5 +1,30 @@
 // Coordinates match the workshop grid. The island solver uses one contact
 // per wheel and a sprung chassis instead of simulating every welded block.
+// Dock installations use the same editable, two-switch rig as the workshop.
+export function cranePlan(){
+ return [[0,0,0,5],[-1,0,0,16],[1,0,0,16,0,8],
+ [0,1,0,14,4,11,false,['-1,0,0']],[0,2,0,0],[0,3,0,14,1,10,false,['1,0,0']],
+ [1,3,0,0],[1,3,-1,0],[1,3,-2,12],[1,3,-3,0],[1,2,-3,13]]
+}
+export function craneSpec(plan){
+ const base=cranePlan()
+ if(!Array.isArray(plan)||plan.length!==base.length||plan.some(row=>!Array.isArray(row)||row.length<4||!row.slice(0,4).every(Number.isSafeInteger)))return
+ const cells=new Map(plan.map(row=>[row.slice(0,3).join(),row]))
+ let swing,lift
+ for(const [x,y,z,k,d=0,ch=0,rev=false,inputs=[]] of base){
+ const row=cells.get([x,y,z].join())
+ if(!row||row.length>8||row[0]!==x||row[1]!==y||row[2]!==z||row[3]!==k)return
+ const [,,,,axis=0,signal=0,reverse=false,wires=[]]=row
+ if(!Array.isArray(wires)||wires.length!==inputs.length||wires.some((v,i)=>v!==inputs[i]))return
+ if(k===16&&signal!==ch)return
+ if(k!==14)continue
+ if(axis!==d||reverse!==rev||![9,10,11,12].includes(signal))return
+ if(d===4)swing=(signal-8)*30
+ else lift=(signal-8)*30
+ }
+ if(swing<60||lift>90)return
+ return {swing,lift,capacity:lift/15,wood:6,steel:2}
+}
 export function trailPlan(axles=2){
  const span=axles-1,cells=[[0,2,0,1]]
  for(let z=-span;z<=span;z++)cells.push([0,1,z,0])

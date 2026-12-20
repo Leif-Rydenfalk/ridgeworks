@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import {flow,sailing,output,order,labor,charter,freight} from '../rules/maritime.mjs'
+import {cranePlan,craneSpec} from '../rules/rover.mjs'
+import {installCrane,flow,sailing,output,order,labor,charter,freight} from '../rules/maritime.mjs'
 import {prepare} from '../rules/index.mjs'
 const f=flow(0,-164)
 assert.ok(sailing(f,0,-1)>sailing(f,0,1))
@@ -40,6 +41,69 @@ for(const hz of [60,120,240]){
  assert.ok(restored.lastRun.seconds>30,'includes the outbound and inbound journey')
  console.log('PASS',hz,'Hz cargo batching, partial loads and save during loading')
 }
+for(const hz of [60,120,240]){
+ const plan=cranePlan()
+ assert.equal(craneSpec(plan).capacity,4)
+ plan[5][5]=11
+ assert.equal(craneSpec(plan).capacity,6)
+ assert.ok(!craneSpec(plan.slice(1)))
+ const crew={id:0,known:[1],stock:[12,0,0],mill:{steel:4},hulls:[{type:6,island:2}],wharves:{2:25}}
+ let boat={...r,...r.end,load:0,leg:0}
+ delete boat.out;delete boat.back
+ crew.routes=[boat]
+ assert.match(installCrane(crew,boat,islands[2],plan),/Workshop/)
+ crew.known.push(3)
+ assert.match(installCrane(crew,boat,{...islands[2],owner:1},plan),/Reclaim/)
+ assert.match(installCrane(crew,boat,islands[2],plan.slice(1)),/design/)
+ assert.equal(installCrane(crew,boat,islands[2],plan),undefined)
+ assert.ok(installCrane(crew,boat,islands[2]))
+ assert.deepEqual([crew.stock[0],crew.mill.steel,boat.batch],[6,2,16])
+ const step=()=>{
+ freight(crew,1/hz,islands)
+ assert.equal(crew.wharves[2]+boat.crane.hook+boat.load+crew.stock[2],25)
+ }
+ step();assert.equal(boat.crane.hook,6)
+ boat.off=true;const frozen=boat.crane.phase
+ for(let i=0;i<hz;i++)step()
+ assert.equal(boat.crane.phase,frozen)
+ boat.off=false;boat.driver=9;step()
+ assert.equal(crew.wharves[2],25)
+ boat.driver=0;step()
+ boat.x+=8;step()
+ assert.equal(crew.wharves[2],25);assert.ok(!boat.loading)
+ Object.assign(boat,boat.end);step()
+ boat=crew.routes[0]=JSON.parse(JSON.stringify(boat))
+ assert.equal(boat.crane.hook,6)
+ boat.batch=4;step();assert.equal(boat.crane.hook,4)
+ boat.batch=16
+ for(let i=0;i<hz*30&&boat.load<16;i++)step()
+ assert.equal(boat.load,16);assert.equal(boat.crane.cycles,3)
+ for(let i=0;i<hz*600&&crew.stock[2]<25;i++)step()
+ assert.equal(crew.stock[2],25);assert.equal(boat.lastRun.units,9)
+ assert.equal(islands[2].ore,22)
+ console.log('PASS',hz,'Hz wind crane, pause, helm handoff, save, smaller batch, full and partial deliveries')
+}
+// Same corridor, boat, wind and ore supply. Only the loading equipment varies.
+const results=[]
+for(const setting of [0,9,10,11]){
+ const coast=[{id:0,x:0,z:-130,radius:27},{id:1,x:0,z:-272,radius:25,owner:0,ore:120,tier:1}]
+ const crew={known:[1,3],stock:[12,0],id:0,mill:{steel:2},routes:[],hulls:[]}
+ charter(crew,coast[1],coast)
+ const w=crew.routes[0],plan=cranePlan()
+ if(setting){plan[5][5]=setting;assert.equal(installCrane(crew,w,coast[1],plan),undefined)}
+ let i=0,first=0
+ while(w.deliveries<5&&i<120*1000){
+ freight(crew,1/120,coast);i++
+ if(w.deliveries&&!first)first=i/120
+ assert.equal(coast[1].ore+w.load+crew.stock[1]+(w.crane?.hook||0),120)
+ }
+ assert.equal(w.deliveries,5)
+ const rate=crew.stock[1]*60*120/i
+ results.push({first,rate})
+ console.log(w.crane?w.crane.capacity+' per lift':'Standard boat','· first shipment',first.toFixed(1),'s · five trips',crew.stock[1],'ore ·',rate.toFixed(1),'ore/min')
+}
+assert.ok(results[0].first<results[2].first&&results[0].rate<results[2].rate)
+console.log('PASS first shipment versus sustained throughput')
 const tick=t=>labor(c,.05,t,islands,a=>({x:a.x,z:a.z}),()=>1)
 c.harvests.push({island:2,node:1})
 let sailed=false

@@ -312,6 +312,49 @@ const clouds=group(s),heavens=group(s)
  if(!g||g.k!==k){if(g)s.remove(g);g=templates[k].clone();g.k=k;s.add(g);models.set(id,g)}
  g.visible=show;g.position.set(x,y,z);g.rotation.y=angle;return g
  }
+ function drawCrane(q,dt,tide){
+ const key='crane'+q.id
+ visible.add(key)
+ let g=models.get(key)
+ if(!g){
+ g=group(s,q.x,0,q.z);models.set(key,g)
+ for(let x of [-1,1])for(let z of [-1,1])cyl(g,0x845333,x,-.3,z,.19,3)
+ box(g,0xbf8448,0,.9,0,2.7,.36,2.7)
+ cyl(g,dark,0,1.45,0,.83,.85)
+ cyl(g,yellow,0,1.95,0,.77,.23)
+ cyl(g,iron,0,2.87,0,.43,1.68)
+ const turret=g.turret=group(g,0,3.62,0)
+ box(turret,orange,0,0,0,1.13,.94,1.1)
+ box(turret,cyan,0,.17,-.56,.88,.33,.07)
+ box(turret,dark,0,0,1.2,1.22,.83,.91)
+ const arm=g.arm=group(turret)
+ box(arm,yellow,0,0,-2.25,.38,.38,4.5)
+ for(let j=0;j<5;j++)box(arm,dark,0,0,-.91-j*.77,.41,.41,.15)
+ g.rope=cyl(turret,black,0,0,0,.04,1)
+ g.sling=group(turret)
+ box(g.sling,orange,0,0,0,.69,.22,.48)
+ g.pallet=group(g.sling)
+ for(let j=0;j<6;j++)box(g.pallet,0xb9773d,j%2?.31:-.31,-.29-.34*Math.floor(j/2),0,.59,.31,.9)
+ const fan=g.fan=group(g,1,3,1)
+ cyl(g,dark,1,2,1,.07,2)
+ for(let j=0;j<3;j++){const blade=group(fan);blade.rotation.z=j*2.094;box(blade,white,0,.48,0,.19,.94,.08)}
+ }
+ g.visible=true
+ g.fan.rotation.z=tide*2.5
+ // Smooth the ten world samples per second. The server owns the sling.
+ if(g.phase==null||q.phase<g.phase-.5)g.phase=q.phase
+ else g.phase+=(q.phase-g.phase)*(1-Math.exp(-dt*28))
+ const u=.5-.5*Z(g.phase*2*Math.PI),angle=q.lift*Math.PI/180*X(g.phase*2*Math.PI)**2
+ g.turret.rotation.y=-q.heading+(1-u)*q.swing*Math.PI/180
+ g.arm.rotation.x=angle
+ const length=4.5+(clamp(q.reach,.5,4.5)-4.5)*u
+ g.arm.scale.z=length/4.5
+ const z=-length*Z(angle),rise=length*X(angle)
+ g.rope.scale.y=1.45+rise*.5
+ g.rope.position.set(0,rise-g.rope.scale.y*.5,z)
+ g.sling.position.set(0,rise-g.rope.scale.y,z)
+ for(const [j,b] of g.pallet.children.entries())b.visible=j<q.hook
+ }
  function hullName(type){return type===6?'Trail rover':world.tech[type]}
  function drawRover(id,b,x,y,z,r,pitch=0,roll=0){
  const signature=JSON.stringify(b.design.cells)
@@ -413,6 +456,7 @@ const clouds=group(s),heavens=group(s)
  if(h.range>(me[7]===5?4.5:extra.kit.lens?20:12)+.15){toast('Move closer to gather');return true}
  send('gather',{island:h.island,node:h.node,...(assign?{assign:true}:{})});return true
  }
+ let dockView=null
  let hints=false,snapshotAt=0,historyBuffer,lastBearing,locator=0,nextAction=0,awake=false,waitingLook=false,freeLook=false,prevPoint=null,ws,id,world,snap,me,first=true,dragging=null,yaw=.88,pitch=-.14,zoom=16,near,dialog='',nextInput=0,lastUI=0,cameraPos=new V(),last=0
  const actions=['Gather','Craft','Board','Throw','Eat','Orbit'],ops=['gather','research','vehicle','shoot','eat','orbit'],hot=['e','r','f',' ','n','o']
  let nextControls=controlStream()
@@ -428,6 +472,7 @@ const clouds=group(s),heavens=group(s)
  const st=document.createElement('style')
  st.textContent=`body{overscroll-behavior:none}header button{width:auto;padding:0 14px;font:19px C}#wide{font-size:27px}#stock,#route,#cross{position:fixed;pointer-events:none}#stock{top:84px;right:24px;padding:10px 14px;background:#132226e8;border-radius:9px;font:16px/1.55 B;text-align:right}#route{transform:translate(-50%,-50%);font:19px C;text-shadow:0 2px 3px #123,0 0 5px #123}#cross{left:50%;top:50%;transform:translate(-50%,-50%);font-size:22px;text-shadow:0 1px 3px #123}nav button{height:60px;font:18px C;padding-bottom:8px;width:clamp(62px,8vw,115px)}nav button i{position:static;font-size:13px;color:#ffbf52}#info{bottom:83px;padding:6px 12px}#menu{z-index:7;width:min(550px,92vw)}#menu h2{margin-top:14px}#menu button{display:inline-flex;width:auto;margin:3px;font-size:17px}#menu input{font:16px B;width:130px;padding:7px;border-radius:5px}#menu p{margin:6px 0}#toast{z-index:9}canvas:focus{outline:none}#roster{max-height:25vh;overflow:auto} @media(max-width:760px){#stock{font-size:12px;top:55px;right:10px}header button{font-size:15px;padding:0 7px}#info{bottom:80px}#keys{display:none}}`
  st.textContent+=`
+ .voyage [hidden]{display:none!important}
  #menu[data-page=routes]{width:min(540px,94vw)}
  .voyage{background:#214044;border:1px solid #4c7375;border-radius:12px;padding:12px 14px;margin:10px 0}
  .voyage strong{font:22px C;text-transform:capitalize}
@@ -721,6 +766,7 @@ const clouds=group(s),heavens=group(s)
  return [...snap.parked,...snap.ships].filter(b=>b.crew===me[2]&&b.transfer==null&&!b.reserved)
  }
  function openPanel(which){
+ dockView=null
  if(which)placement=null
  release();if(which)document.exitPointerLock?.();freeLook=false;dialog=which;let el=$('menu');el.refreshHauling=null;el.refreshFerries=null;el.hidden=!which;el.dataset.page=which
  if(!which){focusGame();return}
@@ -866,6 +912,12 @@ const clouds=group(s),heavens=group(s)
  if(me?.[7]===1)btn(extra.kit.sail?'Lower sail':'Raise sail',()=>{send('action',{action:'sail'});openPanel('')})
  for(let a of world.islands.filter(a=>c.owned.includes(a.id)&&!c.routes.some(r=>r.target===a.id))){
  btn('Send sailboat · '+world.resources[a.tier]+' #'+a.id,()=>{send('charter',{n:a.id});openPanel('')})}
+ const designs=[{name:'Standard crane',plan:cranePlan()}]
+ try{
+ const slots=JSON.parse(localStorage.getItem('rw-plans'))||[]
+ for(let i=0;i<3;i++)if(craneSpec(slots[i]))designs.push({name:'Blueprint '+(i+1),plan:slots[i]})
+ }catch{}
+ if(c.known.includes(3))line('Wind cranes lift ore onto reinforced boats. Save the Crane in a workshop slot to use its hinge settings here.')
  const sailing=document.createElement('div');el.append(sailing)
  ferryPanel()
  const refresh=el.refreshFerries
@@ -873,7 +925,7 @@ const clouds=group(s),heavens=group(s)
  let prior=''
  el.refreshFerries=()=>{
  refresh()
- const key=JSON.stringify([snap.crew.routes,snap.crew.wharves])
+ const key=JSON.stringify([snap.crew.routes,snap.crew.wharves,snap.crew.known.includes(3)])
  if(prior===key)return
  prior=key
  while(cards.length>snap.crew.routes.length)cards.pop().box.remove()
@@ -886,16 +938,33 @@ const clouds=group(s),heavens=group(s)
  const [title,bar,detail,controls]=box.children
  const button=(label,click)=>{
  const b=document.createElement('button');b.textContent=label;b.onclick=click;controls.append(b);return b}
- const choices=[1,4,8].map(size=>button(size,()=>send('batch',{n:i,size})))
+ const choices=[1,4,8,16].map(size=>button(size,()=>send('batch',{n:i,size})))
  button('Map',()=>{send('destination',{n:snap.crew.routes[i].target});openPanel('')})
  const pause=button('Pause',()=>send('route',{n:i}))
- card=cards[i]={box,title,bar,detail,choices,pause}
+ const rig=document.createElement('div');rig.style.marginTop='9px';box.append(rig)
+ for(const d of designs){
+ const b=document.createElement('button'),spec=craneSpec(d.plan)
+ b.textContent=d.name+' · '+spec.capacity+' per lift · 6 wood + 2 steel'
+ b.onclick=()=>send('crane',{n:i,plan:d.plan})
+ rig.append(b)
+ }
+ const watch=button('Watch',()=>{
+ const id=snap.crew.id+':'+(-1-snap.crew.routes[i].target)
+ if(!snap.cranes?.some(q=>q.id===id))return toast('Sail closer to watch this crane')
+ openPanel('');dockView=id
+ })
+ card=cards[i]={box,title,bar,detail,choices,pause,rig,watch}
  sailing.append(box)}
  const label=world.resources[world.islands[r.target].tier]+' #'+r.target
  card.box.dataset.target=r.target
  card.title.textContent=label+' · '+r.state
+ card.bar.max=r.crane?16:8
  card.bar.value=r.load
- card.detail.textContent=(snap.crew.wharves?.[r.target]||0)+' ashore · '+r.load+' aboard · '+r.kg+' kg · '+r.deliveries+(r.deliveries===1?' trip':' trips')+(r.lastRun?' · '+(60*r.lastRun.units/r.lastRun.seconds).toFixed(1)+'/min last trip':'')
+ card.choices[3].hidden=!r.crane
+ card.watch.hidden=!r.crane
+ card.rig.hidden=!!r.crane||!snap.crew.known.includes(3)
+ card.detail.textContent=(snap.crew.wharves?.[r.target]||0)+' ashore · '+(r.crane?r.crane.hook+' on hook · ':'')+r.load+' aboard · '+r.kg+' kg · '+r.deliveries+(r.deliveries===1?' trip':' trips')+(r.lastRun?' · '+(60*r.lastRun.units/r.lastRun.seconds).toFixed(1)+'/min last trip':'')
+ if(r.crane)card.detail.textContent+=' · Wind crane '+r.crane.swing+'° / '+r.crane.lift+'° · '+r.crane.capacity+' per lift · '+r.crane.cycles+' lifts'
  for(const b of card.choices)b.setAttribute('aria-pressed',Number(b.textContent)===r.batch)
  card.pause.textContent=r.off?'Resume':'Pause'
  card.pause.disabled=r.state==='Manual helm'
@@ -950,7 +1019,7 @@ const clouds=group(s),heavens=group(s)
  function switchCam(){first=!first;pitch=first?-.14:me?.[7]===3?-.27:-.88;$('cross').hidden=!first;focusGame()}
  $('view').onclick=switchCam
  function look(x,y){yaw+=x*.0055;pitch=clamp(pitch-y*.0055,-1.47,1.47)}
- canvas.onpointerdown=e=>{if(dialog)return;if(!awake){wake();return}
+ canvas.onpointerdown=e=>{if(dockView){dockView=null;return}if(dialog)return;if(!awake){wake();return}
  focusGame();if(!document.pointerLockElement){canvas.setPointerCapture(e.pointerId)}
  dragging={x:e.clientX,y:e.clientY,b:e.button,assign:e.shiftKey}}
  canvas.onpointermove=e=>{
@@ -970,6 +1039,7 @@ const clouds=group(s),heavens=group(s)
  onblur=()=>{release();freeLook=false;prevPoint=null};onfocus=focusGame
  onkeydown=e=>{
  let k=e.key.toLowerCase()
+ if(dockView){dockView=null;if(k==='escape')return}
  if(e.target instanceof HTMLInputElement&&k!=='escape')return
  if(!awake&&!dialog&&!e.ctrlKey&&!e.altKey){wake();if(k==='enter'||k===' '){e.preventDefault();return}}
  if(k==='escape'&&freeLook){freeLook=false;return}
@@ -1089,9 +1159,15 @@ const clouds=group(s),heavens=group(s)
  cam.position.copy(anchor).addScaledVector(f,-zoom)
  cam.position.y=Math.max(.65,cam.position.y,near?beachHeight(near,cam.position.x,cam.position.z)+.45:0)
  cam.lookAt(anchor)}
- cam.fov=extra.kit.scope?29:68;cam.updateMatrixWorld();cam.updateProjectionMatrix()
+ const dock=dockView&&snap.cranes?.find(q=>q.id===dockView)
+ if(dock){
+ cam.position.set(dock.x+9,7.8,dock.z+8)
+ cam.lookAt(v(dock.x,2.65,dock.z))
+ }else dockView=null
+ cam.fov=dock?56:extra.kit.scope?29:68;cam.updateMatrixWorld();cam.updateProjectionMatrix()
  heavens.position.copy(cam.position);clouds.position.copy(cam.position);clouds.rotation.y=snap.t*.001
- sun.position.copy(cameraPos).add(v(9,14,-24));sun.target.position.copy(cameraPos)
+ const focus=dock?v(dock.x,1,dock.z):cameraPos
+ sun.position.copy(focus).add(v(9,14,-24));sun.target.position.copy(focus)
  trialButton.style.display=mode===1||mode===2?'flex':'none'
  if(trial&&trial.mode!==mode){trial=null;gates.visible=false}
  if(trial){
@@ -1175,6 +1251,7 @@ const clouds=group(s),heavens=group(s)
  draw('w'+i,w.bot?5:0,w.x,h,w.z,-w.r)
  if(w.load)draw('log'+i,32,w.x,h+1.1,w.z,-w.r)}
  for(let [i,b] of snap.sites.entries())draw('site'+i,31,b.x,b.y,b.z,-b.r).scale.y=.32+b.progress
+ for(const crane of snap.cranes||[])drawCrane(crane,dt,tide)
  for(const current of snap.ships){
  const i=current.crew+':'+current.id,row=sample(['s'+i,null,0,current.x,0,current.z,current.r,0])
  const r={...current,x:row[3],z:row[5],r:row[6]}
@@ -1269,6 +1346,10 @@ if(!mode&&hovered)$('info').textContent=hovered.range>(extra.kit.lens?20:12)?'Ap
  let a=Math.atan2(dest.x-x,z-dest.z)-yaw,d=dist(dest)
  route.style.left=clamp(50+X(a)*42,14,86)+'%';route.style.top=first?'34%':clamp(50-Z(a)*28,25,73)+'%'
  route.textContent=d<10?'◆ '+material+' · Click':(Z(a)<0?'↶ ':'◆ ')+material+' · '+Math.round(d)+' m'}
+ }
+ if(dock){
+ const trip=c.routes.find(r=>r.target===dock.target)
+ $('info').textContent='Wind crane #'+dock.target+' · '+(trip?.state||'Idle')+' · '+(trip?.load||0)+' aboard · Esc to return'
  }
  renderer.render(s,cam)
  }

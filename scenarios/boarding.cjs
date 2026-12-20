@@ -9,7 +9,7 @@ const host=fork(resolve('host.mjs'),[],{cwd:dir,env:{...process.env,RIDGE_SCENAR
 async function main(){
  const [{port}]=await once(host,'message')
  const browser=await chromium.launch({executablePath:process.env.CHROME||'/usr/bin/google-chrome',args:['--enable-unsafe-swiftshader']})
- const page=await browser.newPage({deviceScaleFactor:process.env.RIDGE_PATROL||process.env.RIDGE_SAMPLE||process.env.RIDGE_SORTIE ? .48 : process.env.RIDGE_CHASSIS||process.env.RIDGE_BELT ? .55 : 1,viewport:{width:1152,height:720}})
+ const page=await browser.newPage({deviceScaleFactor:process.env.RIDGE_PATROL||process.env.RIDGE_SAMPLE||process.env.RIDGE_SORTIE ? .48 : process.env.RIDGE_CHASSIS||process.env.RIDGE_BELT||process.env.RIDGE_FREIGHT ? .55 : 1,viewport:{width:1152,height:720}})
  const errors=[]
  page.on('pageerror',e=>{console.error(e);errors.push(e.message)})
  const shot=name=>page.screenshot({path:join(dir,name+'.jpg'),quality:80})
@@ -183,14 +183,22 @@ async function main(){
  await card.locator('strong').filter({hasText:'Paused'}).waitFor()
  await card.getByText('Resume',{exact:true}).click()
  await card.getByText('Pause',{exact:true}).waitFor()
+ await card.getByRole('button',{name:/Standard crane/}).click()
+ await card.locator('small').filter({hasText:'Wind crane'}).waitFor()
+ await card.locator('button[aria-pressed=true]').filter({hasText:'16'}).waitFor()
+ await card.getByRole('button',{name:'4',exact:true}).click()
+ await card.locator('button[aria-pressed=true]').filter({hasText:'4'}).waitFor()
  await shot('cargo')
+ await card.getByRole('button',{name:'Watch',exact:true}).click()
+ await page.locator('#info').filter({hasText:'Wind crane #8'}).waitFor()
+ await shot('wharf')
  await press('Escape');await press('b')
  await page.getByRole('button',{name:'Cargo routes',exact:true}).click()
  await card.locator('button[aria-pressed=true]').filter({hasText:'4'}).waitFor()
  await card.getByText('Map',{exact:true}).click()
  await page.locator('#toast').filter({hasText:'iron island'}).waitFor({state:'attached'})
  assert.deepEqual(errors,[])
- console.log('PASS browser route size, pause, resume and retained selection')
+ console.log('PASS browser wind crane, route size, pause, resume and retained selection')
  return
  }
  if(process.env.RIDGE_CONTROLS){

@@ -3,7 +3,7 @@ import {list,moveKit,runPlant,govern,equip,prepare,use,privateState} from './rul
 import {stages,fabricate,steelCost,projectPlan} from './rules/chips.mjs'
 import {packFleet,packOrbit,readControls,cruiseLimit,packMotion,motionPatch,withDistant} from './rules/snapshot.mjs'
 import {makePatrols,advancePatrols,patrolHit,reroute,contacts,freshYard,describe,commission,advanceYards,aimTarget} from './rules/orbital.mjs'
-import {flow,sailing,order,labor,supplyProject,stopProject,charter,freight,helm,berth,shipment} from './rules/maritime.mjs'
+import {flow,sailing,order,labor,installCrane,supplyProject,stopProject,charter,freight,helm,berth,shipment} from './rules/maritime.mjs'
 import {cutsPier,deckHeight,landing,harborContacts,payloadKg,sinkage} from './rules/harbor.mjs'
 import {parking,bookFerry,recall} from './rules/ferry.mjs'
 import {reaperPlan,cutDeposit,haul,setHauling,loadRover,unloadRover,trailPlan,roverSpec,roverObstacles,driveRover,depot,loadSize} from './rules/rover.mjs'
@@ -322,8 +322,14 @@ function act(p,m){
  if(!c.food)return tell(p,'Catch a fish or forage first')
  c.jobs[0]++;return tell(p,'A survivor joined your crew')}
  if(m.op==='charter')return tell(p,charter(c,islands[arg],islands)||'Cargo route opened')
+ if(m.op==='crane'){
+ const w=c.routes[arg]
+ const error=installCrane(c,w,islands[w?.target],m.plan)
+ if(!error)p.work++
+ return tell(p,error||'Wind crane installed · reinforced hold carries 16')
+ }
  if(m.op==='batch'&&c.routes[arg]){
- if(![1,4,8].includes(m.size))return
+ if(![1,4,8].includes(m.size)&&!(m.size===16&&c.routes[arg].crane))return
  c.routes[arg].batch=m.size
  return tell(p,'Ship up to '+m.size+' per trip')}
  if(m.op==='route'&&c.routes[arg]){let w=c.routes[arg];w.off=!w.off;return}
@@ -773,6 +779,12 @@ function broadcast(){
  const ranking=crews.map(c=>[c.name,c.score,c.leader,c.tech,c.trust])
  const packets=new Map(),rosters=crews.map(c=>members(c.id).map(a=>[a.id,a.name,a.work])),bases=crews.flatMap(w=>w.built)
  const sites=crews.flatMap(c=>c.sites)
+ const cranes=crews.flatMap(c=>c.routes.filter(w=>w.crane).map(w=>({
+ id:c.id+':'+w.id,x:w.end.x,z:w.end.z,target:w.target,
+ swing:w.crane.swing,lift:w.crane.lift,phase:Math.round(w.crane.phase*1000)/1000,
+ hook:w.crane.hook,heading:w.loading?Math.atan2(w.x-w.end.x,w.end.z-w.z):Math.atan2(w.end.x-islands[w.target].x,islands[w.target].z-w.end.z),
+ reach:w.loading?Math.hypot(w.x-w.end.x,w.z-w.end.z):4.5
+ })))
  const rovers=crews.flatMap(c=>c.hulls.filter(b=>b.type===6&&b.driver).map(({driver,design,bins,island,powered,switchOn,auxOn,phase,drumSpeed,drumOn,cut,tools,tilt,lifting,stalled})=>({driver,design,bins,island,powered,switchOn,auxOn,phase,drumSpeed,drumOn,cut,tools,tilt,lifting,stalled})))
  const deckPlans=crews.flatMap(c=>c.hulls.filter(b=>b.atSea).map(b=>({crew:c.id,id:b.id,design:b.design,island:b.island,bins:b.bins,atSea:true})))
  const parked=crews.flatMap(c=>c.hulls.filter(b=>!b.driver&&!b.atSea).map(b=>({...b,crew:c.id})))
@@ -789,7 +801,7 @@ function broadcast(){
  return {id:s.id,node:s.node,state,load:s.load,capacity:s.plan.capacity,left:r.left}
  })
  }))
- const crewView=crews.map(({hands,routes,hulls,...c})=>({...c,belt:belt[c.id],operations:operations[c.id],owned:islands.filter(a=>a.owner===c.id&&a.tier).map(a=>a.id),routes:routes.map(w=>({target:w.target,load:w.load,off:w.off,deliveries:w.deliveries,ferry:w.ferry,batch:w.batch||8,lastRun:w.lastRun,state:shipment(w),kg:payloadKg(w)}))}))
+ const crewView=crews.map(({hands,routes,hulls,...c})=>({...c,belt:belt[c.id],operations:operations[c.id],owned:islands.filter(a=>a.owner===c.id&&a.tier).map(a=>a.id),routes:routes.map(w=>({target:w.target,load:w.load,off:w.off,deliveries:w.deliveries,ferry:w.ferry,batch:w.batch||8,crane:w.crane&&{swing:w.crane.swing,lift:w.crane.lift,capacity:w.crane.capacity,hook:w.crane.hook,cycles:w.crane.cycles},lastRun:w.lastRun,state:shipment(w),kg:payloadKg(w)}))}))
  const serialize=JSON.stringify
  const crewText=crewView.map(v=>serialize(v)),memberText=rosters.map(v=>serialize(v))
  const ranks=serialize(ranking),decks=serialize(deckPlans)
@@ -832,6 +844,7 @@ function broadcast(){
  const shared={
  names:serialize(names),
  rovers:serialize(rovers.filter(b=>players.has(b.driver)&&distance(region,players.get(b.driver))<300)),
+ cranes:serialize(cranes.filter(q=>distance(region,q)<200)),
  sites:serialize(sites.filter(q=>distance(region,q)<180)),
  built:serialize(bases.filter(q=>distance(region,players.get(q.lifted)??q)<200)),
  local:serialize(islands.filter(a=>(a.x-region.x)**2+(a.z-region.z)**2<205**2).map(a=>[a.id,a.ore,a.owner,a.empty]))

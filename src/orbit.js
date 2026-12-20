@@ -764,12 +764,7 @@ function battle(dt){
  }else if(n>=5&&n<=12){
  for(const row of n===12?combinePlan():n===11?tipperPlan():n===10?twinPlan():n===9?reaperPlan():n===8?switchPlan():trailPlan(n-3))put(...row)
  }else if(n===13){
- // The turntable carries the lift bearing, so its axis turns with the base.
- put(0,0,0,5);put(-1,0,0,16);put(1,0,0,16,0,8)
- put(0,1,0,14,4,11,false,['-1,0,0'])
- put(0,2,0,0);put(0,3,0,14,1,10,false,['1,0,0'])
- for(let z=0;z>=-3;z--)put(1,3,z,z===-2?12:0)
- put(1,2,-3,13)
+ for(const row of cranePlan())put(...row)
  }else if(n===3){
  put(0,0,0,5);put(0,1,0,3,4);for(let x=-3;x<=3;x++)put(x,2,0,x===3?13:0)
  }

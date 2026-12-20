@@ -1,5 +1,5 @@
 // Node 22+. Separate disposable server process, actual WebSocket traffic, no browser.
-import {switchPlan} from '../rules/rover.mjs'
+import {cranePlan,switchPlan} from '../rules/rover.mjs'
 import {systemLayout,surfaceSites,advanceSites} from '../rules/surface.mjs'
 import {isOrbitFrame,unpackOrbit,packControls,unpackMotion} from '../rules/snapshot.mjs'
 import {Worker,workerData,parentPort} from 'node:worker_threads'
@@ -270,6 +270,14 @@ try{
  mate.send('haul',{id:routeID,enabled:true})
  await until(()=>truck(pilot)?.hauling,'resume installed controller')
  console.log('PASS synchronized autonomous driving, pause and resume')
+ const rig=cranePlan()
+ rig[5][5]=11
+ pilot.send('crane',{n:0,plan:rig})
+ mate.send('crane',{n:0,plan:rig})
+ await until(()=>[mate,pilot].every(c=>c.snap.crew.routes[0].crane?.capacity===6&&c.snap.cranes.some(k=>k.target===8)),'shared dock installation')
+ mate.send('batch',{n:0,size:4})
+ await until(()=>pilot.snap.crew.routes[0].batch===4,'remote batch change')
+ console.log('PASS two operators share a custom six-crate dock and change its trip limit')
  for(let c of clients)c.send('flight')
  await until(()=>clients.every(c=>c.snap.fleet?.length===2),'joint launch')
  console.log('PASS shared technology, motorboat, active automation and two pilots in orbit')
