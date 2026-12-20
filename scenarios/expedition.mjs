@@ -29,6 +29,7 @@ for(let f of list){
  if(['glide','parachute'].includes(id)){p.mode=3;p.y=20}
  if(['pause','salvage'].includes(id))c.built.push({k:9,x:1,z:2})
  if(id==='partner')p.partner=-1
+ if(id==='market')c.hulls=[{type:1,id:1,x:0,z:24}]
  let before=JSON.stringify(q)
  assert.equal(use(id,q),'',id)
  delete q.locals
@@ -41,7 +42,7 @@ for(let f of list){
  if(id==='sail')assert.equal(moveKit(p,false,55,.05).wind,5)
  if(id==='fins'){p.mode=0;assert.equal(moveKit(p,false,55,.05).speed,9)}
  if(id==='ballot'){govern(c,101,q.crews);assert.equal(c.policy,0)}
- if(id==='market'){let n=c.stock[4];govern(c,51,q.crews);assert.equal(c.stock[4],n+1)}
+ if(id==='market'){govern(c,51,q.crews);assert.equal(c.exchange.phase,'offered');assert.equal(c.exchange.trips,5);assert.deepEqual(c.stock,[90,90,90,90,90])}
  if(id==='alliance')assert.equal(c.gov.federation,1)
  if(id==='resign')assert.equal(c.leader,5)
  if(id==='gift')assert.deepEqual(q.crews[1].known,[1])

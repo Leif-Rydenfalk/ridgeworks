@@ -131,7 +131,7 @@ export function harborContacts(crews,players,nearby,height){
  if(b.type>=4)continue
  const p=players.get(b.driver)
  if(p&&p.hull===b&&!p.kit.anchor)moving.push(p)
- else if(!p&&b.id<0&&!b.off)moving.push({x:b.x,z:b.z,vx:b.vx||0,vz:b.vz||0,mode:1,bearing:b.r,hull:b,yawRate:b.yawRate||0,helmRate:b.helmRate||0,kit:{}})
+ else if(!p&&(b.id<0||b.merchant)&&!b.off)moving.push({x:b.x,z:b.z,vx:b.vx||0,vz:b.vz||0,mode:1,bearing:b.r,hull:b,yawRate:b.yawRate||0,helmRate:b.helmRate||0,kit:{}})
  else fixed.push(hull(b))
  }
  if(!moving.length)return
@@ -158,5 +158,5 @@ export function harborContacts(crews,players,nearby,height){
  }
  if(!changed)break
  }
- for(const p of moving){p.hull.x=p.x;p.hull.z=p.z;if(p.hull.id<0){p.hull.vx=p.vx;p.hull.vz=p.vz;p.hull.yawRate=p.yawRate||0}}
+ for(const p of moving){p.hull.x=p.x;p.hull.z=p.z;if(p.hull.id<0||p.hull.merchant){p.hull.vx=p.vx;p.hull.vz=p.vz;p.hull.yawRate=p.yawRate||0}}
 }

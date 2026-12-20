@@ -1,3 +1,4 @@
+import {advanceTrade,arriveTrade} from './trade.mjs'
 import {cranePlan,craneSpec} from './rover.mjs'
 import {homebound,transferAtPort,recall} from './ferry.mjs'
 import {cutsPier,payloadKg,driftYaw} from './harbor.mjs'
@@ -315,8 +316,10 @@ function depart(w){
  delete w.loading;delete w.dockTime;delete w.back;delete w.out
  w.leg=0
 }
-export function freight(c,dt,islands,height,crews=[c]){
- for(let w of c.routes){
+export function freight(c,dt,islands,height,crews=[c],t=0){
+ advanceTrade(c,islands,t,crews)
+ const merchant=c.exchange?.raft&&c.hulls.find(w=>w.id===c.exchange.raft)
+ for(let w of merchant?[...c.routes,merchant]:c.routes){
  const a=islands[w.target]
  delete w.hold
  const limit=Math.min(w.batch||8,demand(c,w,a,islands))
@@ -344,13 +347,24 @@ export function freight(c,dt,islands,height,crews=[c]){
  else if(w.ferry.to!==c.id){w.ferry.to=c.id;w.ferry.returning=true;delete w.out}
  }
  if(w.loading&&(w.load&&w.load>=limit||a.owner!==c.id))depart(w)
- const home=homebound(w,c)
+ const home=w.merchant?c.exchange.phase!=='outbound':homebound(w,c)
  if(!w.out||!w.back){
  const position={x:w.x,z:w.z}
- w.out=passage(home?w.start:position,w.end,islands)
- w.back=passage(home?position:w.end,w.start,islands);w.leg=0}
+ const waters=w.merchant?islands.map(a=>({...a,radius:a.radius+6})):islands
+ let from=position
+ if(w.merchant){
+ const coast=islands.find(a=>Math.hypot(position.x-a.x,position.z-a.z)<a.radius+10)
+ if(coast){
+ const r=(coast.radius+16)/Math.hypot(position.x-coast.x,position.z-coast.z)
+ from={x:coast.x+(position.x-coast.x)*r,z:coast.z+(position.z-coast.z)*r}
+ }
+ }
+ w.out=passage(home?w.start:from,w.end,waters)
+ w.back=passage(home?from:w.end,w.start,waters);w.leg=0
+ if(from!==position)(home?w.back:w.out).unshift(from)
+ }
  let path=home?w.back:w.out,q=path[w.leg]
- if(a.owner!==c.id&&!home){w.off=true;continue}
+ if(!w.merchant&&a.owner!==c.id&&!home){w.off=true;continue}
  let d=Math.max(.1,Math.hypot(w.x-q.x,w.z-q.z))
  const f=flow(w.x,w.z),dx=(q.x-w.x)/d,dz=(q.z-w.z)/d
  w.speed=Math.max(2,sailing(f,dx,dz))/(1+payloadKg(w)/520)
@@ -395,6 +409,7 @@ export function freight(c,dt,islands,height,crews=[c]){
  w.stuck=w.best=w.vx=w.vz=0
  if(++w.leg<path.length)continue
  w.leg=0
+ if(w.merchant){arriveTrade(c,w,crews,t);continue}
  if(home&&w.load){
  if(w.sailingTime>0&&!w.partialRun)w.lastRun={units:w.load,seconds:Math.max(1,Math.round(w.sailingTime))}
  w.sailingTime=0;delete w.partialRun

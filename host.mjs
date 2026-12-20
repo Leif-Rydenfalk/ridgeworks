@@ -4,6 +4,7 @@ import {programLine} from './rules/production.mjs'
 import {stages,fabricate,steelCost,projectPlan} from './rules/chips.mjs'
 import {packFleet,packOrbit,readControls,cruiseLimit,packMotion,motionPatch,withDistant} from './rules/snapshot.mjs'
 import {makePatrols,advancePatrols,patrolHit,reroute,contacts,freshYard,describe,commission,advanceYards,aimTarget} from './rules/orbital.mjs'
+import {tradeOrder,tradeView} from './rules/trade.mjs'
 import {flow,sailing,order,labor,installCrane,supplyProject,stopProject,charter,freight,helm,berth,shipment,restock} from './rules/maritime.mjs'
 import {cutsPier,deckHeight,landing,harborContacts,payloadKg,sinkage,driftYaw,mass} from './rules/harbor.mjs'
 import {parking,bookFerry,recall} from './rules/ferry.mjs'
@@ -84,6 +85,14 @@ if(save&&existsSync(save)){
  for(let a of d.islands)Object.assign(islands[a.id],a)
 }
 for(let c of crews)prepare(c)
+// Only seed an untouched second beach in the private midgame. It produces
+// timber with the same food, labor and resource rules as a student crew.
+if(personal&&!crews[0].tradeIntroduced){
+ crews[0].tradeIntroduced=true
+ const o=crews[1]
+ if(!o.stock.some(Boolean)&&!o.built.length&&!o.jobs.some(Boolean)&&!o.known.length&&!o.food&&!o.robots&&!o.treaties.length&&!o.sites.length&&!o.hulls?.length)
+ Object.assign(o,{woodCamp:true,jobs:[2,1,0,0],food:8})
+}
 if(personal&&!crews[0].shipyard){
  let c=crews[0];c.shipyard=true;c.mill.coal+=16;c.mill.steel+=8
  for(let [k,x,z] of [[23,-7,-163],[24,6,-164],[14,12,-145],[12,-12,-144],[16,-11,-148],[17,11,-151]]){
@@ -188,6 +197,7 @@ function resume(key){
  if(previous)peers.get(previous.id).close(4001,'Opened in another tab')
  const record=profiles.get(key)
  const p=player(record?.stats.crew??0)
+ p.tradeIdentity=key||randomBytes(16).toString('hex')
  if(key&&(record||profiles.size<profileLimit)){
  p.profile=key
  activeProfiles.set(key,p)
@@ -240,7 +250,7 @@ function act(p,m){
  }
  if(m.op==='name'){p.name=String(m.name).replace(/[^ a-z0-9_-]/gi,'').trim().slice(0,18)||p.name;return}
  if(m.op==='vote'){if(players.get(arg)?.crew===c.id)c.votes[p.id]=arg;elect(c);return}
- if(m.op==='join'&&crews[arg]&&arg!==p.crew){let old=p.crew;p.crew=arg;p.work=0;equip(p);delete crews[old].votes[p.id];elect(crews[old]);spawn(p);elect(crews[arg]);return}
+ if(m.op==='join'&&crews[arg]&&arg!==p.crew){let old=p.crew;p.crew=arg;delete crews[arg].woodCamp;p.work=0;equip(p);delete crews[old].votes[p.id];elect(crews[old]);spawn(p);elect(crews[arg]);return}
  if(m.op==='home'){if(p.homeAt>t)return tell(p,'Rescue cooldown');let hp=p.hp,h=p.hunger;spawn(p);p.hp=hp;p.hunger=h;p.homeAt=t+60;return}
  if(m.op==='orbit'){if(c.tech<5)return tell(p,'Research rockets first');if(p.mode)return tell(p,'Exit before boarding the rocket');return act(p,{op:'vehicle',n:5,walk:true})}
  if(m.op==='ferry'){
@@ -406,7 +416,7 @@ function act(p,m){
  park(p,floor);seatsChanged=true;p.x=foot.x;p.y=foot.y;p.z=foot.z
  return}
  if(p.approach&&!m.id&&!m.walk){p.approach=null;return tell(p,'Walk cancelled')}
- const b=[...c.hulls,...c.routes.filter(w=>w.id===m.id)].filter(h=>!h.driver&&h.transfer==null&&!h.ferry&&(m.id||m.walk||Math.abs(h.y-p.y)<=2.2)&&(!m.id||h.id===m.id)&&(arg<0||arg===h.type)).sort((u,v)=>distance(u,p)-distance(v,p))[0]
+ const b=[...c.hulls,...c.routes.filter(w=>w.id===m.id)].filter(h=>!h.driver&&!h.merchant&&h.transfer==null&&!h.ferry&&(m.id||m.walk||Math.abs(h.y-p.y)<=2.2)&&(!m.id||h.id===m.id)&&(arg<0||arg===h.type)).sort((u,v)=>distance(u,p)-distance(v,p))[0]
  if(!b)return tell(p,'No free vehicle · craft one with R')
  p.approach=null
  if(board(p,b))seatsChanged=true
@@ -426,14 +436,12 @@ function act(p,m){
  if(m.op==='policy'&&[0,1,2].includes(arg))c.policy=arg
  if(m.op==='treaty'&&crews[arg]&&arg!==c.id){
  let other=crews[arg]
+ if(m.establish!==undefined&&m.establish===c.treaties.includes(arg))return
  if(c.treaties.includes(arg)){c.treaties=c.treaties.filter(i=>i!==arg);other.treaties=other.treaties.filter(i=>i!==c.id)}
  else if(c.offers.includes(arg)||!other.leader&&c.trust>=60){c.treaties.push(arg);other.treaties.push(c.id);c.offers=c.offers.filter(i=>i!==arg);other.offers=other.offers.filter(i=>i!==c.id)}
  else if(!other.offers.includes(c.id))other.offers.push(c.id)
  }
- if(m.op==='trade'&&c.treaties.includes(arg)&&c.stock[0]>=3){
- let other=crews[arg];if(c.gov.embargo[arg]||other.gov.embargo[c.id])return tell(p,'Embargo active');let i=other.stock.findLastIndex((n,i)=>i>0&&n>=2)
- if(i>0){c.stock[0]-=3;other.stock[0]+=3;c.stock[i]+=2;other.stock[i]-=2}
- else tell(p,'Partner has no spare ore')}
+ if(m.op==='trade'&&crews[arg])return tell(p,tradeOrder(c,m,crews,islands,t,p.tradeIdentity)||'Trade updated')
 }
 function queueTech(c,tier){
  const home=islands[c.id],cost=recipes[tier-1],steel=steelCost[tier]
@@ -505,7 +513,7 @@ function spaceBattle(dt){
  advanceYards(yards,crews,targetsForFleet,t,dt,targets.length?patrols:[])
 }
 function step(dt){
- let old=t;t+=dt;advanceSites(sitesOnPlanets,worlds,t);spaceBattle(dt);for(let c of crews){if(c.routes.length)freight(c,dt,islands,beachHeight,crews);if(c.hands.length||c.jobs[0]+c.jobs[2]+c.robots)labor(c,dt,t,islands,gatherAt,beachHeight,crews)
+ let old=t;t+=dt;advanceSites(sitesOnPlanets,worlds,t);spaceBattle(dt);for(let c of crews){if(c.routes.length||c.exchange&&!c.exchange.closed)freight(c,dt,islands,beachHeight,crews,t);if(c.hands.length||c.jobs[0]+c.jobs[2]+c.robots)labor(c,dt,t,islands,gatherAt,beachHeight,crews)
  if(c.autoBuild&&Math.floor(t)!==Math.floor(old))dispatch(c)
  }if(Math.floor(t/6)!==Math.floor(old/6))economy()
  for(let p of players.values()){
@@ -518,7 +526,7 @@ function step(dt){
  const range=distance(p,b)
  if(range<p.bestRange-.5){p.bestRange=range;p.until=t+12}
  if(f||side||p.mode||!c.hulls.includes(b)&&!c.routes.includes(b))p.approach=null
- else if(b.transfer!=null||b.ferry){p.approach=null;tell(p,'Vehicle reserved for a crossing')}
+ else if(b.transfer!=null||b.ferry||b.merchant){p.approach=null;tell(p,'Vehicle reserved for a crossing')}
  else if(b.driver||t>p.until){tell(p,b.driver?'Seat taken':'Cannot catch this vehicle');p.approach=null}
  else if(board(p,b)){seatsChanged=true;p.approach=null}
  else{f=1;heading=Math.atan2(b.x-p.x,p.z-b.z)}
@@ -714,6 +722,8 @@ function actorSample(region){
  for(let i=0;i<c.hands.length;i++){
  const w=c.hands[i]
  if(distance(region,w)<165)workers.push({id:c.id+'-'+i,x:w.x,y:w.y,z:w.z,r:w.r,load:w.load,boat:w.boat,bot:w.bot})}
+ for(const w of c.hulls)if(w.merchant&&distance(region,w)<215)
+ ships.push({x:w.x,z:w.z,r:w.r,load:w.load,draft:sinkage(w),id:w.id,crew:c.id,type:1,reserved:true,merchant:true})
  for(const w of c.routes)if(!w.driver&&distance(region,w)<215)
  ships.push({x:w.x,z:w.z,r:w.r,load:w.load,draft:sinkage(w),id:w.id,crew:c.id,type:1,reserved:!!w.ferry,deck:w.ferry?.aboard?w.ferry.id:0})
  }
@@ -802,7 +812,7 @@ function broadcast(){
  })))
  const rovers=crews.flatMap(c=>c.hulls.filter(b=>b.type===6&&b.driver).map(({driver,design,bins,island,powered,switchOn,auxOn,phase,drumSpeed,drumOn,cut,tools,tilt,lifting,stalled})=>({driver,design,bins,island,powered,switchOn,auxOn,phase,drumSpeed,drumOn,cut,tools,tilt,lifting,stalled})))
  const deckPlans=crews.flatMap(c=>c.hulls.filter(b=>b.atSea).map(b=>({crew:c.id,id:b.id,design:b.design,island:b.island,bins:b.bins,atSea:true})))
- const parked=crews.flatMap(c=>c.hulls.filter(b=>!b.driver&&!b.atSea).map(b=>({...b,crew:c.id})))
+ const parked=crews.flatMap(c=>c.hulls.filter(b=>!b.driver&&!b.atSea&&!b.merchant).map(b=>({...b,crew:c.id})))
  const operations=crews.map(()=>[])
  for(const [i,r] of sitesOnPlanets.entries())if(r.owner>=0){
  const cargo=yards[r.owner].ships.filter(q=>q.node===rocks.length+i&&q.role==='cargo')
@@ -816,7 +826,7 @@ function broadcast(){
  return {id:s.id,node:s.node,state,load:s.load,capacity:s.plan.capacity,left:r.left}
  })
  }))
- const crewView=crews.map(({hands,routes,hulls,...c})=>({...c,belt:belt[c.id],operations:operations[c.id],owned:islands.filter(a=>a.owner===c.id&&a.tier).map(a=>a.id),routes:routes.map(w=>({target:w.target,targetStock:w.targetStock,reserve:w.reserve,revision:w.revision,load:w.load,off:w.off,deliveries:w.deliveries,ferry:w.ferry,batch:w.batch||8,crane:w.crane&&{swing:w.crane.swing,lift:w.crane.lift,capacity:w.crane.capacity,hook:w.crane.hook,cycles:w.crane.cycles},lastRun:w.lastRun,state:shipment(w),kg:payloadKg(w)}))}))
+ const crewView=crews.map(({hands,routes,hulls,exchange,...c})=>({...c,trade:tradeView(crews[c.id],crews,islands),belt:belt[c.id],operations:operations[c.id],owned:islands.filter(a=>a.owner===c.id&&a.tier).map(a=>a.id),routes:routes.map(w=>({target:w.target,targetStock:w.targetStock,reserve:w.reserve,revision:w.revision,load:w.load,off:w.off,deliveries:w.deliveries,ferry:w.ferry,batch:w.batch||8,crane:w.crane&&{swing:w.crane.swing,lift:w.crane.lift,capacity:w.crane.capacity,hook:w.crane.hook,cycles:w.crane.cycles},lastRun:w.lastRun,state:shipment(w),kg:payloadKg(w)}))}))
  const serialize=JSON.stringify
  const crewText=crewView.map(v=>serialize(v)),memberText=rosters.map(v=>serialize(v))
  const ranks=serialize(ranking),decks=serialize(deckPlans)

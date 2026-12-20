@@ -99,6 +99,14 @@ To keep six iron available for boats, select Blast furnace. Set A to steel below
 
 OR allows either signal. XOR requires exactly one. Latch starts on A and stops on B, with B taking priority. Try A below four steel and B at least twelve steel. The furnace stays on between these limits until it reaches twelve. The latch survives restarts and resets when you edit the rule. The battery sensor reads stored power before the production turn. Ashore, aboard and on hook sum cargo across the crew's sailing routes.
 
+### Trade between tribes
+
+Open **Tab → Trade by sail** or **Build → Cargo routes → Trade by sail**. Agree on a treaty and leave a sailing raft near your home beach. The elected leader offers one, three or five voyages of up to eight goods each way. Choose wood, iron, copper, titanium or crystal. Another player leads the receiving crew and can accept or decline. In private midgame an untouched Tide beach starts with woodcutters and a farmer. They can trade up to three wood for two ore from their actual harvest. Joining Tide transfers control to the player.
+
+Each trip reserves both lots. The raft sails with the exports while payment waits ashore. The partner gets the goods on arrival. The raft brings payment home and becomes available again. A mint dot marks a nearby trading raft on the T chart. If a crew uses the raft or spends the stock before the next departure, the agreement waits.
+
+Either leader can stop the agreement. Before exchange, the partner gets their reserved goods back and the boat returns with its original load. After exchange, the boat finishes delivering payment. An embargo or a broken treaty has the same effect. Tools → Diplomacy → Automate barter proposes five shipments of two wood for one iron.
+
 ### Replenishment by sail
 
 After Workshop research the elected leader can set limits per boat in Build → Cargo routes. For example, set the iron route to 32 at home and keep 4 ashore. Ships count iron on other boats and hooks before loading. They sail with partial loads when needed and resume when the furnace uses iron. A zero target allows continuous shipping. A zero reserve releases every crate.

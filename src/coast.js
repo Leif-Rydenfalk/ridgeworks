@@ -494,6 +494,17 @@ const clouds=group(s),heavens=group(s)
  #logic #lineStatus,#logic #machineState{font-size:13px;margin:9px 0;color:#b7d4ce}
  #lineList button{color:#9de8d2}
  @media(max-width:520px){#menu[data-page=lines]{padding:12px}#logic{padding:10px}#logic .sense{grid-template-columns:14px 1fr 44px 55px 64px;gap:4px}#logic output{font-size:14px}#menu #logic button{padding:6px;font-size:15px}#logic select{font-size:14px}}
+ #menu[data-page=trade]{width:min(520px,94vw)}
+ #barter form,#barter article{border:1px solid #518581;border-radius:12px;padding:14px;margin-top:12px;background:#183638}
+ #barter article strong{font:21px C;color:#ffcf71}#barter article span{color:#80e6cb;display:block;margin:6px 0}
+ #barter progress{width:100%;display:block;accent-color:#7ce7c5;height:9px;margin:10px 0}
+ #barter label{display:flex;align-items:center;gap:8px;color:#e4f6f3;font:18px C}
+ #barter label select,#menu #barter input{border:1px solid #628682;color:white;background:#112728;font:17px C;border-radius:6px;padding:7px}
+ #barter select{margin-left:auto;min-width:110px;text-transform:capitalize}
+ #menu #barter input{width:65px}
+ #barter .goods{display:grid;gap:6px;padding:12px 0;border-block:1px solid #3a585a;margin:12px 0}
+ #barter form button{background:#ffca6c;color:#112728;width:100%;justify-content:center;margin:8px 0 0}
+ #barter form button:disabled{opacity:.5}
  #menu[data-page=routes]{width:min(540px,94vw)}
  .voyage{background:#214044;border:1px solid #4c7375;border-radius:12px;padding:12px 14px;margin:10px 0}
  .voyage strong{font:22px C;text-transform:capitalize}
@@ -621,6 +632,7 @@ const clouds=group(s),heavens=group(s)
  lines.push('T chart · P autopilot · J '+(k.anchor?'weigh':'drop')+' anchor')
  }
  if(c.built.some(b=>b.lifted===id))lines.push('Carrying a machine · U to place')
+ if(c.trade?.deals.some(d=>d.to===c.id&&d.phase==='offered'))lines.push('Trade offer · Tab → Trade by sail')
  if(c.sites.length)lines.push('Crew · '+c.sites.length+' projects · '+Math.round(c.sites[0].progress*100)+'%')
  if(c.harvests.length)lines.push('Crew · '+c.harvests.length+' gathering orders')
  if(k.compass)lines.push('Looking '+angle(yaw))
@@ -652,7 +664,7 @@ const clouds=group(s),heavens=group(s)
  pen.moveTo(120+pos.x*.15,120+pos.z*.15)
  for(let q of e.course)pen.lineTo(120+q.x*.15,120+q.z*.15)
  pen.stroke()}
- for(let r of snap.ships)circle(r,2,'#f8af57')
+ for(let r of snap.ships)circle(r,r.merchant?3:2,r.merchant?'#74ffcf':'#f8af57')
  for(let a of world.islands)circle(a,a.radius*.15,['#b7cb70','#94aebb','#ec9751','#9985c4','#7cece7'][a.tier])
  if(e.pin)circle(e.pin,5,'#fbbc35')
  for(let p of snap.people)circle({x:p[3],z:p[5]},2,'#6de7ac')
@@ -912,10 +924,80 @@ const clouds=group(s),heavens=group(s)
  el.refreshLines=update
  load()
  }
+ function tradePanel(el){
+ const c=snap.crew
+ const panel=document.createElement('section')
+ panel.id='barter'
+ panel.innerHTML='<h2>Trade by sail</h2><p>Offer goods to another tribe. Your raft carries the exports out, then brings the payment home.</p><div id="agreements"></div><form><label>Partner<select id="ally"></select></label><p id="terms"></p><div class="goods"></div><label>Voyages<select id="trips"><option>1</option><option>3</option><option>5</option></select></label><p id="tradeHelp"></p><button>Send offer</button></form>'
+ el.append(panel)
+ const partner=$('ally'),form=panel.querySelector('form'),submit=form.querySelector('button')
+ for(const [i,[name]] of snap.ranking.entries())if(i!==c.id)partner.add(new Option(name,i))
+ if(c.trade.woodCamp!=null&&c.id!==c.trade.woodCamp)partner.value=c.trade.woodCamp
+ else if(c.treaties.length)partner.value=c.treaties[0]
+ const [give,want]=['Send','Receive'].map((text,i)=>{
+ const label=document.createElement('label')
+ label.textContent=text
+ const select=document.createElement('select'),qty=document.createElement('input')
+ world.resources.forEach((name,j)=>select.add(new Option(name,j)))
+ select.value=i?0:1;select.setAttribute('aria-label',text+' goods')
+ qty.type='number';qty.min=1;qty.max=8;qty.required=true;qty.value=i?3:2;qty.setAttribute('aria-label',text+' units')
+ label.append(select,qty);panel.querySelector('.goods').append(label)
+ return {select,qty}
+ })
+ const values=()=>({n:+partner.value,give:+give.select.value,want:+want.select.value,send:give.qty.valueAsNumber,take:want.qty.valueAsNumber,trips:+$('trips').value})
+ let prior
+ function update(){
+ const crew=snap.crew,trade=crew.trade,leader=crew.leader===id
+ const m=values(),ally=crew.treaties.includes(m.n),camp=trade.woodCamp===m.n
+ const outgoing=trade.deals.some(d=>d.from===crew.id&&!d.closed)
+ form.hidden=outgoing
+ const help=!leader?'Only the elected leader can make offers.':!ally?crew.offers.includes(m.n)?'They offered a treaty. Accept it to trade.':'Agree on a treaty first.':trade.blocked.includes(m.n)?'Embargo active.':outgoing?'Finish or withdraw your current offer.':!trade.ready?'Build a sailing raft and park it near your home beach.':!form.checkValidity()?'Choose 1–8 units per shipment.':m.give===m.want?'Choose two different goods.':crew.stock[m.give]<m.send?'Gather the first shipment.':camp&&(m.want!==0||m.send*3<m.take*2)?'Tide pays up to 3 wood for every 2 ore.':''
+ $('terms').textContent=camp?'Tide’s woodcutters offer up to 3 wood for 2 ore. They can accept while you play alone.':'Both leaders must agree. Each voyage reserves stock on both shores.'
+ $('tradeHelp').textContent=help||'Total for '+m.trips+(m.trips===1?' voyage':' voyages')+' · Send '+m.send*m.trips+' '+world.resources[m.give]+' for '+m.take*m.trips+' '+world.resources[m.want]
+ submit.textContent=!ally?(crew.offers.includes(m.n)?'Accept treaty':'Offer treaty'):'Send offer'
+ submit.disabled=!leader||ally&&!!help
+ const key=JSON.stringify([leader,trade.deals.map(({meters,...d})=>d)])
+ const list=$('agreements')
+ if(prior!==key){
+ prior=key;list.replaceChildren()
+ for(const d of trade.deals){
+ const card=document.createElement('article'),title=document.createElement('strong'),detail=document.createElement('p'),state=document.createElement('span')
+ card.dataset.from=d.from
+ const ours=d.from===crew.id
+ title.textContent=snap.ranking[d.from][0]+' → '+snap.ranking[d.to][0]
+ detail.textContent=d.send+' '+world.resources[d.give]+' for '+d.take+' '+world.resources[d.want]+' · '+d.done+'/'+d.trips+' delivered'
+ const progress=document.createElement('progress')
+ progress.max=d.trips;progress.value=d.done;progress.setAttribute('aria-label','Voyages completed')
+ card.append(title,detail,progress,state);list.append(card)
+ if(d.closed||!leader)continue
+ function action(label,action){
+ const b=document.createElement('button');b.textContent=label;b.onclick=()=>send('trade',{action,n:d.from,id:d.id});card.append(b)
+ }
+ if(!ours&&d.phase==='offered')action('Accept offer','accept')
+ if(!d.stop&&d.phase!=='recalled'&&(d.phase!=='returning'||d.done+1<d.trips))
+ action(d.phase==='offered'?(ours?'Withdraw':'Decline'):d.phase==='outbound'?'Recall raft':'Stop repeats','stop')
+ }
+ }
+ for(const [i,d] of trade.deals.entries()){
+ const phase={offered:'Awaiting approval',waiting:d.wait||'Next voyage queued',outbound:'Exports sailing',returning:'Payment sailing home',recalled:'Returning unsold goods',complete:'Delivered',cancelled:'Cancelled',stopped:'Stopped'}[d.phase]
+ list.children[i].querySelector('span').textContent=phase+(d.meters!=null?' · '+d.meters+' m to port':'')+(d.stop?' · final trip':'')+(d.last?' · last trip '+d.last+' s':'')
+ }
+ }
+ form.oninput=update
+ form.onsubmit=e=>{
+ e.preventDefault()
+ const m=values()
+ if(!submit.disabled){
+ if(!snap.crew.treaties.includes(m.n))send('treaty',{n:m.n,establish:true})
+ else send('trade',{...m,action:'offer'})
+ }
+ }
+ el.refreshTrade=update;update()
+ }
  function openPanel(which){
  dockView=null
  if(which)placement=null
- release();if(which)document.exitPointerLock?.();freeLook=false;dialog=which;let el=$('menu');el.refreshBuild=null;el.refreshHauling=null;el.refreshLines=null;el.refreshFerries=null;el.hidden=!which;el.dataset.page=which
+ release();if(which)document.exitPointerLock?.();freeLook=false;dialog=which;let el=$('menu');el.refreshTrade=null;el.refreshBuild=null;el.refreshHauling=null;el.refreshLines=null;el.refreshFerries=null;el.hidden=!which;el.dataset.page=which
  if(!which){focusGame();return}
  el.innerHTML='<b>RIDGEWORKS  /  '+which.toUpperCase()+'</b>'
  function btn(name,fn){let b=document.createElement('button');b.textContent=name;b.onclick=fn;el.append(b)}
@@ -923,6 +1005,7 @@ const clouds=group(s),heavens=group(s)
  btn('Return · Esc',()=>openPanel(''))
  if(['tools','build'].includes(which)&&!snap)return line('Waiting for the server…')
  if(which==='lines'){lineEditor(el);return}
+ if(which==='trade'){tradePanel(el);return}
  if(which==='tools'){toolMenu(btn,line,el);return}
  function ferryPanel(){
  const panel=document.createElement('section');el.append(panel)
@@ -1065,6 +1148,7 @@ const clouds=group(s),heavens=group(s)
  btn('Machines and marine generators',()=>{tab='Marine power';openPanel('tools')})
  return}
  if(which==='routes'){
+ btn('Trade by sail',()=>openPanel('trade'))
  let c=snap.crew
  if(c.known.includes(1)){
  line('Sailing routes','h2')
@@ -1187,6 +1271,7 @@ const clouds=group(s),heavens=group(s)
  if(!snap)return
  let c=snap.crew,l=c.leader===id
  line(c.name+' · '+snap.members.length+(snap.members.length===1?' member':' members'),'h2')
+ btn('Trade by sail',()=>openPanel('trade'))
  let input=document.createElement('input');input.value=me[1];input.maxLength=18;el.append(input)
  btn('Set name',()=>{send('name',{name:input.value});openPanel('')})
  if(!world.personal)line(world.saved?'Progress saves in this browser for up to 30 days. Use a separate browser profile for each student.':'Guest session · only shared progress will be saved.')
@@ -1210,8 +1295,8 @@ const clouds=group(s),heavens=group(s)
  line(name+' · '+world.tech[tech]+' · '+score+' influence · '+trust+'% trust')
  if(i!==c.id){btn('Join',()=>{send('join',{n:i});openPanel('')})
  if(l){let allied=c.treaties.includes(i)
- btn(allied?'End treaty':c.offers.includes(i)?'Accept treaty':'Offer treaty',()=>{send('treaty',{n:i});openPanel('')})
- if(allied)btn('Trade 3 wood for 2 ore',()=>{send('trade',{n:i});openPanel('')})}}
+ btn(allied?'End treaty':c.offers.includes(i)?'Accept treaty':'Offer treaty',()=>{send('treaty',{n:i,establish:!allied});openPanel('')})
+ if(allied)btn('Trade with '+name,()=>{openPanel('trade');$('ally').value=i;el.refreshTrade()})}}
  }
  }
  $('council').onclick=()=>openPanel('tribe');$('sc').onclick=()=>openPanel('scenarios')
@@ -1287,6 +1372,7 @@ const clouds=group(s),heavens=group(s)
  if(d.notice)return toast(d.notice)
  if(d.launch){goScenario('launch');return}
  const before=me?.[7],priorCrew=snap?.crew,priorParked=snap?.parked;snap=d;snapshotAt=performance.now();me=d.people.find(p=>p[0]===id);if(!me)return
+ if(dialog==='trade'&&priorCrew!==snap.crew)$('menu').refreshTrade?.()
  if(dialog==='build'&&priorCrew!==snap.crew)$('menu').refreshBuild?.()
  if(dialog==='routes'&&(priorCrew!==snap.crew||priorParked!==snap.parked))$('menu').refreshFerries?.()
  if(dialog==='lines'&&priorCrew!==snap.crew)$('menu').refreshLines?.()
@@ -1348,7 +1434,7 @@ const clouds=group(s),heavens=group(s)
  }
  if(now>nextAction){nextAction=now+90
  if(keys.has('e')&&(me[7]===5||!me[7]&&!clickMine()))send('gather');if(me[7]<3&&keys.has(' '))send('shoot')}
- const editor=dialog==='routes'||dialog==='lines'||dialog==='build'
+ const editor=dialog==='trade'||dialog==='routes'||dialog==='lines'||dialog==='build'
  if(editor&&painted&&now<=lastUI)return
  const sample=historyBuffer.sample(now),people=snap.people.map(sample)
  const rider=sample(me)

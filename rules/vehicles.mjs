@@ -20,7 +20,7 @@ export function launchHull(c,type,home,height,crews=[c]){
  }
 }
 export function board(p,b){
- if(b.transfer!=null||b.ferry||p.mode||b.driver||Math.hypot(b.x-p.x,b.z-p.z)>(b.type===4?5.5:reach)||Math.abs(b.y-p.y)>2.2)return false
+ if(b.merchant||b.transfer!=null||b.ferry||p.mode||b.driver||Math.hypot(b.x-p.x,b.z-p.z)>(b.type===4?5.5:reach)||Math.abs(b.y-p.y)>2.2)return false
  if(b.hauling){b.hauling=false;b.job='Parked'}
  if(b.id<0){b.partialRun=true;delete b.loading;delete b.dockTime}
  b.driver=p.id

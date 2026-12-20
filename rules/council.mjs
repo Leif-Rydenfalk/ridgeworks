@@ -1,3 +1,4 @@
+import {offerTrade} from './trade.mjs'
 // Delegation, public finance and inter-tribal relations.
 export function council(add){
  function law(id,name,desc,fn){
@@ -55,8 +56,9 @@ export function council(add){
  o.known.push(n);o.tech=Math.max(n,o.tech)})
  diplomacy('embargo','Impose embargo','Block exchange with one tribe until the embargo is lifted.',({c},o)=>{
  c.gov.embargo[o.id]=!c.gov.embargo[o.id]})
- diplomacy('market','Automate barter','Every 30 seconds offer two wood for one surplus ore from this ally.',({c},o)=>{
- if(!c.treaties.includes(o.id))return 'Treaty required';c.gov.market=c.gov.market===o.id?-1:o.id})
+ diplomacy('market','Automate barter','Propose five voyages of two wood for one iron. Use Trade in the tribe menu to change terms or stop.',({c,islands,t,p},o)=>{
+ if(c.exchange&&!c.exchange.closed)return 'Manage the current offer in Tribe → Trade'
+ return offerTrade(c,o,{give:0,want:1,send:2,take:1,trips:5},islands,t,p.tradeIdentity)})
  diplomacy('cession','Cede outpost','Give an ally ownership of the outpost where you stand.',({c,a},o)=>{
  if(!c.treaties.includes(o.id)||a.owner!==c.id||!a.tier)return 'Requires a controlled outpost and treaty'
  a.owner=o.id})
@@ -74,10 +76,7 @@ export function govern(c,t,crews){
  g.ballot=null}
  if(g.wages&&c.stock[1]>0){c.stock[1]--;c.trust=Math.min(100,c.trust+4)}
  if(g.ration)c.trust=Math.max(0,c.trust-3)
- let o=crews[g.market]
- if(o&&c.treaties.includes(o.id)&&!g.embargo[o.id]&&!o.gov.embargo[c.id]&&c.stock[0]>=2&&t>=g.nextTrade){
- let i=o.stock.findLastIndex((x,j)=>x>=5&&j>0)
- if(i>0){c.stock[0]-=2;o.stock[0]+=2;c.stock[i]++;o.stock[i]--;g.nextTrade=t+30}}
+ if(!c.exchange||c.exchange.closed)g.market=-1
  if(!c.treaties.includes(g.federation))g.federation=-1
 }
 

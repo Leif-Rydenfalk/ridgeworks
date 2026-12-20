@@ -9,7 +9,7 @@ const host=fork(resolve('host.mjs'),[],{cwd:dir,env:{...process.env,RIDGE_SCENAR
 async function main(){
  const [{port}]=await once(host,'message')
  const browser=await chromium.launch({executablePath:process.env.CHROME||'/usr/bin/google-chrome',args:['--enable-unsafe-swiftshader']})
- const page=await browser.newPage({deviceScaleFactor:process.env.RIDGE_PATROL||process.env.RIDGE_SAMPLE||process.env.RIDGE_SORTIE ? .48 : process.env.RIDGE_CHASSIS||process.env.RIDGE_BELT||process.env.RIDGE_FREIGHT ? .55 : process.env.RIDGE_LINES||process.env.RIDGE_STOCK||process.env.RIDGE_HELM ? .6 : 1,viewport:{width:1152,height:720}})
+ const page=await browser.newPage({deviceScaleFactor:process.env.RIDGE_PATROL||process.env.RIDGE_SAMPLE||process.env.RIDGE_SORTIE ? .48 : process.env.RIDGE_CHASSIS||process.env.RIDGE_BELT||process.env.RIDGE_FREIGHT ? .55 : process.env.RIDGE_LINES||process.env.RIDGE_STOCK||process.env.RIDGE_TRADE||process.env.RIDGE_HELM ? .6 : 1,viewport:{width:1152,height:720}})
  const errors=[]
  page.on('pageerror',e=>{console.error(e);errors.push(e.message)})
  const shot=name=>page.screenshot({path:join(dir,name+'.jpg'),quality:80})
@@ -200,6 +200,25 @@ async function main(){
  await page.locator('#lineStatus').filter({hasText:'No rule installed'}).waitFor()
  assert.deepEqual(errors,[])
  console.log('PASS browser factory preview, furnace hold, retained rule, latch and removal')
+ return
+ }
+ if(process.env.RIDGE_TRADE){
+ page.setDefaultTimeout(100000)
+ await page.goto('http://127.0.0.1:'+port)
+ await page.locator('#info').filter({hasText:'Board Motorboat'}).waitFor()
+ await press('Tab');await page.getByRole('button',{name:'Trade by sail',exact:true}).click()
+ await page.locator('#trips').selectOption('3')
+ await page.getByRole('button',{name:'Offer treaty',exact:true}).click()
+ await page.getByRole('button',{name:'Send offer',exact:true}).click()
+ const receipt=page.locator('#agreements article')
+ await receipt.filter({hasText:'Exports sailing'}).waitFor()
+ await shot('barter')
+ await receipt.filter({hasText:'1/3 delivered'}).waitFor()
+ await shot('payment')
+ await receipt.getByRole('button',{name:/Recall raft|Stop repeats/}).click()
+ await receipt.filter({hasText:/Returning unsold|Cancelled|Stopped|final trip/}).waitFor()
+ assert.deepEqual(errors,[])
+ console.log('PASS browser treaty, three-voyage terms, physical payment and stop')
  return
  }
  if(process.env.RIDGE_HELM){
