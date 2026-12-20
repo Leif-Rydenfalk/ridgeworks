@@ -1285,6 +1285,11 @@ const clouds=group(s),heavens=group(s)
  toast('Pass between the flags to start · circle clockwise')
  }
  trialButton.onclick=()=>{buoyRun();focusGame()}
+ // On slow renderers a single ocean frame can monopolize the UI thread.
+ // Keep snapshots, controls and HUD live while editing over a still view.
+ let painted=false
+ addEventListener('resize',()=>{painted=false})
+ canvas.addEventListener('webglcontextrestored',()=>{painted=false})
  function drawFrame(now){
  requestAnimationFrame(drawFrame)
  if(!snap||!me||document.hidden)return
@@ -1298,6 +1303,8 @@ const clouds=group(s),heavens=group(s)
  }
  if(now>nextAction){nextAction=now+90
  if(keys.has('e')&&(me[7]===5||!me[7]&&!clickMine()))send('gather');if(me[7]<3&&keys.has(' '))send('shoot')}
+ const editor=dialog==='routes'||dialog==='lines'||dialog==='build'
+ if(editor&&painted&&now<=lastUI)return
  const sample=historyBuffer.sample(now),people=snap.people.map(sample)
  const rider=sample(me)
  let [,,crew,x,y,z,,mode,hp,hunger]=rider,c=snap.crew
@@ -1510,7 +1517,10 @@ if(!mode&&hovered)$('info').textContent=hovered.range>(extra.kit.lens?20:12)?'Ap
  const trip=c.routes.find(r=>r.target===dock.target)
  $('info').textContent='Wind crane #'+dock.target+' · '+(trip?.state||'Idle')+' · '+(trip?.load||0)+' aboard · Esc to return'
  }
+ if(!editor||!painted){
  renderer.render(s,cam)
+ painted=true
+ }
  }
  requestAnimationFrame(drawFrame)
  if(scenario==='sea-test'){
