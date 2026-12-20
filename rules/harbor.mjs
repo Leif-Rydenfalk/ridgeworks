@@ -51,11 +51,30 @@ export function landing(p,crews,ground){
 }
 
 // Cargo and a lashed-down rover displace water even under automatic control.
+// Bit positions are saved with the hull. Parts can be salvaged for their timber.
+export const rigParts=[
+ {bit:1,label:'Wing sail',wood:3,kg:20,help:'Catch more wind. Expect more heel in a crosswind.'},
+ {bit:2,label:'Centerboard',wood:2,kg:32,help:'Grip the water to cut sideways slip. Needs deeper water.'},
+ {bit:4,label:'Long rudder',wood:2,kg:12,help:'Turn tighter at speed. Adds drag on straight runs.'}
+]
+export const rigWeight=bits=>rigParts.reduce((kg,r)=>kg+((bits&r.bit)?r.kg:0),0)
+export const rudderGain=b=>b?.rig&4?1.45:1
+export function refit(p,c,id,before,bit){
+ const b=p.hull,part=rigParts.find(r=>r.bit===bit)
+ if(!part||p.mode!==1||!b||b.id!==id||id<1||b.type!==1||b.driver!==p.id||!c.hulls.includes(b))return 'Take the helm of your sailing raft'
+ if(!p.kit.anchor)return 'Drop anchor before working on the raft'
+ if((b.rig||0)!==before)return 'Rig changed · check the fitted parts'
+ const remove=!!(before&bit)
+ if(!remove&&c.stock[0]<part.wood)return 'Need '+part.wood+' wood'
+ c.stock[0]+=remove?part.wood:-part.wood
+ b.rig=before^bit
+ return part.label+(remove?' salvaged':' fitted')
+}
 export function payloadKg(b){
- return (b?.passenger?65:0)+(b?.load||0)*24+(b?.ferry?.aboard?b.ferry.mass||0:0)
+ return (b?.rig?rigWeight(b.rig):0)+(b?.passenger?65:0)+(b?.load||0)*24+(b?.ferry?.aboard?b.ferry.mass||0:0)
 }
 export function sinkage(b,ballast=false){
- return Math.min(.26,((ballast?180:0)+payloadKg(b))*.14/180)
+ return (b?.rig&2?.09:0)+Math.min(.26,((ballast?180:0)+payloadKg(b))*.14/180)
 }
 function shoreline(a,island,height,extraDraft){
  if((a.x-island.x)**2+(a.z-island.z)**2>(island.radius+6)**2)return

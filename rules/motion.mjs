@@ -44,10 +44,11 @@ export function integrate(p,dt,t,ground,heading){
  let buoyancy=stiffness*(Math.max(ground,waterline)-p.y)-p.vy*8.3
  p.vy+=Math.min(25,Math.max(-12,buoyancy))*dt
  let theta=afloat?Math.atan2(a+b-c-d,6.6):0,phi=afloat?Math.atan2(a+c-b-d,4):0
+ if(afloat&&p.mode===1&&p.kit.sail)phi+=p.heel||0
  p.omega+=((theta-p.pitch)*23-p.omega*6)*dt
  p.spin+=((phi-p.roll)*32-p.spin*7)*dt
  p.pitch+=p.omega*dt;p.roll+=p.spin*dt
- let drag=Math.min(.9,dt*(afloat?2.7:10))
+ let drag=Math.min(.9,dt*(afloat?(p.hull?.rig&2?8.5:2.7):10))
  p.vx+=dz*side*drag;p.vz-=dx*side*drag
  if(!afloat){const drag=Math.pow(.48,dt*20);p.vx*=drag;p.vz*=drag}
  }else{

@@ -50,6 +50,18 @@ A sailing raft or motorboat seats two people from the same tribe. Press F to pil
 
 The navigator can fish with Q and suggest an island by pressing T and clicking the chart. The pilot presses K to mark the suggestion and P to engage autopilot. Both players can look around independently and use V to change views. Slow below 3 m/s and press F to step out. When the pilot steps out or disconnects, the navigator takes the helm. Working cargo and trade rafts have no passenger seat.
 
+### Raft workshop
+
+Use **Vehicles → Sailing raft** to walk to a free raft. Once aboard, open **Raft workshop** and drop anchor. Fit any combination of three parts from the tribe's wood stock. Salvaging returns the timber. Press Esc and J to weigh anchor. Use V to see the rig.
+
+| Part | Wood | Mass | What to try |
+| --- | ---: | ---: | --- |
+| Wing sail | 3 | 20 kg | Run with a wind ribbon, then turn across it to feel the extra heel. |
+| Centerboard | 2 | 32 kg | Compare sideways slip in a crosswind. Allow extra depth near the beach. |
+| Long rudder | 2 | 12 kg | Compare turning circles at speed. A bigger blade adds drag. |
+
+The rig stays with the raft when the pilot changes or the tribe sends it on a trade voyage. Automated cargo routes use a separate fleet.
+
 Boats carry momentum. A heavy motorboat pushes a lighter raft farther than the raft pushes it. Hits near the bow or stern also turn a boat. The helm shows total mass, speed and heading. Its gold arrow points where the wind blows and the blue arrow follows the current, both relative to the bow. After a hit, Δv shows the change in velocity and the second reading shows the change in turn rate. Parked and anchored hulls hold their positions. Steer clear of piers and shallow water, especially with ballast. Stop alongside the pier and press F to step onto the deck.
 
 Press T and click a colored island on the chart. Board a boat and press P to follow the route. The helm steers toward offshore water, then drops anchor. Manual steering cancels autopilot. J drops or raises the anchor. If the way is blocked, the helm stops after five seconds without progress. The chart displays the planned course in yellow.

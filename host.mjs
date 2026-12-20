@@ -6,7 +6,7 @@ import {packFleet,packOrbit,readControls,cruiseLimit,packMotion,motionPatch,with
 import {makePatrols,advancePatrols,patrolHit,reroute,contacts,freshYard,describe,commission,advanceYards,aimTarget} from './rules/orbital.mjs'
 import {tradeOrder,tradeView} from './rules/trade.mjs'
 import {flow,sailing,order,labor,installCrane,supplyProject,stopProject,charter,freight,helm,berth,shipment,restock} from './rules/maritime.mjs'
-import {cutsPier,deckHeight,landing,harborContacts,payloadKg,sinkage,driftYaw,mass} from './rules/harbor.mjs'
+import {cutsPier,deckHeight,landing,harborContacts,payloadKg,sinkage,driftYaw,mass,refit,rudderGain} from './rules/harbor.mjs'
 import {parking,bookFerry,recall} from './rules/ferry.mjs'
 import {reaperPlan,cutDeposit,haul,setHauling,loadRover,unloadRover,trailPlan,roverSpec,roverObstacles,driveRover,depot,loadSize} from './rules/rover.mjs'
 import {hullTypes,reach,launchHull,board,trackHull,park,embark,detach,followPilot,passHelm} from './rules/vehicles.mjs'
@@ -227,6 +227,11 @@ function act(p,m){
  if(Number.isFinite(m.yaw))p.face=m.yaw%(Math.PI*2)
  p.keys=typeof m.keys==='string'?m.keys.slice(0,14):'';p.last=t;return}
  let c=crews[p.crew],a=nearby(p),near=distance(a,p)<a.radius+4&&p.y<6,arg=Number.isInteger(m.n)?m.n:-1
+ if(m.op==='refit'){
+ const notice=refit(p,c,m.id,m.before,arg)
+ p.privateAt=undefined
+ return tell(p,notice)
+ }
  if(m.op==='ride'){
  const pilot=players.get(arg)
  const problem=embark(p,pilot)
@@ -594,7 +599,7 @@ function step(dt){
  if(p.mode===2&&p.turbo>t)speed*=1.8
  if(p.mode&&p.kit.ballast)speed*=.78
  if(p.hull){
- const turn=(p.mode===1?1.15:1.45)*dt
+ const turn=(p.mode===1?1.15*rudderGain(p.hull):1.45)*dt
  const ahead=p.vx*Math.sin(p.bearing)-p.vz*Math.cos(p.bearing)
  p.steer+=(side-p.steer)*dt*5
  const delta=heading-p.bearing
@@ -606,9 +611,19 @@ function step(dt){
  heading%=2*Math.PI;side=0
  }
  let sx=Math.sin(heading),cz=Math.cos(heading),gain=dt*(p.mode?p.kit.drift?.15:1.65:9)
+ p.heel=0
  if(motion.wind){
  const sea=flow(p.x,p.z)
- if(p.mode===1&&!p.kit.drift)speed=p.kit.sail?Math.max(2,sailing({...sea,cx:0,cz:0},sx*Math.sign(f),-cz*Math.sign(f))):3
+ if(p.mode===1&&p.kit.sail){
+ const cross=sea.wx*cz+sea.wz*sx,rig=p.hull?.rig||0
+ const pressure=cross*Math.abs(cross)*(rig&1?1.75:1)
+ p.heel=-pressure*.00065/(p.kit.ballast?1.8:1)
+ if(f&&!p.kit.drift){
+ const slip=pressure*.011*gain
+ p.vx+=cz*slip;p.vz+=sx*slip
+ }
+ }
+ if(p.mode===1&&!p.kit.drift)speed=p.kit.sail?Math.max(2,sailing({...sea,cx:0,cz:0},sx*Math.sign(f),-cz*Math.sign(f),p.hull?.rig)):3
  let trim=p.kit.sail?(p.mode===1&&f?0:.35):.04
  p.vx+=(sea.cx+sea.wx*trim)*gain;p.vz+=(sea.cz+sea.wz*trim)*gain}
  if(p.mode===1)speed/=1+payloadKg(p.hull)/520
@@ -769,7 +784,7 @@ function actorSample(region){
  const w=c.hands[i]
  if(distance(region,w)<165)workers.push({id:c.id+'-'+i,x:w.x,y:w.y,z:w.z,r:w.r,load:w.load,boat:w.boat,bot:w.bot})}
  for(const w of c.hulls)if(w.merchant&&distance(region,w)<215)
- ships.push({x:w.x,z:w.z,r:w.r,load:w.load,draft:sinkage(w),id:w.id,crew:c.id,type:1,reserved:true,merchant:true})
+ ships.push({x:w.x,z:w.z,r:w.r,load:w.load,draft:sinkage(w),id:w.id,crew:c.id,type:1,rig:w.rig,reserved:true,merchant:true})
  for(const w of c.routes)if(!w.driver&&distance(region,w)<215)
  ships.push({x:w.x,z:w.z,r:w.r,load:w.load,draft:sinkage(w),id:w.id,crew:c.id,type:1,reserved:!!w.ferry,deck:w.ferry?.aboard?w.ferry.id:0})
  }
@@ -872,6 +887,7 @@ function broadcast(){
  return {id:s.id,node:s.node,state,load:s.load,capacity:s.plan.capacity,left:r.left}
  })
  }))
+ const rigs=land.filter(p=>p.mode===1).map(p=>[p.id,p.hull?.rig||0,!!p.kit.sail])
  const seats=crews.map(()=>[])
  for(const p of land)if(p.hull?.id>0&&(p.mode===1||p.mode===2))
  seats[p.crew].push({pilot:p.id,navigator:p.hull.passenger,suggestion:p.suggestion})
@@ -916,7 +932,7 @@ function broadcast(){
  else if(d<255**2)far.push(row)
  }
  const shared={
- names:serialize(names),
+ names:serialize(names),rigs:serialize(rigs.filter(([id])=>distance(players.get(id),region)<255)),
  rovers:serialize(rovers.filter(b=>players.has(b.driver)&&distance(region,players.get(b.driver))<300)),
  cranes:serialize(cranes.filter(q=>distance(region,q)<200)),
  sites:serialize(sites.filter(q=>distance(region,q)<180)),
@@ -982,7 +998,7 @@ function broadcast(){
  }
  const privatePeriod=Math.floor((counter+tickHz/10*(id%5))/(tickHz/2))
  if(!p.space&&p.privateAt!==privatePeriod){
- if(sock.send(JSON.stringify({private:{...privateState(p,beachHeight(nearby(p),p.x,p.z)),boat:p.mode===1||p.mode===2?{kg:mass(p),impact:p.lastImpact?.until>t?p.lastImpact:undefined}:undefined,flow:flow(p.x,p.z)}})))p.privateAt=privatePeriod
+ if(sock.send(JSON.stringify({private:{...privateState(p,beachHeight(nearby(p),p.x,p.z)),boat:p.mode===1||p.mode===2?{kg:mass(p),id:p.hull?.id,rig:p.hull?.rig||0,impact:p.lastImpact?.until>t?p.lastImpact:undefined}:undefined,flow:flow(p.x,p.z)}})))p.privateAt=privatePeriod
  }
  }
 }
@@ -1132,6 +1148,13 @@ if(process.argv.includes('--test')){
  const raft=free.hulls[0]
  Object.assign(first,{x:raft.x,y:raft.y,z:raft.z})
  act(first,{op:'vehicle',n:1});check(first.mode===1&&first.kit.sail,'sail raised on boarding')
+ const budget=free.stock[0],fit=(n,before)=>act(first,{op:'refit',id:raft.id,n,before})
+ fit(1,0);check(!raft.rig,'no refitting while under way')
+ act(first,{op:'action',action:'anchor'})
+ fit(1,0);fit(1,0);fit(2,1);fit(4,3);fit(8,7)
+ check(raft.rig===7&&free.stock[0]===budget-7&&mass(first)===324,'rig adds 64 kg and stale orders cost nothing')
+ fit(4,7);fit(1,3);fit(2,2)
+ check(!raft.rig&&free.stock[0]===budget,'salvage returns exact timber')
  act(first,{op:'research',n:2});check(free.known[1]===2,'motorboat craft')
  free.mill.coal=2;free.parts.quartz=2;act(first,{op:'refine',n:6})
  for(let n=0;n<6;n++)act(first,{op:'refine',n})
@@ -1181,6 +1204,25 @@ if(process.argv.includes('--test')){
  check(workUntil(1800,()=>team.known.includes(5)&&!team.autoBuild),'saved workers sail, forge and finish rocket project')
  check(team.hulls.map(b=>b.type).join(',')==='1,4,5'&&team.completed===4,'raft, workshop, plane and rocket paid once')
  leave(captain)
+ const sailor=player(5);sailor.awake=true
+ const trial=(rig,heading,keys,hz)=>{
+ Object.assign(raft,{rig,x:0,y:.34,z:0,r:heading})
+ Object.assign(sailor,{x:0,y:.34,z:0})
+ check(board(sailor,raft),'board test raft')
+ for(let i=0;i<hz*2;i++){
+ if(i%(hz/4)===0)act(sailor,{op:'move',keys,yaw:heading})
+ step(1/hz)
+ }
+ const result={run:-sailor.z,slip:Math.abs(sailor.z),turn:sailor.bearing}
+ releaseHull(sailor)
+ return result
+ }
+ for(const hz of [60,120,240]){
+ check(trial(1,0,'w',hz).run>trial(0,0,'w',hz).run*1.15,hz+' Hz faster downwind with wing sail')
+ check(trial(3,Math.PI/2,'w',hz).slip<trial(1,Math.PI/2,'w',hz).slip*.8,hz+' Hz centerboard cuts leeway')
+ check(trial(4,0,'wd',hz).turn>trial(0,0,'wd',hz).turn*1.1,hz+' Hz rudder increases turning authority')
+ }
+ leave(sailor)
  for(let i=0;i<500;i++)player(i%8)
  orbitCommand(p,{op:'flight'});Object.assign(p,pos(rocks[0].x,rocks[0].z),{y:rocks[0].y});let v=c.stock[4];orbitCommand(p,{op:'mine'});check(c.stock[4]===v&&p.hold.length===3,'space mining reserves ore until delivery')
  restoreOre(p)

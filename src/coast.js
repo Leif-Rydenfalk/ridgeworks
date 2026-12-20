@@ -203,7 +203,22 @@ const clouds=group(s),heavens=group(s)
  for(let j=-2;j<=2;j++)cyl(o,0xc07b39,j*.53,.13,0,.29,4.1).rotation.x=pi/2
  for(let j of [-1,1])box(o,0x80472b,0,.41,j*1.34,2.75,.13,.27)
  cyl(o,dark,0,1.7,-.83,.067,3.3)
- box(o,white,.57,2.27,-.83,1.19,1.89,.07);box(o,orange,.57,2.22,-.79,1.2,.36,.08)
+ batch(o)
+ for(const j of [1,-1]){
+ const cloth=group(o);cloth.name=j===1?'main':'wing';cloth.visible=j===1
+ box(cloth,white,j*.61,2.27,-.83,1.19,1.89,.07)
+ box(cloth,j===1?orange:0x18a398,j*.61,2.22,-.83,1.2,.36,.09)
+ box(cloth,dark,j*.61,1.3,-.83,1.28,.06,.08)
+ }
+ const board=group(o);board.name='keel';board.visible=false
+ for(const j of [-1,1]){
+ box(board,dark,j*1.32,-.19,.06,.11,1.02,.64)
+ box(board,0x18a398,j*1.32,.39,.06,.15,.18,.68)
+ }
+ const blade=group(o);blade.name='rudder';blade.visible=false
+ box(blade,dark,0,.22,1.98,.11,1.28,.11)
+ box(blade,orange,0,-.12,2.21,.13,.88,.5)
+ box(blade,0x995833,0,.83,1.61,.12,.12,.86)
  }else if(k===2){
  const hull=new T.Shape()
  hull.moveTo(-1.19,-2.05);hull.lineTo(-1.19,1.07)
@@ -242,7 +257,7 @@ const clouds=group(s),heavens=group(s)
  mesh(o,rock,0x733963,0,1.1,0,1.36,1.44,1.1)
  for(let j of [-1,1]){cyl(o,0xffc792,j*.74,2.48,0,.31,1.09,0).rotation.z=-.34*j;box(o,red,j*.37,1.57,.94,.44,.21,.23);box(o,black,j*.56,.43,0,.57,.66,1.38)}
  }
- batch(o)
+ if(k===1){for(const part of o.children)if(part.name)batch(part)}else batch(o)
  if(k===2){
  const glass=box(o,new T.MeshBasicMaterial({color:0x72deec,transparent:true,opacity:.23,depthWrite:false}),0,1.33,-.91,1.54,.4,.038)
  glass.rotation.x=.29;glass.castShadow=false}
@@ -320,6 +335,15 @@ const clouds=group(s),heavens=group(s)
  let g=models.get(id)
  if(!g||g.k!==k){if(g)s.remove(g);g=templates[k].clone();g.k=k;s.add(g);models.set(id,g)}
  g.visible=show;g.position.set(x,y,z);g.rotation.y=angle;return g
+ }
+ function showRig(g,bits=0,raised=true){
+ if(g.bits===bits&&g.raised===raised)return g
+ g.bits=bits;g.raised=raised
+ g.getObjectByName('main').visible=raised
+ g.getObjectByName('wing').visible=raised&&!!(bits&1)
+ g.getObjectByName('keel').visible=!!(bits&2)
+ g.getObjectByName('rudder').visible=!!(bits&4)
+ return g
  }
  function drawCrane(q,dt,tide){
  const key='crane'+q.id
@@ -482,6 +506,16 @@ const clouds=group(s),heavens=group(s)
  st.textContent=`body{overscroll-behavior:none}header button{width:auto;padding:0 14px;font:19px C}#wide{font-size:27px}#stock,#route,#cross{position:fixed;pointer-events:none}#stock{top:84px;right:24px;padding:10px 14px;background:#132226e8;border-radius:9px;font:16px/1.55 B;text-align:right}#route{transform:translate(-50%,-50%);font:19px C;text-shadow:0 2px 3px #123,0 0 5px #123}#cross{left:50%;top:50%;transform:translate(-50%,-50%);font-size:22px;text-shadow:0 1px 3px #123}nav button{height:60px;font:18px C;padding-bottom:8px;width:clamp(62px,8vw,115px)}nav button i{position:static;font-size:13px;color:#ffbf52}#info{bottom:83px;padding:6px 12px}#menu{z-index:7;width:min(550px,92vw)}#menu h2{margin-top:14px}#menu button{display:inline-flex;width:auto;margin:3px;font-size:17px}#menu input{font:16px B;width:130px;padding:7px;border-radius:5px}#menu p{margin:6px 0}#toast{z-index:9}canvas:focus{outline:none}#roster{max-height:25vh;overflow:auto} @media(max-width:760px){#stock{font-size:12px;top:55px;right:10px}header button{font-size:15px;padding:0 7px}#info{bottom:80px}#keys{display:none}}`
  st.textContent+=`
  .voyage [hidden]{display:none!important}
+ #menu[data-page=rig]{left:auto;right:2vw;width:min(404px,94vw);transform:translateY(-50%);padding:18px;background:#10272af7;box-shadow:0 10px 30px #10262c4a}
+ #menu[data-page=rig]>button{float:right}
+ #menu[data-page=rig] h2{margin:16px 0 5px}
+ body:has(#menu[data-page=rig]:not([hidden])) #toast{display:none}
+ #rigging article{background:#ffffff0b;border:1px solid #ffffff18;border-radius:9px;padding:12px;margin-top:9px}
+ #rigging article.active{border-color:#67d9b5;background:#67d9b513}
+ #rigging span{color:#8ee5ca;font:16px C}
+ #rigging p{font-size:14px;line-height:1.3;margin:7px 0}
+ #menu #rigging button{font:16px C;margin:0;padding:7px 12px;background:#ffbc48;color:#142627}
+ #menu #rigging button:disabled{opacity:.5}
  #menu[data-page=lines]{width:min(570px,94vw);background:#102527;padding:22px}
  #menu[data-page=lines]>button:first-of-type{float:right}
  #menu[data-page=lines] h2{margin:14px 0 8px;font-size:28px}
@@ -581,7 +615,7 @@ const clouds=group(s),heavens=group(s)
  }
  $('rise').onclick=()=>wake()
  const fleetButton=document.createElement('button')
- fleetButton.textContent='Vehicles';fleetButton.onclick=()=>{if(me&&!me[7])openPanel('vehicles');else toast('Step out to change vehicles')}
+ fleetButton.textContent='Vehicles';fleetButton.onclick=()=>{if(me?.[7]===1)openPanel('rig');else if(me&&!me[7])openPanel('vehicles');else toast('Step out to change vehicles')}
  head.insertBefore(fleetButton,$('council'))
  let buildButton=document.createElement('button');buildButton.textContent='B · Build';buildButton.onclick=()=>openPanel('build');head.insertBefore(buildButton,$('council'))
  document.onpointerlockchange=()=>{prevPoint=null;freeLook=false;dragging=null;if(document.pointerLockElement)focusGame()}
@@ -1037,6 +1071,36 @@ const clouds=group(s),heavens=group(s)
  function line(text,type='p'){let p=document.createElement(type);p.textContent=text;el.append(p)}
  btn('Return · Esc',()=>openPanel(''))
  if(['tools','build'].includes(which)&&!snap)return line('Waiting for the server…')
+ if(which==='rig'){
+ line('Raft workshop','h2')
+ const panel=document.createElement('section');panel.id='rigging';el.append(panel)
+ let previous=''
+ el.refreshRig=()=>{
+ const b=extra.boat
+ if(!b){panel.textContent='Checking rig…';return}
+ if(b.id<1){panel.textContent='Board a sailing raft to fit parts. Cargo boats use their own rig.';return}
+ const anchor=!!extra.kit.anchor,wood=snap.crew.stock[0]
+ const key=[b.id,b.rig,b.kg,wood,anchor].join()
+ if(previous===key)return
+ previous=key
+ panel.innerHTML='<span>'+b.kg+' kg afloat · '+wood+' wood in stock</span>'
+ if(!anchor){
+ const drop=document.createElement('button');drop.textContent='Drop anchor to fit parts'
+ drop.onclick=()=>send('action',{action:'anchor'});panel.append(document.createElement('br'),drop)
+ }
+ for(const part of rigParts){
+ const on=!!(b.rig&part.bit),row=document.createElement('article')
+ row.classList.toggle('active',on)
+ row.innerHTML='<strong>'+part.label+'</strong> <span> · '+part.kg+' kg</span><p>'+part.help+'</p>'
+ const toggle=document.createElement('button')
+ toggle.textContent=(on?'Salvage · +':'Fit · −')+part.wood+' wood'
+ toggle.disabled=!anchor||!on&&wood<part.wood
+ toggle.onclick=()=>send('refit',{id:b.id,n:part.bit,before:b.rig})
+ row.append(toggle);panel.append(row)
+ }
+ }
+ el.refreshRig();return
+ }
  if(which==='lines'){lineEditor(el);return}
  if(which==='trade'){tradePanel(el);return}
  if(which==='tools'){toolMenu(btn,line,el);return}
@@ -1402,10 +1466,12 @@ const clouds=group(s),heavens=group(s)
  let d=typeof e.data==='string'?JSON.parse(e.data):unpackMotion(e.data,snap)
  if(d.islands){nextControls=controlStream();world=d;id=d.id;historyBuffer=motionBuffer(d.motionHz||10);if(d.personal){wake(false);yaw=1.8;pitch=-.42;$('phase').textContent='PRIVATE · MIDGAME';} if(d.resumed&&d.awake){wake(false);yaw=d.yaw;toast('Welcome back · crew and equipment restored')}
  if(awake)send('wake');let group=sessionStorage.getItem('crew');if(group&&!world.personal&&!d.resumed)send('join',{n:+group});return}
- if(d.private){extra=d.private;return}
+ if(d.private){extra=d.private;if(dialog==='rig')$('menu').refreshRig?.();return}
  if(d.notice)return toast(d.notice)
  if(d.launch){goScenario('launch');return}
  const before=me?.[7],priorCrew=snap?.crew,priorParked=snap?.parked;snap=d;snapshotAt=performance.now();me=d.people.find(p=>p[0]===id);if(!me)return
+ if(before!==me[7])fleetButton.textContent=me[7]===1?'Raft workshop':'Vehicles'
+ if(dialog==='rig'&&me[7]!==1)openPanel('')
  if(dialog==='trade'&&priorCrew!==snap.crew)$('menu').refreshTrade?.()
  if(dialog==='build'&&priorCrew!==snap.crew)$('menu').refreshBuild?.()
  if(dialog==='routes'&&(priorCrew!==snap.crew||priorParked!==snap.parked))$('menu').refreshFerries?.()
@@ -1500,7 +1566,15 @@ const clouds=group(s),heavens=group(s)
  cam.position.set(dock.x+9,7.8,dock.z+8)
  cam.lookAt(v(dock.x,2.65,dock.z))
  }else dockView=null
- cam.fov=dock?56:extra.kit.scope?29:68;cam.updateMatrixWorld();cam.updateProjectionMatrix()
+ const refitting=dialog==='rig'&&mode===1
+ if(refitting){
+ const angle=rider[13]-.63
+ cam.position.set(x-4.95*X(angle),y+3.55,z+4.95*Z(angle))
+ cam.lookAt(v(x,y+1.32,z))
+ // Hold the deck in the visible part of the screen without changing the pilot's view.
+ if(innerWidth>720)cam.translateX(5.45*Math.tan(25*pi/180)*(404+innerWidth*.04)/innerHeight)
+ }
+ cam.fov=refitting?50:dock?56:extra.kit.scope?29:68;cam.updateMatrixWorld();cam.updateProjectionMatrix()
  heavens.position.copy(cam.position);clouds.position.copy(cam.position);clouds.rotation.y=snap.t*.001
  const focus=dock?v(dock.x,1,dock.z):cameraPos
  sun.position.copy(focus).add(v(9,14,-24));sun.target.position.copy(focus)
@@ -1562,7 +1636,7 @@ const clouds=group(s),heavens=group(s)
  const row=pose&&sample(pose)
  const g=row?drawRover('hull'+b.crew+'-'+b.id,b,row[3],row[4],row[5],row[6],row[11],row[12]):drawRover('hull'+b.crew+'-'+b.id,b,b.x,y,b.z,b.r)
  g.userData.vehicle=b}
- else draw('hull'+b.crew+'-'+b.id,b.type===5?11:Math.min(3,b.type),b.x,y,b.z,-b.r).userData.vehicle=b}
+ else {const hull=draw('hull'+b.crew+'-'+b.id,b.type===5?11:Math.min(3,b.type),b.x,y,b.z,-b.r);hull.userData.vehicle=b;if(b.type===1)showRig(hull,b.rig)}}
  if(b.crew!==crew||b.transfer!=null)continue
  if(Math.abs(b.y-y)<=2.2&&(!closest||dist(b)<dist(closest)))closest=b
  if(b.id===locator&&(!marked||dist(b)<dist(marked)))marked=b
@@ -1579,9 +1653,13 @@ const clouds=group(s),heavens=group(s)
  if(rover)drawRover('p'+n,{...rover,crew:team},px,py,pz,heading,hullPitch,hullRoll).visible=n!==id||!first
  continue}
  let g=draw('p'+n,k===4?11:k,px,py,pz,-theta,n!==id||!first||k>0);if(!k){g.rotation.z=asleep?0:1.54;g.position.y+=asleep?0:.22}
- if(k===1&&n===id&&first)g.visible=false
+ if(k===1){
+ const rig=snap.rigs?.find(row=>row[0]===n)
+ showRig(g,rig?.[1],rig?.[2])
+ if(n===id&&first&&!refitting)g.visible=false
+ }
  if(k===1||k===2){
- const pilot=draw('pilot'+n,seatedPerson,px,py,pz,-heading,n!==id||!first)
+ const pilot=draw('pilot'+n,seatedPerson,px,py,pz,-heading,n!==id||!first||refitting)
  pilot.rotation.set(hullPitch,-heading,hullRoll,'YXZ')
  pilot.position.add((k===1?v(.54,-.26,1.19):v(0,.31,.34)).applyQuaternion(pilot.quaternion))
  }
@@ -1603,7 +1681,7 @@ const clouds=group(s),heavens=group(s)
  const i=current.crew+':'+current.id,row=sample(['s'+i,null,0,current.x,0,current.z,current.r,0])
  const r={...current,x:row[3],z:row[5],r:row[6]}
  const deckY=.29-(r.draft||0)+.12*X(tide*1.4+r.x*.36)
- draw('ship'+i,1,r.x,deckY,r.z,-r.r).userData.vehicle=r
+ showRig(draw('ship'+i,1,r.x,deckY,r.z,-r.r),r.rig).userData.vehicle=r
  if(r.deck){
  const b=snap.deckPlans?.find(q=>q.crew===r.crew&&q.id===r.deck)
  if(b)drawRover('deck'+i,b,r.x-X(r.r)*.61,deckY+.48,r.z+Z(r.r)*.61,r.r).scale.setScalar(Math.min(.72,1.29/b.design.radius))

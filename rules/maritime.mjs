@@ -1,16 +1,17 @@
 import {advanceTrade,arriveTrade} from './trade.mjs'
 import {cranePlan,craneSpec} from './rover.mjs'
 import {homebound,transferAtPort,recall} from './ferry.mjs'
-import {cutsPier,payloadKg,driftYaw} from './harbor.mjs'
+import {cutsPier,payloadKg,rudderGain,driftYaw} from './harbor.mjs'
 import {hullTypes,launchHull} from './vehicles.mjs'
 // Fixed trade-wind corridors. Wind varies across longitude, deep current across latitude.
 export function flow(x,z){
  const lane=Math.cos(x*Math.PI/84),tide=Math.sin(z*Math.PI/96)
  return {wx:3,wz:-12*lane,cx:2.6*tide,cz:.65,wave:2+Math.round(2*Math.abs(lane))}
 }
-export function sailing(f,dx,dz){
+export function sailing(f,dx,dz,rig=0){
  const along=f.wx*dx+f.wz*dz,cross=Math.abs(f.wx*dz-f.wz*dx)
- return Math.max(2,4+along+.48*cross)+f.cx*dx+f.cz*dz
+ const push=along+.48*cross
+ return Math.max(2,(4+push+(rig&1?.42*Math.max(0,push):0))*(rig&4?.96:1))+f.cx*dx+f.cz*dz
 }
 export function output(b){
  const f=flow(b.x,b.z)
@@ -367,7 +368,7 @@ export function freight(c,dt,islands,height,crews=[c],t=0){
  if(!w.merchant&&a.owner!==c.id&&!home){w.off=true;continue}
  let d=Math.max(.1,Math.hypot(w.x-q.x,w.z-q.z))
  const f=flow(w.x,w.z),dx=(q.x-w.x)/d,dz=(q.z-w.z)/d
- w.speed=Math.max(2,sailing(f,dx,dz))/(1+payloadKg(w)/520)
+ w.speed=Math.max(2,sailing(f,dx,dz,w.rig))/(1+payloadKg(w)/520)
  if(d>(w.leg===path.length-1?4.5:2)){
  w.dockTime=0
  if(!w.best||d<w.best-.25){w.best=d;w.stuck=0}
@@ -397,7 +398,7 @@ export function freight(c,dt,islands,height,crews=[c],t=0){
  // Turn toward the new course before filling the sail. The hull can still
  // coast sideways after impact. A laden boat needs more room to turn.
  const delta=Math.atan2(vx,-vz)-w.r
- const turn=dt*2.2/(1+payloadKg(w)/520)
+ const turn=dt*2.2*rudderGain(w)/(1+payloadKg(w)/520)
  const steering=Math.max(-turn,Math.min(turn,Math.atan2(Math.sin(delta),Math.cos(delta))))
  w.helmRate=dt?steering/dt:0
  w.r=(w.r+steering)%(2*Math.PI)

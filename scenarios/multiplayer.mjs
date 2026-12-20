@@ -110,6 +110,28 @@ async function connect(legacy=!!process.env.RIDGE_LEGACY,fastOrbit=false,cookie)
 try{
  if(!parentPort&&!formation&&!process.argv.includes('--load')){
  {
+ await start('midgame','refit')
+ const rigger=await connect(),observer=await connect()
+ await until(()=>rigger.snap?.parked.some(b=>b.type===1),'free sailing raft')
+ const id=rigger.snap.parked.find(b=>b.type===1).id
+ const rig=()=>observer.snap?.rigs?.find(r=>r[0]===rigger.id)
+ rigger.send('vehicle',{id})
+ await until(()=>rig()?.[2],'visible sail')
+ rigger.send('action',{action:'anchor'})
+ observer.send('refit',{id,n:2,before:0})
+ await pause(200)
+ assert.equal(rig()[1],0)
+ rigger.send('refit',{id,n:1,before:0})
+ await until(()=>rig()?.[1]===1,'observer sees second sail')
+ rigger.send('action',{action:'sail'})
+ await until(()=>rig()?.[2]===false,'observer sees lowered sails')
+ await stop();await start('midgame','refit')
+ const dock=await connect()
+ await until(()=>dock.snap?.parked.some(b=>b.id===id&&b.rig===1),'refit survives restart')
+ console.log('PASS shared rig, owner check, furl and persistent wing sail')
+ await stop()
+ }
+ {
  await start('midgame','boarding')
  const skipper=await connect(),nav=await connect(),third=await connect()
  const row=c=>c.snap?.people.find(p=>p[0]===c.id)

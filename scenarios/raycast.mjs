@@ -12,6 +12,7 @@ const setup=[
  section(coast,' const threads=',' const sea=new T.Mesh'),
  section(coast,' const colors=',' const templates='),
  section(coast,' const templates=[]',' const models=new Map()'),
+ section(coast,' function showRig',' function drawCrane'),
  section(coast,' const mineRay=',' let hints=false')
 ].join('\n')
 new Function('T','mergeGeometries','assert',`
@@ -31,6 +32,16 @@ for(let j=0;j<threads;j++){
 }
 console.log('PASS 48 visible trade wind ribbons follow sailing lanes')
 assert.equal(templates.length,40)
+const raft=templates[1].clone()
+for(let mask=0;mask<=7;mask++)for(let raised of [true,false]){
+ showRig(raft,mask,raised)
+ for(const [name,visible] of [['main',raised],['wing',raised&&!!(mask&1)],['keel',!!(mask&2)],['rudder',!!(mask&4)]]){
+ const part=raft.getObjectByName(name)
+ assert.equal(part.visible,visible)
+ assert.ok(!new T.Box3().setFromObject(part).isEmpty())
+ }
+}
+console.log('PASS all eight rig combinations with raised and furled sails')
 for(let o of templates)assert.ok(!new T.Box3().setFromObject(o.clone()).isEmpty())
 for(let tier of [0,1]){
  let a={x:0,z:-130-tier*142,radius:27,tier,id:tier}
