@@ -369,6 +369,24 @@ const clouds=group(s),heavens=group(s)
  batch(boxSet)
  return boxSet
  })
+ const lifter=new T.Group()
+ box(lifter,orange,0,0,0,2,.76,1.35)
+ box(lifter,dark,0,-.28,0,2.04,.32,1.4)
+ box(lifter,cyan,0,.08,-.69,1.25,.18,.08)
+ for(const i of [-1,1])for(const j of [-1,1]){
+ box(lifter,white,i*1.31,0,j*.93,2.48,.22,.23).rotation.y=-i*j*.62
+ cyl(lifter,dark,i*2.25,.13,j*1.62,.34,.55)
+ cyl(lifter,orange,i*2.25,.4,j*1.62,.28,.12)
+ }
+ batch(lifter)
+ for(const i of [-1,1])for(const j of [-1,1]){
+ const blade=box(lifter,dark,i*2.25,.52,j*1.62,2.45,.06,.16)
+ blade.name='blade'
+ }
+ const droneTemplate=templates.push(lifter)-1
+ const lineModel=new T.Group()
+ cyl(lineModel,0xffd064,0,0,0,.072,1)
+ const slingTemplate=templates.push(lineModel)-1
  const models=new Map(),visible=new Set()
  function draw(id,k,x,y,z,angle,show=true){
  visible.add(id)
@@ -780,7 +798,7 @@ const clouds=group(s),heavens=group(s)
  for(let a of world.islands)circle(a,a.radius*.15,['#b7cb70','#94aebb','#ec9751','#9985c4','#7cece7'][a.tier])
  if(e.pin)circle(e.pin,5,'#fbbc35')
  for(let p of snap.people)circle({x:p[3],z:p[5]},2,'#6de7ac')
- for(let b of snap.parked)if(b.crew===me[2])circle(b,2,'#fbd19c')
+ for(let b of snap.parked)if(b.crew===me[2]){circle(b,2,'#fbd19c');if(b.drone)circle(b.drone,4,'#75faff')}
  circle(pos,3,'#fff')
  }
  }
@@ -1131,7 +1149,7 @@ const clouds=group(s),heavens=group(s)
  function openPanel(which){
  dockView=null
  if(which)placement=null
- release();if(which)document.exitPointerLock?.();freeLook=false;dialog=which;let el=$('menu');el.refreshTrade=null;el.refreshBuild=null;el.refreshHauling=null;el.refreshLines=null;el.refreshFerries=null;el.hidden=!which;el.dataset.page=which
+ release();if(which)document.exitPointerLock?.();freeLook=false;dialog=which;let el=$('menu');el.refreshLift=null;el.refreshTrade=null;el.refreshBuild=null;el.refreshHauling=null;el.refreshLines=null;el.refreshFerries=null;el.hidden=!which;el.dataset.page=which
  if(!which){focusGame();return}
  el.innerHTML='<b>RIDGEWORKS  /  '+which.toUpperCase()+'</b>'
  function btn(name,fn){let b=document.createElement('button');b.textContent=name;b.onclick=fn;el.append(b)}
@@ -1257,6 +1275,32 @@ const clouds=group(s),heavens=group(s)
  el.roster=vehicleRoster().map(b=>b.id).join(',')
  for(const b of vehicleRoster().sort((a,b)=>range(a)-range(b)))
  btn((b.id<0?'Cargo raft · '+b.load+' ore':hullName(b.type))+' · '+Math.ceil(range(b))+' m',()=>walkTo(b))
+ const planes=snap.parked.filter(b=>b.type===4&&b.crew===me[2]&&(b.drone||b.cost))
+ if(planes.length){
+ line('Aircraft recovery','h2')
+ const dispatch=document.createElement('section');dispatch.id='recovery';el.append(dispatch)
+ const detail=document.createElement('p');dispatch.append(detail)
+ const jobs=planes.map(b=>{
+ const button=document.createElement('button');dispatch.append(button)
+ button.onclick=()=>{
+ const q=snap.parked.find(q=>q.crew===me[2]&&q.id===b.id)
+ if(q?.drone){openPanel('');dockView='lift'+b.id}
+ else send('recover',{id:b.id})
+ }
+ return {id:b.id,button}
+ })
+ el.refreshLift=()=>{
+ const c=snap.crew,mission=snap.parked.find(b=>b.crew===c.id&&b.drone)
+ detail.textContent=mission?'Drone · '+mission.drone.phase+' · '+mission.drone.remaining+' m · '+(mission.drone.phase==='Holding'?'Clear space on the home beach':'Cyan dot on T chart'):
+ c.leader!==id?'Ask the elected leader to dispatch a drone.':'One robot carries the plane home. Available · '+c.robots+' robots · '+c.mill.power+' battery power'
+ for(const job of jobs){
+ const q=snap.parked.find(q=>q.crew===c.id&&q.id===job.id)
+ job.button.disabled=!q?.drone&&(!!mission||!q?.cost||!c.robots||c.mill.power<q.cost||c.leader!==id)
+ job.button.textContent=q?.drone?'Watch recovery #'+job.id:q?.cost?'Recover #'+job.id+' · '+q.cost+' power':'Plane returned'
+ }
+ }
+ el.refreshLift()
+ }
  const trucks=snap.parked.filter(b=>b.type===6&&b.crew===me[2]&&b.transfer==null)
  if(trucks.length){
  line('Automatic hauling','h2')
@@ -1323,7 +1367,7 @@ const clouds=group(s),heavens=group(s)
  if(!i)continue
  if(c.known.includes(i)){
  if(![1,2,4,5].includes(i))continue
- const free=snap.parked.filter(b=>b.crew===c.id&&b.type===i)
+ const free=snap.parked.filter(b=>b.crew===c.id&&b.type===i&&!b.reserved)
  if(free.length)btn('Find '+n+' · '+free.length+' parked',()=>{walkTo(free[0])})
  }
  const missing=world.prereq[i-1].filter(t=>!c.known.includes(t));if(missing.length){line(n+' needs '+missing.map(t=>world.tech[t]).join(' and '));continue}
@@ -1696,7 +1740,14 @@ const clouds=group(s),heavens=group(s)
  cam.position.y=Math.max(.65,cam.position.y,near?beachHeight(near,cam.position.x,cam.position.z)+.45:0)
  cam.lookAt(anchor)}
  const dock=dockView&&snap.cranes?.find(q=>q.id===dockView)
- if(dock){
+ const lift=dockView&&snap.parked.find(b=>b.crew===crew&&b.drone&&dockView==='lift'+b.id)
+ const target=lift&&snap.haulers?.find(q=>q[0]==='d'+crew+':'+lift.id)
+ const pose=target&&sample(target)
+ const watch=lift&&v(pose?.[3]??lift.drone.x,pose?.[4]??lift.drone.y,pose?.[5]??lift.drone.z)
+ if(watch){
+ cam.position.copy(watch).add(v(7,1.2,8))
+ cam.lookAt(watch.clone().add(v(0,-1.7,0)))
+ }else if(dock){
  cam.position.set(dock.x+9,7.8,dock.z+8)
  cam.lookAt(v(dock.x,2.65,dock.z))
  }else dockView=null
@@ -1712,7 +1763,7 @@ const clouds=group(s),heavens=group(s)
  }
  cam.fov=refitting?50:dock?56:extra.kit.scope?29:68;cam.updateMatrixWorld();cam.updateProjectionMatrix()
  heavens.position.copy(cam.position);clouds.position.copy(cam.position);clouds.rotation.y=snap.t*.001
- const focus=dock?v(dock.x,1,dock.z):cameraPos
+ const focus=watch||(dock?v(dock.x,1,dock.z):cameraPos)
  sun.position.copy(focus).add(v(9,14,-24));sun.target.position.copy(focus)
  trialButton.style.display=mode===1||mode===2?'flex':'none'
  if(trial&&trial.mode!==mode){trial=null;gates.visible=false}
@@ -1732,19 +1783,22 @@ const clouds=group(s),heavens=group(s)
  }}
  }
  const tide=snap.t+Math.min(.1,(now-snapshotAt)/1000)-2/world.motionHz
- sea.position.set(Math.round(x),0,Math.round(z));drawWind(tide,x,z)
+ const sceneX=watch?.x??x,sceneZ=watch?.z??z
+ sea.position.set(Math.round(sceneX),0,Math.round(sceneZ));drawWind(tide,sceneX,sceneZ)
  skyDome.position.copy(cam.position);water.uniforms.clock.value=tide
  let dist=a=>Math.hypot(a.x-x,a.z-z)
  near=world.islands.reduce((a,b)=>dist(a)-a.radius<dist(b)-b.radius?a:b)
- water.uniforms.isle.value.set(near.x,near.z,near.radius,near.id)
+ const viewRange=watch?a=>Math.hypot(a.x-sceneX,a.z-sceneZ):dist
+ const shore=watch?world.islands.reduce((a,b)=>viewRange(a)-a.radius<viewRange(b)-b.radius?a:b):near
+ water.uniforms.isle.value.set(shore.x,shore.z,shore.radius,shore.id)
  for(let a of world.islands){
- if(dist(a)<215&&!terrain.has(a.id))terrain.set(a.id,island(a))
- if(terrain.has(a.id)&&dist(a)>285){
+ if(viewRange(a)<215&&!terrain.has(a.id))terrain.set(a.id,island(a))
+ if(terrain.has(a.id)&&viewRange(a)>285){
  let old=terrain.get(a.id);s.remove(old)
  old.traverse(m=>{if(m.geometry&&m.geometry!==treeModel.children[0].geometry)m.geometry.dispose()})
  terrain.delete(a.id);drops.delete(a.id)}
  if(terrain.has(a.id)){
- terrain.get(a.id).visible=dist(a)<215
+ terrain.get(a.id).visible=viewRange(a)<215
  drops.get(a.id).forEach((g,i)=>{
  g.visible=(i>=18||a.ore>0)&&!(a.empty[i]>snap.t)
  if(!first&&g.visible&&i>=18&&dist(a)<a.radius+zoom+4){
@@ -1765,7 +1819,26 @@ const clouds=group(s),heavens=group(s)
  }
  let closest=null,marked=null
  for(const b of snap.parked){
- if(dist(b)<215){
+ if(b.drone&&viewRange(b.drone)<215){
+ const key=b.crew+':'+b.id
+ const pose=snap.haulers?.find(q=>q[0]==='d'+key)
+ const row=pose&&sample(pose)
+ const drone=draw('drone'+key,droneTemplate,row?.[3]??b.drone.x,row?.[4]??b.drone.y,row?.[5]??b.drone.z,0)
+ for(const child of drone.children)if(child.name==='blade')child.rotation.y=tide*34
+ if(b.drone.loaded){
+ const load=snap.haulers?.find(q=>q[0]==='a'+key)
+ const point=load&&sample(load)
+ const plane=draw('load'+key,3,point?.[3]??b.x,point?.[4]??b.y,point?.[5]??b.z,-(point?.[6]??b.r))
+ for(const sign of [-1,1]){
+ const end=v(1.85*sign,1,0).applyQuaternion(plane.quaternion).add(plane.position)
+ const axis=drone.position.clone().sub(end),mid=end.addScaledVector(axis,.5)
+ const line=draw('sling'+key+':'+sign,slingTemplate,mid.x,mid.y,mid.z,0)
+ line.scale.y=axis.length();line.quaternion.setFromUnitVectors(v(0,1,0),axis.normalize())
+ }
+ }
+ }
+ if(b.drone?.loaded)continue
+ if(viewRange(b)<215){
  const y=b.type>=4?b.y:Math.max(b.y-.12,b.y+.1*X(b.x*.36+tide*1.4)+.07*Z(b.z*.64+tide))
  if(b.type===6){
  const pose=b.hauling&&snap.haulers?.find(q=>q[0]==='r'+b.crew+':'+b.id)
@@ -1774,7 +1847,7 @@ const clouds=group(s),heavens=group(s)
  g.userData.vehicle=b}
  else {const hull=draw('hull'+b.crew+'-'+b.id,b.type===5?11:Math.min(3,b.type),b.x,y,b.z,-b.r);hull.userData.vehicle=b;if(b.type===1)showRig(hull,b.rig)
  if(b.type<=2){showDeck(hull,b.bays,b.type===2);hull.rotation.set(0,-b.r,cargoRoll(b),'YXZ');hull.position.y-=sinkage(b)}}}
- if(b.crew!==crew||b.transfer!=null)continue
+ if(b.crew!==crew||b.transfer!=null||b.reserved)continue
  if(Math.abs(b.y-y)<=2.2&&(!closest||dist(b)<dist(closest)))closest=b
  if(b.id===locator&&(!marked||dist(b)<dist(marked)))marked=b
  }
@@ -1858,7 +1931,7 @@ const clouds=group(s),heavens=group(s)
  if(dialog==='vehicles'&&$('menu').roster!==vehicleRoster().map(b=>b.id).join(',')){
  const scroll=$('menu').scrollTop;openPanel('vehicles');$('menu').scrollTop=scroll}
  if(dialog==='vehicles')$('menu').refreshFerries?.()
- if(dialog==='vehicles')$('menu').refreshHauling?.()
+ if(dialog==='vehicles'){$('menu').refreshHauling?.();$('menu').refreshLift?.()}
  if(dialog==='routes'&&$('freightReport'))showFreight(c,$('freightReport'))
  if(dialog==='craft'&&$('project'))projectBoard($('project'))
  const plan=projectPlan(world,c),i=plan.resource,material=i===5?'coal':world.resources[i]
@@ -1886,7 +1959,7 @@ if(!mode&&hovered)$('info').textContent=hovered.range>(extra.kit.lens?20:12)?'Ap
  const impact=extra.airHit,descent=extra.landingSpeed
  const notice=impact&&impact.part!=='Landing gear'?impact.part+' impact Δv '+impact.dv.toFixed(1)+' m/s · ':
  descent!=null?(descent>4?'Hard landing':'Touchdown')+' · '+descent.toFixed(1)+' m/s down · ':''
- $('info').textContent=notice+'Throttle '+(extra.throttle||0)+'% · '+extra.speed+' m/s · '+Math.round(y)+' m · '+(extra.climb<0?'↓ ':'↑ ')+Math.abs(extra.climb||0)+' m/s · W/S power · A/D bank · ↓/↑ pitch · Q/E rudder · Space brake · Z center · V view · F exit'
+ $('info').textContent=notice+(extra.afloat?'Floats · ':'')+'Throttle '+(extra.throttle||0)+'% · '+extra.speed+' m/s · '+Math.round(y)+' m · '+(extra.climb<0?'↓ ':'↑ ')+Math.abs(extra.climb||0)+' m/s · W/S power · A/D bank · ↓/↑ pitch · Q/E rudder · Space brake · Z center · V view · F exit'
  }
  else if(mode)$('info').textContent=(mode===4?'Rocket · Space or O to launch':world.tech[mode]+' · W throttle · A/D steer')+' · V view · F exit'
  if(placement)$('info').textContent=placement.name+(placement.valid?' · Click to place':' · Site blocked')+' · R rotate · Esc cancel'
@@ -1926,6 +1999,7 @@ if(!mode&&hovered)$('info').textContent=hovered.range>(extra.kit.lens?20:12)?'Ap
  route.style.left=clamp(50+X(a)*42,14,86)+'%';route.style.top=first?'34%':clamp(50-Z(a)*28,25,73)+'%'
  route.textContent=d<10?'◆ '+material+' · Click':(Z(a)<0?'↶ ':'◆ ')+material+' · '+Math.round(d)+' m'}
  }
+ if(lift)$('info').textContent='Recovery #'+lift.id+' · '+lift.drone.phase+' · '+lift.drone.remaining+' m · Esc to return'
  if(dock){
  const trip=c.routes.find(r=>r.target===dock.target)
  $('info').textContent='Wind crane #'+dock.target+' · '+(trip?.state||'Idle')+' · '+(trip?.load||0)+' aboard · Esc to return'

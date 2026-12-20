@@ -23,7 +23,7 @@ export function launchHull(c,type,home,height,crews=[c]){
 // relocate a flown plane or put it into a player-built structure.
 export function clearStarterLane(crews,home,height){
  const c=crews[0],x=home.x+20,z=home.z-10
- const b=c.hulls.find(q=>q.type===4&&q.x===home.x+17&&q.z===z&&q.r===0)
+ const b=c.hulls.find(q=>q.type===4&&!q.liftFlight&&q.x===home.x+17&&q.z===z&&q.r===0)
  if(!b||!c.built.some(q=>q.k===24&&q.x===home.x+13&&q.z===home.z-38))return
  const y=height(home,x,z)
  if(y<.45||crews.some(w=>w.hulls.some(q=>q!==b&&!q.atSea&&Math.hypot(x-q.x,z-q.z)<10)||
@@ -31,7 +31,7 @@ export function clearStarterLane(crews,home,height){
  Object.assign(b,{x,y})
 }
 export function board(p,b){
- if(b.merchant||b.transfer!=null||b.ferry||p.mode||b.driver||Math.hypot(b.x-p.x,b.z-p.z)>(b.type===4?5.5:reach)||Math.abs(b.y-p.y)>2.2)return false
+ if(b.liftFlight||b.merchant||b.transfer!=null||b.ferry||p.mode||b.driver||Math.hypot(b.x-p.x,b.z-p.z)>(b.type===4?5.5:reach)||Math.abs(b.y-p.y)>2.2)return false
  if(b.hauling){b.hauling=false;b.job='Parked'}
  if(b.id<0){b.partialRun=true;delete b.loading;delete b.dockTime}
  b.driver=p.id
@@ -99,4 +99,102 @@ export function park(p,ground){
  b.driver=0
  b.y=Math.max(b.type>=4?0:.34,ground)
  p.hull=null;p.course=null;p.kit.autopilot=false;p.kit.anchor=false;p.mode=0;p.vx=p.vy=p.vz=p.pitch=p.roll=p.spin=p.omega=0
+}
+
+// A lifting robot travels empty to the aircraft and carries it back under
+// a four-metre sling. One reservation owns both legs, including after reload.
+const range=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z)
+export function recoveryPower(b,home){return 2+Math.ceil(range(b,home)/100)}
+function clearPad(p,b,crews){
+ for(const c of crews){
+ for(const h of c.hulls)if(h!==b&&!h.atSea&&range(h,p)<10)return false
+ for(const base of [c.built,c.sites])for(const q of base||[])if(!q.lifted&&range(p,q)<(q.k===2?13:6))return false
+ }
+ return true
+}
+function findPad(b,home,height,crews){
+ for(const radius of [Math.min(22.36,home.radius*.83),home.radius*.64]){
+ for(let i=0;i<24;i++){
+ const r=i*Math.PI/12,angle=r+Math.atan2(2,1)
+ const x=home.x+Math.sin(angle)*radius,z=home.z-Math.cos(angle)*radius
+ const pad={x,z,y:height(home,x,z),r}
+ if(pad.y>=.45&&clearPad(pad,b,crews))return pad
+ }
+ }
+}
+export function requestLift(c,b,home,height,crews){
+ if(!b||b.type!==4||b.driver||b.liftFlight)return 'Choose a parked plane'
+ if(range(b,home)<=home.radius+6)return 'Plane already at home'
+ if(c.hulls.some(q=>q.liftFlight))return 'Recovery drone already on a mission'
+ if(!c.robots)return 'Build a robot to recover a plane'
+ const cost=recoveryPower(b,home)
+ if(c.mill.power<cost)return 'Charge the battery to '+cost+' power'
+ const pad=findPad(b,home,height,crews)
+ if(!pad)return 'Clear a landing area at home'
+ c.mill.power-=cost;c.robots--
+ b.liftFlight={pad,x:pad.x,y:pad.y+4,z:pad.z,vx:0,vz:0,sx:0,sz:0,ux:0,uz:0,phase:'Launch'}
+}
+function rise(f,y,dt){
+ const d=y-f.y
+ f.y+=Math.sign(d)*Math.min(Math.abs(d),dt*8)
+ return Math.abs(d)<.001
+}
+function transit(f,to,dt,loaded){
+ const d=range(f,to),speed=loaded?23:36,acc=loaded?7:12
+ const target=Math.min(speed,Math.sqrt(2*acc*d),d/dt)/Math.max(.0001,d)
+ const dx=(to.x-f.x)*target-f.vx,dz=(to.z-f.z)*target-f.vz
+ const gain=Math.min(1,acc*dt/Math.max(.0001,Math.hypot(dx,dz)))
+ const ax=dx*gain/dt,az=dz*gain/dt
+ f.vx+=ax*dt;f.vz+=az*dt;f.x+=f.vx*dt;f.z+=f.vz*dt
+ if(loaded)swing(f,ax,az,dt)
+ if(d>.035||Math.hypot(f.vx,f.vz)>.25)return false
+ f.x=to.x;f.z=to.z;f.vx=f.vz=0
+ return true
+}
+function swing(f,ax,az,dt){
+ // Small-angle damped pendulum driven by the carrier's acceleration.
+ f.ux-=dt*(ax+9.81/4*f.sx+2.5*f.ux)
+ f.uz-=dt*(az+9.81/4*f.sz+2.5*f.uz)
+ f.sx+=dt*f.ux;f.sz+=dt*f.uz
+}
+export function advanceLift(c,b,home,height,crews,dt){
+ const f=b.liftFlight
+ if(!f)return
+ if(f.phase==='Launch'){
+ if(rise(f,30,dt))f.phase='Outbound'
+ }else if(f.phase==='Outbound'){
+ if(transit(f,b,dt,false))f.phase='Hooking'
+ }else if(f.phase==='Hooking'){
+ if(rise(f,b.y+4,dt)){f.loaded=true;f.phase='Lifting'}
+ }else if(f.phase==='Lifting'){
+ if(rise(f,30,dt))f.phase='Inbound'
+ }else if(f.phase==='Inbound'){
+ if(transit(f,f.pad,dt,true))f.phase='Settling'
+ }else{
+ swing(f,0,0,dt)
+ if(!clearPad(f.pad,b,crews)){
+ f.phase='Holding'
+ if(rise(f,30,dt)){
+ f.retry=(f.retry||0)-dt
+ if(f.retry<=0){
+ f.retry=1
+ const alt=findPad(b,home,height,crews)
+ if(alt){f.pad=alt;f.phase='Inbound'}
+ }
+ }
+ }else if(Math.hypot(f.sx,f.sz,f.ux,f.uz)<.12){
+ f.phase='Lowering'
+ if(rise(f,f.pad.y+4,dt)){
+ Object.assign(b,f.pad);delete b.liftFlight;c.robots++
+ return
+ }
+ }
+ }
+ if(f.loaded){
+ const x=f.x+f.sx,z=f.z+f.sz,y=f.y-Math.sqrt(Math.max(0,16-f.sx*f.sx-f.sz*f.sz))
+ f.loadVelocity={vx:(x-b.x)/dt,vy:(y-b.y)/dt,vz:(z-b.z)/dt}
+ b.x=x;b.y=y;b.z=z
+ const angle=f.pad.r-b.r
+ b.r+=Math.max(-dt*1.4,Math.min(dt*1.4,Math.atan2(Math.sin(angle),Math.cos(angle))))
+ }
 }

@@ -94,3 +94,52 @@ soft.airborne=true;soft.vy=-2
 fly(soft,1/120,0)
 assert.ok(soft.landingSpeed<4&&soft.throttle===1&&!soft.impact)
 console.log('PASS hard and soft touchdown readings, idle rollout and takeoff reset')
+import {flow} from '../rules/maritime.mjs'
+import {requestLift,advanceLift,board,recoveryPower} from '../rules/vehicles.mjs'
+for(const hz of [60,120,240]){
+ const floats=plane(0,0,48,0)
+ floats.throttle=0
+ const tick=n=>{for(let i=0;i<hz*n;i++)fly(floats,1/hz,-8,undefined,i/hz,flow)}
+ tick(4)
+ assert.ok(floats.afloat&&floats.x>4&&floats.y>=0&&floats.y<.4&&Math.abs(floats.pitch)+Math.abs(floats.roll)>.001)
+ floats.keys='b';tick(1)
+ assert.ok(Math.hypot(floats.vx,floats.vz)<.02)
+ floats.keys='wu';tick(7)
+ assert.ok(!floats.afloat&&floats.y>10)
+ console.log('PASS',hz,'Hz seaplane float trim, current drift, braking and takeoff')
+ const home={x:0,z:-130,radius:27},height=()=>1
+ let cargo={type:4,x:301,y:1.4,z:-464,r:3.9,id:3}
+ let crew={robots:1,hulls:[cargo],built:[],mill:{power:6}}
+ const book=()=>requestLift(crew,cargo,home,height,[crew])
+ assert.equal(recoveryPower(cargo,home),7)
+ assert.ok(book()&&!cargo.liftFlight&&crew.robots===1)
+ crew.mill.power=7
+ cargo.driver=3;assert.ok(book());cargo.driver=0
+ assert.equal(book(),undefined)
+ assert.ok(book()&&crew.robots===0&&crew.mill.power===0)
+ assert.equal(board({x:301,y:1.4,z:-464,kit:{}},cargo),false)
+ let swinging=false,resumed=false,blocked=false
+ for(let i=0;i<hz*90&&cargo.liftFlight;i++){
+ const f=cargo.liftFlight
+ if(f.loaded&&Math.hypot(f.sx,f.sz)>.4)swinging=true
+ if(!resumed&&f.loaded&&cargo.y>15){
+ crew=JSON.parse(JSON.stringify(crew));cargo=crew.hulls[0];resumed=true
+ }
+ if(!blocked&&f.phase==='Lowering'){
+ crew.built.push({...f.pad,k:14});blocked=true
+ }
+ const {x,y,z}=cargo
+ advanceLift(crew,cargo,home,height,[crew],1/hz)
+ assert.ok(Math.hypot(cargo.x-x,cargo.y-y,cargo.z-z)<.6,'continuous movement')
+ }
+ assert.ok(swinging&&resumed&&blocked&&!cargo.liftFlight)
+ assert.ok(Math.hypot(cargo.x-crew.built[0].x,cargo.z-crew.built[0].z)>=6)
+ assert.ok(crew.robots===1&&crew.mill.power===0&&cargo.id===3&&crew.hulls.length===1)
+ assert.equal(board({x:cargo.x,y:cargo.y,z:cargo.z,kit:{},id:8},cargo),true)
+ console.log('PASS',hz,'Hz remote aircraft pickup, reserved resources, suspended load, restart and alternate pad')
+}
+const crossing=plane(0,26,6.2,0)
+const movingLoad={...parked,y:26,liftFlight:{loadVelocity:{vx:0,vy:0,vz:14}}}
+resolve([crossing],[movingLoad])
+assert.ok(crossing.vz>14&&crossing.impact.part==='Fuselage')
+console.log('PASS moving sling load transfers relative impact to crossing pilot')

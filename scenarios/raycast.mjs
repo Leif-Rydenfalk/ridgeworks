@@ -40,7 +40,11 @@ for(let j=0;j<threads;j++){
  assert.ok(slope*Math.cos(center*Math.PI/84)<0,'wind ribbon direction')
 }
 console.log('PASS 48 visible trade wind ribbons follow sailing lanes')
-assert.equal(templates.length,40)
+assert.equal(templates.length,42)
+assert.equal(templates[droneTemplate].children.filter(q=>q.name==='blade').length,4)
+const cable=new T.Box3().setFromObject(templates[slingTemplate])
+assert.ok(Math.abs(cable.max.y-cable.min.y-1)<.001)
+console.log('PASS four recovery rotors and unit length sling')
 const raft=templates[1].clone()
 showDeck(raft,[[1,2],[3,4]],false)
 assert.equal(raft.deckCrates.children.length,4)

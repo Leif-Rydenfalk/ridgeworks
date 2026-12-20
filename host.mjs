@@ -9,7 +9,7 @@ import {deckStatus,handleDeck,flow,sailing,order,labor,installCrane,supplyProjec
 import {carried,cutsPier,deckHeight,landing,harborContacts,payloadKg,sinkage,driftYaw,mass,refit,rudderGain} from './rules/harbor.mjs'
 import {parking,bookFerry,recall} from './rules/ferry.mjs'
 import {reaperPlan,cutDeposit,haul,setHauling,loadRover,unloadRover,trailPlan,roverSpec,roverObstacles,driveRover,depot,loadSize} from './rules/rover.mjs'
-import {hullTypes,reach,launchHull,clearStarterLane,board,trackHull,park,embark,detach,followPilot,passHelm} from './rules/vehicles.mjs'
+import {recoveryPower,requestLift,advanceLift,hullTypes,reach,launchHull,clearStarterLane,board,trackHull,park,embark,detach,followPilot,passHelm} from './rules/vehicles.mjs'
 import {systemLayout,surfaceSites,advanceSites,extract} from './rules/surface.mjs'
 import {integrate,fly,aircraftContacts} from './rules/motion.mjs'
 import {checkpointSource,manifest,stow,settleCargo,minerals} from './rules/surface.mjs'
@@ -132,7 +132,7 @@ for(const c of crews){
  else launchHull(c,5,islands[c.id],beachHeight)
  }
  for(const b of c.hulls){if(b.type===6)b.design=roverSpec(b.design.cells,{},true)??b.design
- delete b.passenger;b.driver=0;b.y=Math.max(b.type>=4?0:.34,beachHeight(nearbyHull(b),b.x,b.z))}
+ delete b.passenger;b.driver=0;if(!b.liftFlight)b.y=Math.max(b.type>=4?0:.34,beachHeight(nearbyHull(b),b.x,b.z))}
 }
 if(personal)clearStarterLane(crews,islands[0],beachHeight)
 function nearbyHull(b){return islands.reduce((a,q)=>distance(q,b)-q.radius<distance(a,b)-a.radius?q:a)}
@@ -307,6 +307,11 @@ function act(p,m){
  if(m.op==='join'&&crews[arg]&&arg!==p.crew){let old=p.crew;releaseHull(p);p.crew=arg;delete crews[arg].woodCamp;p.work=0;equip(p);delete crews[old].votes[p.id];elect(crews[old]);spawn(p);elect(crews[arg]);return}
  if(m.op==='home'){if(p.homeAt>t)return tell(p,'Rescue cooldown');let hp=p.hp,h=p.hunger;spawn(p);p.hp=hp;p.hunger=h;p.homeAt=t+60;return}
  if(m.op==='orbit'){if(c.tech<5)return tell(p,'Research rockets first');if(p.mode)return tell(p,'Exit before boarding the rocket');return act(p,{op:'vehicle',n:5,walk:true})}
+ if(m.op==='recover'){
+ if(p.id!==c.leader)return tell(p,'Only the elected leader can dispatch the recovery drone')
+ const b=c.hulls.find(h=>h.id===m.id)
+ return tell(p,requestLift(c,b,islands[c.id],beachHeight,crews)||'Robot dispatched to recover the plane')
+ }
  if(m.op==='ferry'){
  const w=c.routes.find(r=>r.target===arg)
  const b=c.hulls.find(h=>h.id===m.id)
@@ -471,7 +476,7 @@ function act(p,m){
  releaseHull(p);p.x=foot.x;p.y=foot.y;p.z=foot.z
  return}
  if(p.approach&&!m.id&&!m.walk){p.approach=null;return tell(p,'Walk cancelled')}
- const b=[...c.hulls,...c.routes.filter(w=>w.id===m.id)].filter(h=>!h.driver&&!h.merchant&&h.transfer==null&&!h.ferry&&(m.id||m.walk||Math.abs(h.y-p.y)<=2.2)&&(!m.id||h.id===m.id)&&(arg<0||arg===h.type)).sort((u,v)=>distance(u,p)-distance(v,p))[0]
+ const b=[...c.hulls,...c.routes.filter(w=>w.id===m.id)].filter(h=>!h.driver&&!h.liftFlight&&!h.merchant&&h.transfer==null&&!h.ferry&&(m.id||m.walk||Math.abs(h.y-p.y)<=2.2)&&(!m.id||h.id===m.id)&&(arg<0||arg===h.type)).sort((u,v)=>distance(u,p)-distance(v,p))[0]
  if(!b)return tell(p,'No free vehicle · craft one with R')
  p.approach=null
  if(board(p,b))seatsChanged=true
@@ -591,7 +596,7 @@ function step(dt){
  const range=distance(p,b)
  if(range<p.bestRange-.5){p.bestRange=range;p.until=t+12}
  if(f||side||p.mode||!c.hulls.includes(b)&&!c.routes.includes(b))p.approach=null
- else if(b.transfer!=null||b.ferry||b.merchant){p.approach=null;tell(p,'Vehicle reserved for a crossing')}
+ else if(b.liftFlight||b.transfer!=null||b.ferry||b.merchant){p.approach=null;tell(p,'Vehicle reserved for a crossing')}
  else if(b.driver||t>p.until){tell(p,b.driver?'Seat taken':'Cannot catch this vehicle');p.approach=null}
  else if(board(p,b)){seatsChanged=true;p.approach=null}
  else{f=1;heading=Math.atan2(b.x-p.x,p.z-b.z)}
@@ -606,7 +611,7 @@ function step(dt){
  const unloaded=unloadRover(p,c,islands[b.island])
  if(unloaded)tell(p,a.tier?'Stored '+unloaded+' at the wharf · Cargo routes in Build':'Unloaded '+unloaded+' resources at camp')
  }
- else if(p.mode===3){fly(p,dt,groundAt(p,a),runwayHeight);aircraft.push(p)}
+ else if(p.mode===3){fly(p,dt,groundAt(p,a),runwayHeight,t,flow);aircraft.push(p)}
  else if(p.mode!==4){
  if(p.hull&&(f||side)&&p.kit.autopilot){
  p.kit.autopilot=false;p.course=null;p.kit.cruise=false;tell(p,'Manual steering')}
@@ -669,7 +674,10 @@ function step(dt){
  trackHull(p)
  survival(p,dt,land)
  }
- for(const c of crews)for(const b of c.hulls)if(b.hauling)haul(b,c,islands[b.island],t,dt,beachHeight,gatherAt,crews)
+ for(const c of crews)for(const b of c.hulls){
+ if(b.hauling)haul(b,c,islands[b.island],t,dt,beachHeight,gatherAt,crews)
+ if(b.liftFlight)advanceLift(c,b,islands[c.id],beachHeight,crews,dt)
+ }
  if(aircraft.length){
  const flying=aircraft.filter(p=>p.mode===3)
  aircraftContacts(flying,crews,runwayHeight)
@@ -683,6 +691,7 @@ function step(dt){
  }
  for(const p of players.values())if(p.impact){
  p.lastImpact={...p.impact,until:t+4};delete p.impact
+ if(p.mode===3)p.privateAt=undefined
  }
  const buckets=new Map()
  for(let q of players.values())if(q.awake&&!q.space&&q.y<9&&!(q.hiddenUntil>t)&&!(crews[q.crew].gov.peace>t)){
@@ -812,6 +821,11 @@ function actorSample(region){
  const workers=[],ships=[],mobs=[],haulers=[]
  for(const c of crews){
  for(const b of c.hulls)if(b.hauling&&distance(region,b)<215)haulers.push(['r'+c.id+':'+b.id,null,0,b.x,b.y,b.z,b.r,0,0,0,1,b.pitch||0,b.roll||0,b.r])
+ for(const b of c.hulls)if(b.liftFlight){
+ const f=b.liftFlight,key=c.id+':'+b.id
+ if(distance(region,f)<230)haulers.push(['d'+key,null,0,f.x,f.y,f.z,0,0,0,0,1,0,0,0])
+ if(f.loaded&&distance(region,b)<230)haulers.push(['a'+key,null,0,b.x,b.y,b.z,b.r,0,0,0,1,0,0,b.r])
+ }
  for(let i=0;i<c.hands.length;i++){
  const w=c.hands[i]
  if(distance(region,w)<165)workers.push({id:c.id+'-'+i,x:w.x,y:w.y,z:w.z,r:w.r,load:w.load,boat:w.boat,bot:w.bot})}
@@ -913,7 +927,13 @@ function broadcast(){
  })))
  const rovers=crews.flatMap(c=>c.hulls.filter(b=>b.type===6&&b.driver).map(({driver,design,bins,island,powered,switchOn,auxOn,phase,drumSpeed,drumOn,cut,tools,tilt,lifting,stalled})=>({driver,design,bins,island,powered,switchOn,auxOn,phase,drumSpeed,drumOn,cut,tools,tilt,lifting,stalled})))
  const deckPlans=crews.flatMap(c=>c.hulls.filter(b=>b.atSea).map(b=>({crew:c.id,id:b.id,design:b.design,island:b.island,bins:b.bins,atSea:true})))
- const parked=crews.flatMap(c=>c.hulls.filter(b=>!b.driver&&!b.atSea&&!b.merchant).map(b=>({...b,crew:c.id})))
+ const parked=crews.flatMap(c=>c.hulls.filter(b=>!b.driver&&!b.atSea&&!b.merchant).map(b=>{
+ if(b.type!==4)return {...b,crew:c.id}
+ const f=b.liftFlight,home=islands[c.id]
+ return {id:b.id,type:4,crew:c.id,x:b.x,y:b.y,z:b.z,r:b.r,reserved:!!f,
+ cost:!f&&distance(b,home)>home.radius+6?recoveryPower(b,home):0,
+ drone:f?{phase:f.phase,x:f.x,y:f.y,z:f.z,loaded:!!f.loaded,remaining:Math.ceil(distance(f,f.loaded?f.pad:b))}:undefined}
+ }))
  const operations=crews.map(()=>[])
  for(const [i,r] of sitesOnPlanets.entries())if(r.owner>=0){
  const cargo=yards[r.owner].ships.filter(q=>q.node===rocks.length+i&&q.role==='cargo')
@@ -1073,7 +1093,7 @@ function broadcast(){
  const deck=skipper?.hull&&deckStatus(c,skipper,nearby(skipper))
  const boat=p.mode===1||p.mode===2?{kg:mass(p),id:p.hull?.id,rig:p.hull?.rig||0,impact:p.lastImpact?.until>t?p.lastImpact:undefined}:undefined
  // Separate WebSocket messages in a single write. Never memoize private inventory.
- const inventory={landingSpeed:p.mode===3?p.landingSpeed:undefined,airHit:p.mode===3&&p.lastImpact?.until>t?p.lastImpact:undefined,deck,...privateState(p,groundAt(p,nearby(p))),boat,flow:flow(p.x,p.z)}
+ const inventory={afloat:p.mode===3&&p.afloat||undefined,landingSpeed:p.mode===3?p.landingSpeed:undefined,airHit:p.mode===3&&p.lastImpact?.until>t?p.lastImpact:undefined,deck,...privateState(p,groundAt(p,nearby(p))),boat,flow:flow(p.x,p.z)}
  bytes=Buffer.concat([bytes,textFrame(serialize({private:inventory}))])
  }
  if(!sock.sendFrame(bytes,inventoryDue?2:1))continue

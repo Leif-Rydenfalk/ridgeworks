@@ -81,7 +81,10 @@ async function connect(legacy=!!process.env.RIDGE_LEGACY,fastOrbit=false,cookie,
  assert.equal(d.yard.delivered,40+c.team%8)
  }
  }
- if(d.private){if(d.private.airHit)c.airHit=d.private.airHit;c.inventory=(c.inventory||0)+1;c.kit=d.private.kit;c.deck=d.private.deck}
+ if(d.private){if(d.private.airHit&&!c.airHit){
+ c.airHit=d.private.airHit;c.impactFrame=c.snap
+ }
+ c.inventory=(c.inventory||0)+1;c.kit=d.private.kit;c.deck=d.private.deck}
  if(Number.isInteger(d.route))c.route=d.route
  if(d.correct)c.correction=d.correct
  if(Number.isInteger(d.payload)){c.load=d.payload;c.manifest=d.manifest}
@@ -117,26 +120,68 @@ try{
  const fixture=JSON.parse(readFileSync(join(dir,'runway-seed.json'),'utf8'))
  const team=fixture.crews[0]
  const first=team.hulls.find(q=>q.type===4)
- Object.assign(first,{x:-1,z:-162,r:0})
- const other={...first,id:team.hulls.length+1,z:-179,r:Math.PI}
+ // Both pilots can board in the same tick. A walk to one seat would
+ // leave the first plane drifting across the runway with the current.
+ Object.assign(first,{x:-5.5,z:-161.3,r:Math.PI/2})
+ const other={...first,id:team.hulls.length+1,x:4.6,z:-161.3,r:-Math.PI/2}
  team.hulls.push(other)
  writeFileSync(join(dir,'runway.json'),JSON.stringify(fixture),{flag:'wx'})
  await start('midgame','runway')
- const north=await connect(),south=await connect(false,false,null,3),witness=await connect()
+ const eastbound=await connect(),westbound=await connect(false,false,null,3),witness=await connect()
  const seat=(c,id)=>c.snap?.people.find(row=>row[0]===id)
- north.send('vehicle',{id:first.id});south.send('vehicle',{id:other.id})
- await until(()=>[north,south,witness].every(c=>seat(c,north.id)?.[7]===3&&seat(c,south.id)?.[7]===3),'both aircraft occupied')
- for(let i=0;i<30&&!(north.airHit&&south.airHit);i++){
- north.send('move',{keys:'w'});south.send('move',{keys:'w'})
+ eastbound.send('vehicle',{id:first.id});westbound.send('vehicle',{id:other.id})
+ await until(()=>[eastbound,westbound,witness].every(c=>seat(c,eastbound.id)?.[7]===3&&seat(c,westbound.id)?.[7]===3),'both aircraft occupied')
+ for(let i=0;i<30&&!(eastbound.airHit&&westbound.airHit);i++){
+ eastbound.send('move',{keys:'w'});westbound.send('move',{keys:'w'})
  await pause(100)
  }
- for(const c of [north,south,witness]){
- assert.ok(seat(c,north.id)[5]-seat(c,south.id)[5]>6.3,'airframes stay apart')
- if(c!==witness)assert.equal(c.airHit?.part,'Fuselage')
+ // Check the frame carrying the actual contact, before the current
+ // turns and slides the planes past each other during continued thrust.
+ for(const c of [eastbound,westbound]){
+ c.send('move',{keys:'b'})
+ assert.equal(c.airHit?.part,'Fuselage')
+ const row=id=>c.impactFrame.people.find(p=>p[0]===id)
+ // The centre spacing changes as the floats pitch on different waves.
+ // Compare the actual nose probes (0.61 m radius) in world space.
+ function nose(q){
+ const pitch=q[11],roll=q[12],yaw=q[13]
+ const up=Math.cos(roll),side=Math.sin(roll)
+ const back=-2.6*Math.cos(pitch)+up*Math.sin(pitch)
+ return [q[3]+side*Math.cos(yaw)-back*Math.sin(yaw),q[4]+up*Math.cos(pitch)+2.6*Math.sin(pitch),q[5]+side*Math.sin(yaw)+back*Math.cos(yaw)]
  }
+ const a=nose(row(eastbound.id)),b=nose(row(westbound.id))
+ const gap=Math.hypot(...b.map((x,i)=>x-a[i]))
+ assert.ok(a[0]<b[0]&&gap>=1.214&&gap<1.6,'separate nose probes at impact '+gap)
+ }
+ assert.ok(seat(witness,eastbound.id)[3]<seat(witness,westbound.id)[3],'observer sees the correct flight order')
  assert.equal(witness.airHit,undefined)
- assert.ok(Math.abs(north.airHit.dv-south.airHit.dv)<.001,'matching collision impulses')
+ assert.ok(Math.abs(eastbound.airHit.dv-westbound.airHit.dv)<.001,'matching collision impulses')
  console.log('PASS two opposing aircraft, matched pilot impacts and private telemetry')
+ await stop()
+ Object.assign(first,{x:85,z:-138})
+ team.mill.power=40
+ writeFileSync(join(dir,'lift.json'),JSON.stringify(fixture),{flag:'wx'})
+ await start('midgame','lift')
+ const leader=await connect(),helper=await connect()
+ const craft=c=>c.snap?.parked.find(b=>b.type===4&&b.id===first.id&&b.crew===0)
+ await until(()=>craft(helper)&&craft(leader),'remote aircraft')
+ helper.send('recover',{id:first.id});await pause(250)
+ assert.ok(!craft(helper).reserved&&helper.snap.crew.robots===3)
+ leader.send('recover',{id:first.id});leader.send('recover',{id:first.id})
+ await until(()=>craft(helper)?.drone,'recovery visible to crew')
+ helper.send('vehicle',{id:first.id})
+ await until(()=>craft(helper)?.drone?.loaded,'robot lifts aircraft')
+ assert.equal(helper.snap.crew.robots,2)
+ await until(()=>craft(leader)?.drone?.phase==='Inbound','load reaches travel height')
+ await stop();await start('midgame','lift')
+ const returningPilot=await connect()
+ await until(()=>craft(returningPilot),'sling reload')
+ assert.ok(craft(returningPilot).y>15&&craft(returningPilot).reserved)
+ assert.equal(returningPilot.snap.crew.robots,2)
+ await until(()=>craft(returningPilot)?.reserved===false,'delivery and robot release')
+ assert.equal(returningPilot.snap.crew.robots,3)
+ assert.ok(Math.hypot(craft(returningPilot).x,craft(returningPilot).z+130)<27)
+ console.log('PASS shared recovery leader, duplicate request, crew reservation, restart and robot release')
  await stop()
  await start('midgame','manifest')
  const helm=await connect(),loader=await connect(),bystander=await connect()

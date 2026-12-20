@@ -155,11 +155,17 @@ Open M and choose Crane · swing and lift. Press Enter to run. G turns the pedes
 
 On the second tool page select Hinge. T cycles through free rotation and 30°, 60°, 90° or 120° travel. R aims the axis, and X reverses travel before placement. Give the moving side clearance. An extra welded path across the joint locks it. G drives an unwired servo. B connects a switch, sensor or gate instead. The gauge shows the measured angle and current target. STALLED means a hinge has stopped short of its target. Check the load and clearance. The motor returns to zero when its signal turns off. These articulated machines run in the physics workshop. Island tippers still use a motor opposite a free bearing.
 
+### Recover a distant plane
+
+Open Vehicles on foot. The elected leader can choose Recover for a parked aircraft more than six metres beyond the home island radius. The drone reserves one robot and uses two battery units plus one per 100 metres from home, rounded up. The cost appears before dispatch. Use a battery and generators to store power. Only one recovery can run per crew.
+
+Choose Watch recovery to follow the drone, then Escape to return. The cyan dot on the T chart shows the drone. The sling swings as the drone accelerates and brakes. If a new structure blocks landing, the drone looks for a clear pad. If all pads are occupied, move a machine or park a vehicle elsewhere. The robot resumes work once the aircraft is down. Saved missions resume on the next session.
+
 ## Building and flight
 
 B opens the coastal building palette. Select a structure, move and look to position the preview, and rotate with R. Click to build or press Escape to cancel. The server verifies each site and charges the crew’s stores on acceptance.
 
-The plane starts in chase view. Drag to orbit, scroll to zoom, Z to center, V for cockpit view. W and S adjust retained engine power. Pull back with Down or Shift, push forward with Up or C. A and D bank, Q and E operate the rudder. On the ground use Space to cut power and brake. The flight model uses assisted trim and a 64 m ceiling. Watch the vertical speed arrow as you flare. Touch down at less than 4 m/s of descent to keep your speed. A harder landing cuts the throttle and slows the plane. Twin floats allow water landings. The display keeps your touchdown descent rate through rollout and reports airborne strikes by part and velocity change. A wing strike turns the aircraft, and the other pilot feels the opposite impulse. Leave room for a 9.1 m wingspan when placing machines next to your runway. In older private campaigns, an aircraft at the exact original starting position shifts three metres to clear the wave buoy if the new parking space is empty.
+The plane starts in chase view. Drag to orbit, scroll to zoom, Z to center, V for cockpit view. W and S adjust retained engine power. Pull back with Down or Shift, push forward with Up or C. A and D bank, Q and E operate the rudder. On the ground use Space to cut power and brake. The flight model uses assisted trim and a 64 m ceiling. Watch the vertical speed arrow as you flare. Touch down at less than 4 m/s of descent to keep your speed. A harder landing cuts the throttle and slows the plane. Twin floats ride the waves and drift with the local current. Hold Space to brake on water. Raise power with W and use Shift to take off again. The display keeps your touchdown descent rate through rollout and reports airborne strikes by part and velocity change. A wing strike turns the aircraft, and the other pilot feels the opposite impulse. Leave room for a 9.1 m wingspan when placing machines next to your runway. In older private campaigns, an aircraft at the exact original starting position shifts three metres to clear the wave buoy if the new parking space is empty.
 
 Run npm run test:boarding after building to exercise the browser with a disposable campaign. Set CHROME to the browser executable if needed. RIDGE_SURVEY=1 extends the test through a flight to Saffron, first-person mining and a hauler order.
 
@@ -194,6 +200,8 @@ Other pilots see the orientation and layout of a ship with up to 384 welded bloc
 ![Island navigation](evidence/iron-island.jpg)
 
 ## Verification
+
+Run `RIDGE_LIFT=1 npm run test:boarding` on the built game to take off, land on water, return home on foot with rescue, dispatch the drone, watch the lift and board again.
 
 To measure a moving crowd on a disposable local host, run `RIDGE_PROFILE=1 RIDGE_TEST_PLAYERS=128 RIDGE_STEPS=120 RIDGE_SPREAD=1 node scenarios/multiplayer.mjs --load` after building. Set `RIDGE_INPUT_HZ=60` for browser-rate movement input. Use `RIDGE_CLIENT_THREADS=3` to split clients across three threads for the same timed interval. The test checks movement, turning and crew isolation and fails if any group sends fewer than 80% of the requested commands per second. Set `RIDGE_JSON_INPUT=1` to compare against text commands without changing the snapshot format. The report includes the slowest client's update rate, time between frames, bandwidth and server timing. These measurements include the local client workload and exclude rendering and internet latency.
 

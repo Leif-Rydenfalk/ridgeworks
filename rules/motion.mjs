@@ -1,21 +1,35 @@
 import {sinkage,cargoRoll} from './harbor.mjs'
 // Assisted trim, dynamic pressure lift and coordinated turns. Metres and seconds.
-export function fly(p,dt,terrain,heightAt){
+export function fly(p,dt,terrain,heightAt,t=0,current){
  const key=k=>+p.keys.includes(k),limit=(x,a,b)=>Math.min(b,Math.max(a,x))
- const floor=Math.max(0,terrain),ground=p.y<=floor+.12&&p.vy<=.1
+ const floor=Math.max(0,terrain),wet=terrain<0&&p.y<.4
+ const ground=wet?p.vy<.6:p.y<=floor+.12&&p.vy<=.1
  const brake=ground&&key('b')
  p.throttle=brake?0:limit(p.throttle+(key('w')-key('s'))*.55*dt,0,1)
  // Preserve sideways and backward impulses. Only forward airspeed lifts.
  const sin=Math.sin(p.bearing),cos=Math.cos(p.bearing)
+ const sea=wet&&ground&&current&&!brake?current(p.x,p.z):null
+ const free=sea?1/(1+(Math.hypot(p.vx,p.vz)/6)**2):0
  const ahead=sin*p.vx-cos*p.vz
- const slip=(cos*p.vx+sin*p.vz)*Math.exp(-(ground?7:1.6)*dt)
+ const slip=(cos*p.vx+sin*p.vz)*Math.exp(-(ground?7*(1-free):1.6)*dt)
  let speed=Math.max(0,ahead)
  const elevator=key('u')-key('c'),bank=key('d')-key('a'),rudder=key('e')-key('q')
+ // Sample bow and stern of each float. The nose rides higher on
+ // the step and the current matters less as the wheels leave the water.
+ let trimSea=0,list=0,waterline=0
+ if(wet){
+ const wave=(bow,side)=>ocean(p.x+sin*bow+cos*side,p.z-cos*bow+sin*side,t)
+ const a=wave(1.6,1.09),b=wave(1.6,-1.09),c=wave(-1.6,1.09),d=wave(-1.6,-1.09)
+ const plane=Math.min(1,speed/21)
+ waterline=Math.max(0,.065+(a+b+c+d)*.25+.06*plane)
+ trimSea=Math.atan2(a+b-c-d,6.4)+.045*plane
+ list=Math.atan2(b+d-a-c,4.36)
+ }
  const authority=Math.min(1,speed/18)
- p.spin+=((ground?0:bank*.98*authority)-p.roll)*18*dt-p.spin*6*dt
+ p.spin+=((ground?list:bank*.98*authority)-p.roll)*18*dt-p.spin*6*dt
  p.roll+=p.spin*dt
  const trim=p.kit.glide&&speed>23?limit((9.81/(speed**2*Math.cos(p.roll))-.011)/.043,-.22,.16):limit((30-speed)*.009,-.21,.09)
- p.omega+=((elevator*.32*authority+trim*(ground?0:1)-p.pitch)*16-6*p.omega)*dt
+ p.omega+=((elevator*.32*authority+(ground?trimSea:trim)-p.pitch)*16-6*p.omega)*dt
  p.pitch+=p.omega*dt
  const turn=ground?(rudder||bank)*.82*authority:9.81*Math.tan(p.roll)/Math.max(speed,14)+rudder*.24*authority
  const yaw=p.yawRate||0
@@ -23,14 +37,20 @@ export function fly(p,dt,terrain,heightAt){
  p.bearing=(p.bearing+(turn+yaw)*dt)%(Math.PI*2)
  const alpha=p.pitch-Math.atan2(p.vy,Math.max(6,speed))
  const lift=speed**2*limit(.011+.043*alpha,-.013,.022)*limit(2.4-3*Math.abs(alpha),.24,1)
- speed=Math.max(0,speed+dt*(15*p.throttle-speed**2*(.005+.012*alpha**2)-(ground?0:9.81*Math.sin(p.pitch))-(ground?brake?16:1:0)))
- speed+=Math.min(0,ahead)*Math.exp(-(ground?5:1.4)*dt)
+ speed=Math.max(0,speed+dt*(15*p.throttle-speed**2*(.005+.012*alpha**2)-(ground?0:9.81*Math.sin(p.pitch))-(ground?brake?16:wet?Math.min(2.8,speed*.14):1:0)))
+ speed+=Math.min(0,ahead)*Math.exp(-(ground?5*(1-free):1.4)*dt)
  p.vx=Math.sin(p.bearing)*speed+Math.cos(p.bearing)*slip
  p.vz=-Math.cos(p.bearing)*speed+Math.sin(p.bearing)*slip
+ if(sea){
+ const gain=1-Math.exp(-dt*.95*free)
+ p.vx+=(sea.cx-p.vx)*gain;p.vz+=(sea.cz-p.vz)*gain
+ }
  p.x=limit(p.x+p.vx*dt,-810,810);p.z=limit(p.z+p.vz*dt,-810,810)
  p.vy+=(lift*Math.cos(p.roll)-9.81-.42*p.vy)*dt
  p.y+=p.vy*dt
- touchdown(p,heightAt?heightAt(p):floor)
+ const end=heightAt?heightAt(p):terrain
+ touchdown(p,end<0?waterline:end)
+ p.afloat=end<0&&p.y<=waterline+.12
 }
 function touchdown(p,terrain){
  const floor=Math.max(0,terrain)
@@ -108,10 +128,11 @@ function lever(p,point,n){
  const x=point.x-p.x,z=point.z-p.z
  return x*n.z-z*n.x
 }
-function strike(p,q,a,b,n,depth){
+function strike(p,q,a,b,n,depth,otherVelocity){
  const l=lever(p,a,n),r=q?lever(q,b,n):0
  const rate=body=>body.yawRate||0
- const closing=(p.vx-(q?.vx||0))*n.x+(p.vy-(q?.vy||0))*n.y+(p.vz-(q?.vz||0))*n.z+l*rate(p)-(q?r*rate(q):0)
+ const velocity=q??otherVelocity
+ const closing=(p.vx-(velocity?.vx||0))*n.x+(p.vy-(velocity?.vy||0))*n.y+(p.vz-(velocity?.vz||0))*n.z+l*rate(p)-(q?r*rate(q):0)
  // Equal mass aircraft, I/m = 6 m². Parked craft and foundations are fixed.
  const share=q ? .5 : 1
  const dv=Math.max(0,-1.12*closing)/(1/share+(l*l+r*r)/6)
@@ -129,7 +150,7 @@ function strike(p,q,a,b,n,depth){
  apply(p,1,l,a)
  if(q)apply(q,-1,r,b)
 }
-function touch(p,q,points,other){
+function touch(p,q,points,other,otherVelocity){
  let nearest
  for(const a of points)for(const b of other){
  const dx=a.x-b.x,dz=a.z-b.z,sum=a.r+b.r
@@ -144,7 +165,7 @@ function touch(p,q,points,other){
  }
  }
  if(!nearest)return false
- strike(p,q,nearest.a,nearest.b,nearest.normal,nearest.depth)
+ strike(p,q,nearest.a,nearest.b,nearest.normal,nearest.depth,otherVelocity)
  return true
 }
 function obstacle(b){
@@ -177,7 +198,7 @@ export function aircraftContacts(planes,crews,ground){
  shapes.delete(p);shapes.delete(q);changed=true
  }
  }
- for(const b of fixed)if(close(p,b)&&touch(p,null,shape(p),shape(b))){
+ for(const b of fixed)if(close(p,b)&&touch(p,null,shape(p),shape(b),b.liftFlight?.loadVelocity)){
  shapes.delete(p);changed=true
  }
  }
