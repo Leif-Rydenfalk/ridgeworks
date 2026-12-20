@@ -1,6 +1,6 @@
 function sandbox(){
 let orbitalWS=null,spaceID=0,orbitActive=false,spaceOre=0,lastMsg=0,remoteShips=new Map(),oreBodies=[]
-let orbitHz=30,nextPose=0,binaryPilot=false
+let orbitHz=30,nextPose=0,binaryPilot=false,binaryJet=false
 const designs=new Map()
 let confirmedHull=0,publication=0,published=null,sharedYard=null,freightNode=0,clockTarget=null,myCrew=0
 let shield=100
@@ -73,7 +73,7 @@ function glidePeers(dt,center){
  m.visible=m.position.distanceToSquared(center)>2.25
  }}
 function spaceSend(data){
- if(orbitalWS?.readyState===1)orbitalWS.send(binaryPilot&&data.op==='pose'?packPilotPose(data):JSON.stringify(data))
+ if(orbitalWS?.readyState===1)orbitalWS.send(binaryPilot&&data.op==='pose'&&(data.pilot||!data.velocity||binaryJet)?packPilotPose(data):JSON.stringify(data))
  else if(['prospect','replace','batchShips','commission','mine','surface','drill','reroute'].includes(data.op)&&scenario==='launch')toast('Waiting for the orbital link')}
 function correctPosition(at){
  let target=vec(...at)
@@ -114,7 +114,7 @@ function connectedSpace(){
  if(d.down){stop();toast('Rescued at Juniper · cargo returned to deposits');return}
  if(d.id){
  if(d.flowControl)receipt=snapshotReceipt(orbitalWS)
- orbitHz=d.orbitHz===60?60:30;binaryPilot=d.pilotPose===1;nextPose=0
+ orbitHz=d.orbitHz===60?60:30;binaryPilot=d.pilotPose===1;binaryJet=d.jetPose===1;nextPose=0
  spaceID=d.id
  if(!d.resumed){
  let crew=history.state?.ridgeCrew

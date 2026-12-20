@@ -410,7 +410,8 @@ async function main(){
  }
  if(process.env.RIDGE_SORTIE){
  page.setDefaultTimeout(90000)
- const {isOrbitFrame,unpackOrbit}=await import('../rules/snapshot.mjs')
+ const {isOrbitFrame,unpackOrbit,expandFleet}=await import('../rules/snapshot.mjs')
+ const {inflateRawSync}=require('node:zlib')
  const cargo=[]
  let pilotID,hullReady,belt,baseline
  const waitForFlight=async (test,timeout=90000)=>{
@@ -418,7 +419,7 @@ async function main(){
  while(!test()){assert.ok(Date.now()<until,'flight data timed out');await page.waitForTimeout(80)}
  }
  page.on('websocket',socket=>socket.on('framereceived',({payload})=>{
- const data=typeof payload==='string'?payload:payload.buffer.slice(payload.byteOffset,payload.byteOffset+payload.byteLength)
+ const data=typeof payload==='string'?payload:expandFleet(payload.buffer.slice(payload.byteOffset,payload.byteOffset+payload.byteLength),inflateRawSync)
  const d=typeof data==='string'?JSON.parse(data):isOrbitFrame(data)?unpackOrbit(data,baseline):{}
  if(d.fleet)baseline=d
  if(Number.isInteger(d.payload))cargo.push(d.payload)

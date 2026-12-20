@@ -132,6 +132,12 @@ const scenario=`
  spaceSend({op:'pose',x:2,y:3,z:4,face:0,docked:true,pilot:false})
  assert.ok(readPilotPose(outgoing.pop()).docked)
  assert.equal(orbitHz,30)
+ const jetPose={op:'pose',x:2,y:3,z:4,face:0,docked:false,pilot:false,velocity:[17,0,3]}
+ spaceSend(jetPose)
+ assert.deepEqual(JSON.parse(outgoing.pop()),jetPose)
+ packet({...hello,pilotPose:1,jetPose:1})
+ spaceSend(jetPose)
+ assert.deepEqual(readPilotPose(outgoing.pop()),jetPose)
  packet(hello);packet(fleetPacket)
  {
  const oldEye=eye.clone(),oldVelocity=vel.clone(),wasFlying=piloting

@@ -941,6 +941,7 @@ function orbitCommand(p,m){
  const canMine=r=>r.left&&spaceD2(p,r)<(r.r+44)**2
  let r=Number.isInteger(m.node)?rocks[m.node]:rocks.filter(canMine).sort((a,b)=>Math.sqrt(spaceD2(p,a))-a.r-Math.sqrt(spaceD2(p,b))+b.r)[0];if(r&&!canMine(r))r=null
  if(!r)return tell(p,'Approach a marked asteroid to within 44 m')
+ if(!p.velocity&&!p.piloting)return tell(p,'Reload to track moving asteroids with the jetpack')
  if(p.docked||!p.positioned||t-p.last>1||!p.velocity||Math.hypot(p.velocity[0]-r.vx,p.velocity[1]-r.vy,p.velocity[2]-r.vz)>12)
  return tell(p,'Match the asteroid within 12 m/s to collect ore')
  const take=stow(p,r,3)
@@ -1848,7 +1849,7 @@ function connect(sock,url,profile){
  p.sparse=options.get('patch')==='4';p.roster=p.sparse||options.get('patch')==='3';p.short=p.roster||options.get('patch')==='2';p.patches=options.has('patch');p.fastOrbit=options.has('orbit');p.compressFleet=options.get('orbit')==='4';p.deltaOrbit=p.compressFleet||options.get('orbit')==='3';p.compactOrbit=p.deltaOrbit||options.get('orbit')==='2';peers.set(p.id,sock)
  if(!personal&&options.get('flow')==='1'&&(p.sparse||p.compressFleet))sock.flow={acked:0,pending:0}
  trackBelt()
- sock.send(JSON.stringify({flowControl:!!sock.flow,id:p.id,resumed:!!p.resumed,awake:p.awake,saved:!!p.profile,yaw:p.face,islands,resources,tech,recipes,rocks,personal,motionHz,orbitHz,pilotPose:1,controls:1,reach,prereq,stages,actions:list}))
+ sock.send(JSON.stringify({flowControl:!!sock.flow,id:p.id,resumed:!!p.resumed,awake:p.awake,saved:!!p.profile,yaw:p.face,islands,resources,tech,recipes,rocks,personal,motionHz,orbitHz,pilotPose:1,jetPose:1,controls:1,reach,prereq,stages,actions:list}))
  let n=0,receipts=0
  sock.on('message',(data,binary)=>{
  if(!sock.open||players.get(p.id)!==p)return
