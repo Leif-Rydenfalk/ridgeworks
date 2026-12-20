@@ -4,6 +4,13 @@ const {once}=require('node:events')
 const {resolve,join}=require('node:path')
 const {mkdtempSync,readFileSync,writeFileSync}=require('node:fs')
 const assert=require('node:assert/strict')
+const option=name=>process.argv.slice(2).find(v=>v.startsWith('--'+name+'='))?.slice(name.length+3)
+const scenario=option('case')
+if(scenario!==undefined){
+ assert.ok(['trade','sortie','controls','rig','air','deck','workers','yard','survey','belt','freight','helm','lift','lines','stock','wing','sample','copper','patrol','chassis','passenger','chips','class','tandem','resume','cockpit','harbor'].includes(scenario),'Unknown browser scenario')
+ process.env['RIDGE_'+scenario.toUpperCase()]='1'
+}
+const proof=new Set((option('proof')||'').split(','))
 const dir=mkdtempSync('/tmp/ridge-board-')
 const startHost=()=>fork(resolve('host.mjs'),[],{cwd:dir,env:{...process.env,RIDGE_BIND:process.env.RIDGE_CLASS_LAN?'lan':'127.0.0.1',RIDGE_ORIGIN:'',RIDGE_SCENARIO:process.env.RIDGE_CLASS||process.env.RIDGE_RESUME||process.env.RIDGE_WORKERS?'islands':'midgame',RIDGE_PORT:'0',RIDGE_SAVE:join(dir,'test.json')}})
 let host
@@ -30,11 +37,14 @@ async function main(){
  const [ready]=await once(host,'message')
  port=ready.port
  }
- const browser=await chromium.launch({executablePath:process.env.CHROME||'/usr/bin/google-chrome',args:['--enable-unsafe-swiftshader']})
+ const browser=await chromium.launch({executablePath:option('chrome')||process.env.CHROME||'/usr/bin/google-chrome',args:['--enable-unsafe-swiftshader']})
  const page=await browser.newPage({deviceScaleFactor:process.env.RIDGE_TANDEM||process.env.RIDGE_CLASS||process.env.RIDGE_RESUME ? .65 : process.env.RIDGE_HARBOR ? .7 : process.env.RIDGE_AIR||process.env.RIDGE_LIFT||process.env.RIDGE_PATROL||process.env.RIDGE_SAMPLE||process.env.RIDGE_COPPER||process.env.RIDGE_WING||process.env.RIDGE_YARD||process.env.RIDGE_SORTIE ? .48 : process.env.RIDGE_CHASSIS||process.env.RIDGE_BELT||process.env.RIDGE_FREIGHT ? .55 : process.env.RIDGE_LINES||process.env.RIDGE_STOCK||process.env.RIDGE_TRADE||process.env.RIDGE_PASSENGER||process.env.RIDGE_RIG||process.env.RIDGE_DECK||process.env.RIDGE_HELM ? .6 : 1,viewport:{width:1152,height:720}})
  const errors=[]
  page.on('pageerror',e=>{console.error(e);errors.push(e.message)})
- const shot=name=>page.screenshot({path:join(dir,name+'.jpg'),quality:80})
+ const shot=async name=>{
+ const frame=await page.screenshot({path:join(dir,name+'.jpg'),quality:80})
+ if(proof.has(name))console.log('FRAME '+name+' '+frame.toString('base64'))
+ }
  const info=text=>page.locator('#info').filter({hasText:text}).waitFor({timeout:16000})
  const press=k=>page.keyboard.press(k)
  try{
@@ -741,8 +751,12 @@ async function main(){
  assert.deepEqual(errors,[])
  await receipt.getByRole('button',{name:'View in crew blueprints'}).click()
  await page.locator('#raftPlans h3').filter({hasText:'12 crates · 16 wood each'}).waitFor()
+ await shot('drawing')
+ await page.getByRole('button',{name:'Order 1 for 16 wood',exact:true}).click()
+ await page.locator('#menu').filter({hasText:'1 of 1 launched'}).waitFor()
+ await shot('launched')
  assert.deepEqual(errors,[])
- console.log('PASS browser treaty, physical payment, four-float blueprint and stop')
+ console.log('PASS browser treaty, physical payment, stop and launch from the four-float blueprint')
  return
  }
  if(process.env.RIDGE_HELM){
@@ -1101,7 +1115,11 @@ async function main(){
  console.log('PASS browser landing, jetpack mining, drill and hauler order')
  }
  assert.deepEqual(errors,[])
- }catch(e){console.error(await page.locator('#info').textContent());await shot('failure');throw e}
+ }catch(e){
+ console.error('Browser state',await page.locator('#info,#panel,#goal,#desc,#tradeHelp').allTextContents().catch(()=>[]))
+ await shot('failure').catch(error=>console.error(error.message))
+ throw e
+ }
  finally{await browser.close()}
 }
 main().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>host?.kill())
