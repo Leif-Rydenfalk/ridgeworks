@@ -1,4 +1,69 @@
 // Keep controls focused while cargo and factory inventories change.
+function shipOrders(parent,id,submit,blueprint,shore=false){
+ const panel=document.createElement('section')
+ panel.className='orders'
+ panel.style.cssText='background:#0f3039;border-left:3px solid #ffcb66;border-radius:6px;padding:10px;margin:10px 0'
+ panel.innerHTML='<b>FLEET ORDERS</b><p></p><div></div><p></p><small></small>'
+ parent.append(panel)
+ const [,title,controls,bill,note]=panel.children
+ const fleet=document.createElement('p')
+ fleet.style.whiteSpace='pre-line'
+ panel.append(fleet)
+ function button(label,action){
+ const b=document.createElement('button')
+ b.textContent=label;b.onclick=action;controls.append(b)
+ return b
+ }
+ let last='',count=2,role='cargo'
+ return view=>{
+ panel.hidden=!view||!view.bill&&!view.ships&&!blueprint
+ if(panel.hidden)return
+ const {leader,revision,free,batch,needs,stock,status}=view
+ const key=JSON.stringify([view,count,role])
+ if(key===last)return
+ last=key
+ const vesselName=kind=>kind==='cargo'?'hauler':'escort'
+ title.textContent=batch?batch.count-batch.left+' / '+batch.count+' started · '+vesselName(batch.role)+' · '+batch.blocks+' blocks · '+batch.to:free+' free berths'
+ const admin=leader===id
+ const roster=(view.ships||[]).map(([n,kind,hp,load,remaining,firing])=>{
+ const activity=remaining?(100-remaining)+'% built':firing?'In combat':kind==='cargo'?load+' ore aboard':'On patrol'
+ return '#'+n+' '+vesselName(kind)+' · '+hp+' HP · '+activity
+ }).join('\n')
+ fleet.hidden=!roster
+ if(fleet.textContent!==roster)fleet.textContent=roster
+ if(view.bill){
+ const {iron,steel,cpu,rebuild}=view.bill
+ bill.textContent='In stock / unpaid · '+stock[0]+'/'+iron+' iron · '+stock[1]+'/'+steel+' steel · '+stock[2]+'/'+cpu+' CPUs'
+ note.textContent=(rebuild?rebuild+' to replace · ':'')+status+(needs.length?' · Short '+needs.join(', '):'')
+ }else{
+ note.textContent=blueprint?'Workers collect supplies. The yard charges each copy when it starts.':shore?'Open K in orbit to order ships.':'Pilot your ship to queue copies.'
+ bill.textContent=''
+ }
+ const layout=[revision,leader,free,!!batch,view.replace].join()
+ if(panel.layout!==layout){
+ panel.layout=layout;controls.replaceChildren()
+ if(batch&&admin)button('Cancel unstarted',()=>submit({op:'batchShips',revision,cancel:true}))
+ if(!batch&&admin&&blueprint&&free>0){
+ count=Math.min(count,free)
+ const quantity=button('',()=>{count=count%free+1;preview()})
+ const type=button('',()=>{role=role==='cargo'?'guard':'cargo';preview()})
+ const order=button('Queue copies',()=>submit({op:'batchShips',revision,role,count}))
+ function preview(){
+ quantity.textContent='Copies · '+count
+ type.textContent=role==='cargo'?'Hauler':'Escort'
+ order.textContent='Queue '+count+' '+vesselName(role)+(count===1?'':'s')
+ order.disabled=role==='guard'&&!blueprint.guns
+ panel.quote=order.disabled?'Add a cannon for escorts':count*blueprint.cost+' iron · '+count*blueprint.steel+' steel · '+count+' CPUs'
+ if(!view.bill)bill.textContent=panel.quote
+ }
+ preview()
+ }
+ if(!admin&&!batch)controls.textContent='Leader schedules copies'
+ if(shore&&admin)button('Rebuild losses · '+(view.replace?'ON':'OFF'),()=>submit({op:'replace',enabled:!view.replace}))
+ }
+ if(!view.bill&&panel.quote&&admin&&free)bill.textContent=panel.quote
+ }
+}
 function freightBoard(parent,id,submit,guide){
  const board=document.createElement('div'),text=document.createElement('p')
  board.className='freight';board.style.cssText='border-left:3px solid #55ddbf;padding:0 10px;margin:12px 0'
@@ -1137,10 +1202,11 @@ const clouds=group(s),heavens=group(s)
  let previous
  board.refresh=c=>{
  const {target=0,revision=0,status}=c.chips||{}
- const key=JSON.stringify([c.id,c.leader,c.chips,c.autoBuild,c.parts,c.robots,c.mill.steel,c.mill.boards,c.mill.power,c.mill.coal,c.stock[2],c.known,c.built.filter(b=>b.k>=27).map(b=>[b.k,b.off,b.wait,b.busy])])
+ const key=JSON.stringify([c.id,c.leader,c.chips,c.schedule?.bill,c.autoBuild,c.parts,c.robots,c.mill.steel,c.mill.boards,c.mill.power,c.mill.coal,c.stock[2],c.known,c.built.filter(b=>b.k>=27).map(b=>[b.k,b.off,b.wait,b.busy])])
  if(previous===key)return
  previous=key
- const plan=chipPlan(c,target||c.parts.CPU+2)
+ const order=c.schedule?.bill?.cpu||0
+ const plan=chipPlan(c,Math.max(target,order)||c.parts.CPU+2)
  robot.disabled=!c.parts.CPU||!c.mill.boards||!c.mill.steel
  counts.textContent=' '+c.robots+' robots · '+c.mill.boards+' boards · '+c.mill.steel+' steel'
  board.querySelector('h2').textContent=c.parts.CPU+(target?' / '+target:'')+' CPUs in stock'
@@ -1151,7 +1217,7 @@ const clouds=group(s),heavens=group(s)
  b.onclick=()=>send('chips',{revision,target:n})
  })
  const note=target?(c.autoBuild?'Crew busy on tribe project':c.parts.CPU>=target?'Stock ready':!plan.missing.some(Boolean)?'Materials ready':status&&status!=='Stock ready'&&status!=='Materials ready'?status:'Checking supplies'):'Preview · next two CPUs'
- board.querySelector('.dispatch').textContent=note+(!c.known.includes(3)?' · Build a workshop':c.leader!==id?' · Leader sets the target':'')
+ board.querySelector('.dispatch').textContent=(order?'Shipyard · '+order+' CPUs requested':note)+(!c.known.includes(3)?' · Build a workshop':c.leader!==id?' · Leader sets the target':'')
  supplies.forEach((tile,i)=>{
  const k=[6,5,2][i],gap=plan.missing[k]
  tile.children[1].textContent=i===3?plan.power:plan.have[k]+' / '+plan.immediate[k]
@@ -1162,9 +1228,9 @@ const clouds=group(s),heavens=group(s)
  const [,input,n,out,,,,extra]=world.stages[i]
  const units=c.built.filter(b=>b.k===27+i),active=units.filter(b=>!b.off)
  const need=c.parts[input]<n?input:extra==='coal'&&!c.mill.coal?'coal':extra==='copper'&&!c.stock[2]?'copper':''
- const state=target&&!plan.batches[i]?'Supplied':!units.length?'Unbuilt':!active.length?'Paused':target&&c.autoBuild?'Project first':active.every(b=>b.wait==='controller')?'Rule hold':need?'Needs '+need:active.some(b=>b.busy)?'Running':active.some(b=>b.wait==='power')?'Needs power':'Ready'
+ const state=(target||order)&&!plan.batches[i]?'Supplied':!units.length?'Unbuilt':!active.length?'Paused':(target||order)&&c.autoBuild?'Project first':active.every(b=>b.wait==='controller')?'Rule hold':need?'Needs '+need:active.some(b=>b.busy)?'Running':active.some(b=>b.wait==='power')?'Needs power':'Ready'
  row.children[1].textContent=c.parts[out]+' '+out
- row.lastChild.textContent=state+(target&&plan.batches[i]?' · '+plan.batches[i]+(plan.batches[i]===1?' batch':' batches'):'')
+ row.lastChild.textContent=state+((target||order)&&plan.batches[i]?' · '+plan.batches[i]+(plan.batches[i]===1?' batch':' batches'):'')
  row.classList.toggle('short',!!plan.batches[i]&&!['Ready','Running'].includes(state))
  })
  }
@@ -1916,6 +1982,8 @@ const clouds=group(s),heavens=group(s)
  let c=snap.crew,l=c.leader===id
  line(c.name+' · '+snap.members.length+(snap.members.length===1?' member':' members'),'h2')
  btn('Trade by sail',()=>openPanel('trade'))
+ el.refreshShipOrders=shipOrders(el,id,m=>send(m.op,m),null,true)
+ el.refreshShipOrders(c.schedule)
  el.refreshFreight=freightBoard(el,id,m=>send('freight',m))
  el.refreshFreight(c.freight)
  let input=document.createElement('input');input.value=me[1];input.maxLength=18;el.append(input)
@@ -2022,6 +2090,7 @@ const clouds=group(s),heavens=group(s)
  if(before!==me[7])fleetButton.textContent=me[7]===1?'Raft workshop':'Vehicles'
  if(dialog==='deck'&&![1,2,6].includes(me[7]))openPanel('')
  if(dialog==='rig'&&me[7]!==1)openPanel('')
+ if(dialog==='tribe'&&priorCrew!==snap.crew)$('menu').refreshShipOrders?.(snap.crew.schedule)
  if(dialog==='tribe'&&priorCrew!==snap.crew)$('menu').refreshFreight?.(snap.crew.freight)
  if(dialog==='trade'&&priorCrew!==snap.crew)$('menu').refreshTrade?.()
  if(dialog==='build'&&priorCrew!==snap.crew)$('menu').refreshBuild?.()

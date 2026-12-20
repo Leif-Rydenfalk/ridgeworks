@@ -1,5 +1,5 @@
 import {systemLayout,surfaceSites,advanceSites} from '../rules/surface.mjs'
-import {makePatrols,advancePatrols,patrolHit,contacts,impact,freshYard,describe,commission,advanceYards,aimTarget} from '../rules/orbital.mjs'
+import {makePatrols,advancePatrols,patrolHit,contacts,impact,freshYard,describe,commission,scheduleShips,startQueued,yardNeeds,advanceYards,aimTarget} from '../rules/orbital.mjs'
 import assert from 'node:assert/strict'
 for(const hz of [60,120,240]){
  const worlds=systemLayout(),sites=surfaceSites(worlds)
@@ -38,6 +38,51 @@ const rocks=[{x:0,y:65,z:-315,r:8,left:7}]
 const cells=[[0,0,0,1,0],[0,0,1,2,2],[1,0,0,7,0],[-1,0,0,9,0]]
 const plan=describe(cells)
 assert.equal(plan.capacity,6)
+{
+ const c={id:0,leader:1,stock:[0,20,0,0,0],mill:{steel:10},parts:{CPU:0},tech:5}
+ const p={id:1,version:1,piloting:true,space:true,plan}
+ const request={version:1,role:'cargo',node:0,revision:0,count:8}
+ let yard=freshYard()
+ for(const bad of [{count:9},{count:1.5},{count:0},{role:'other'},{node:-1},{version:0}]){
+ assert.ok(scheduleShips(c,yard,p,{...request,...bad},rocks))
+ assert.equal(yard.batch,undefined)
+ }
+ assert.ok(scheduleShips(c,yard,{...p,id:2},request,rocks))
+ assert.ok(scheduleShips(c,yard,{...p,plan:describe(cells.slice(0,2))},{...request,role:'guard'},rocks))
+ assert.equal(scheduleShips(c,yard,p,request,rocks),'')
+ assert.ok(scheduleShips(c,yard,p,request,rocks))
+ assert.deepEqual(yardNeeds(yard),{iron:8,steel:8,cpu:8,rebuild:0})
+ assert.ok(startQueued(c,yard,rocks))
+ assert.deepEqual([c.stock[1],c.mill.steel,c.parts.CPU],[20,10,0])
+ c.parts.CPU=8
+ assert.ok(commission(c,yard,plan,'guard',0,rocks),'immediate commission respects reserved berths')
+ yard=JSON.parse(JSON.stringify(yard))
+ p.plan=null
+ startQueued(c,yard,rocks)
+ startQueued(c,yard,rocks)
+ assert.equal(yard.ships.length,1,'serialized construction')
+ assert.deepEqual(yard.ships[0].plan.cells,cells)
+ assert.deepEqual([c.stock[1],c.mill.steel,c.parts.CPU],[19,9,7])
+ assert.ok(scheduleShips(c,yard,p,{cancel:true,revision:1},rocks))
+ assert.equal(scheduleShips(c,yard,p,{cancel:true,revision:2},rocks),'')
+ assert.equal(yardNeeds(yard),null)
+ assert.equal(yard.ships.length,1,'paid ship retained')
+ assert.deepEqual([c.stock[1],c.mill.steel,c.parts.CPU],[19,9,7])
+ yard.replace=true
+ c.autoBuild=true
+ yard.ships[0].hp=0
+ advanceYards([yard],[c],rocks,1,.01)
+ assert.equal(yard.ships.length,0)
+ assert.deepEqual(yardNeeds(yard),{iron:1,steel:1,cpu:1,rebuild:1})
+ assert.deepEqual([c.stock[1],c.mill.steel,c.parts.CPU],[19,9,7])
+ c.autoBuild=false
+ advanceYards([yard],[c],rocks,2,.01)
+ assert.equal(yard.ships.length,1)
+ assert.deepEqual([c.stock[1],c.mill.steel,c.parts.CPU],[18,8,6])
+ assert.equal(yardNeeds(yard),null)
+ console.log('PASS project priority preserves paid stock and missing fleet plans')
+ console.log('PASS ship queue reservations, pause for materials, one debit, restart and partial cancellation')
+}
 assert.ok(describe([...cells,[0,1,0,13,0]]).speed<plan.speed)
 assert.equal(describe([cells[0],cells[0],cells[1]]),undefined)
 assert.equal(describe([cells[0],[3,0,0,2,1]]),undefined)

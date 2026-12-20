@@ -1,9 +1,9 @@
 // Ridgeworks shared archipelago
 import {list,moveKit,runPlant,govern,equip,prepare,use,privateState} from './rules/index.mjs'
 import {programLine} from './rules/production.mjs'
-import {stages,fabricate,steelCost,projectPlan,chipPlan,setChipTarget} from './rules/chips.mjs'
+import {stages,fabricate,steelCost,projectPlan,chipPlan,yardSupply,setChipTarget} from './rules/chips.mjs'
 import {packFleet,packOrbit,flightBase,flightDelta,readControls,cruiseLimit,packMotion,motionPatch,withDistant} from './rules/snapshot.mjs'
-import {makePatrols,advancePatrols,patrolHit,reroute,contacts,freshYard,describe,commission,advanceYards,aimTarget} from './rules/orbital.mjs'
+import {makePatrols,advancePatrols,patrolHit,reroute,contacts,freshYard,describe,commission,scheduleShips,startQueued,yardNeeds,advanceYards,aimTarget} from './rules/orbital.mjs'
 import {tradeOrder,tradeView} from './rules/trade.mjs'
 import {voyagePorts,deckStatus,handleDeck,flow,sailing,order,labor,installCrane,supplyProject,stopProject,charter,freight,helm,berth,shipment,restock} from './rules/maritime.mjs'
 import {carried,cutsPier,deckHeight,landing,harborContacts,payloadKg,sinkage,driftYaw,mass,refit,rudderGain} from './rules/harbor.mjs'
@@ -243,6 +243,18 @@ function freightOrder(c,p,m){
  c.freight={revision,kind:m.kind,goal:m.goal,done:0}
  tell(p,'Requested '+m.goal+' '+minerals[m.kind]+' at Juniper')
 }
+function replaceShips(p,c,m){
+ if(c.leader!==p.id||c.tech<5)return tell(p,'Only the crew leader can change fleet replacement')
+ const y=yards[c.id]
+ y.replace=typeof m.enabled==='boolean'?m.enabled:!y.replace
+}
+function batchCommand(p,c,m){
+ const y=yards[c.id],error=scheduleShips(c,y,p,m,targetsForFleet)
+ if(error)return tell(p,error)
+ if(!c.autoBuild)for(const w of c.hands)delete w.supply
+ delete y.dispatch
+ tell(p,m.cancel?'Unstarted ships cancelled · paid hulls continue':'Ship order saved · crew gathering supplies')
+}
 function act(p,m){
  if(!m||typeof m!=='object')return
  if(m.op==='wake'){p.awake=true;return}
@@ -280,6 +292,8 @@ function act(p,m){
  delete p.suggestion
  return act(p,{op:'destination',n:arg})
  }
+ if(m.op==='batchShips')return batchCommand(p,c,m)
+ if(m.op==='replace')return replaceShips(p,c,m)
  if(m.op==='chips'){
  const error=setChipTarget(c,p,m)
  return tell(p,error||(m.target?'Maintaining '+m.target+' CPUs':'Continuous production resumed'))
@@ -561,7 +575,7 @@ function economy(){
  for(let c of crews){
  let people=c.jobs.reduce((n,m)=>n+m),use=Math.ceil(people/5)
  govern(c,t,crews)
- runPlant(c,{t,islands,monsters,dist:distance,group:members(c.id).filter(q=>!q.space)})
+ runPlant(c,{bill:yardNeeds(yards[c.id]),t,islands,monsters,dist:distance,group:members(c.id).filter(q=>!q.space)})
  if(c.gov.ration)use=Math.ceil(use*.5)
  if(c.gov.long)use+=2
  c.food=Math.min(c.mill.foodCap,Math.max(0,c.food+c.jobs[1]*(c.built.some(b=>b.k===3)?c.policy===1?5:3:1)-use))
@@ -606,10 +620,20 @@ function step(dt){
  let old=t;t+=dt;advanceSites(sitesOnPlanets,worlds,t);spaceBattle(dt);for(let c of crews){if(c.routes.length||c.exchange&&!c.exchange.closed)freight(c,dt,islands,beachHeight,crews,t);if(c.hands.length||c.jobs[0]+c.jobs[2]+c.robots)labor(c,dt,t,islands,gatherAt,beachHeight,crews)
  if(Math.floor(t)!==Math.floor(old)){
  if(c.autoBuild)dispatch(c)
- else if(c.chips?.target){
- const plan=chipPlan(c)
+ else{
+ const y=yards[c.id]
+ if(y.batch)startQueued(c,y,targetsForFleet)
+ const bill=yardNeeds(y)
+ if(!bill&&y.dispatch!==undefined){
+ delete y.dispatch
+ for(const w of c.hands)delete w.supply
+ }
+ if(bill||c.chips?.target){
+ const plan=bill?yardSupply(c,bill):chipPlan(c)
  const status=supplyProject(c,plan,islands,t)
- c.chips.status=plan.missing.some(Boolean)?status:plan.power?'Materials ready':'Stock ready'
+ if(bill)y.dispatch=plan.missing.some(Boolean)?status:''
+ if(c.chips?.target)c.chips.status=plan.missing.some(Boolean)?status:plan.power?'Materials ready':'Stock ready'
+ }
  }
  }
  }if(Math.floor(t/6)!==Math.floor(old/6))economy()
@@ -786,6 +810,7 @@ function orbitCommand(p,m){
  return}
  if(!p.space)return
  const yard=yards[c.id]
+ if(m.op==='batchShips')return batchCommand(p,c,m)
  if(m.op==='freight')return freightOrder(c,p,m)
  if(m.op==='abandon'){
  if(p.hold.length){restoreOre(p);sendHold(p);tell(p,'Cargo returned to its deposits')}
@@ -801,7 +826,7 @@ function orbitCommand(p,m){
  if(!p.piloting||!p.plan)return tell(p,'Pilot your blueprint before ordering')
  return tell(p,commission(c,yard,p.plan,m.role,m.node,targetsForFleet)||'Crew shipyard started · paid from island stores')}
  if(m.op==='prospect'&&typeof m.enabled==='boolean'){yard.prospect=m.enabled;return}
- if(m.op==='replace'){yard.replace=!yard.replace;return}
+ if(m.op==='replace')return replaceShips(p,c,m)
  if(m.op==='pose'){
  if(![m.x,m.y,m.z,m.face].every(Number.isFinite))return
  let beyond=Math.hypot(m.x,m.y,m.z)>7000
@@ -1026,7 +1051,28 @@ function broadcast(){
  const order=orders[p.crew]
  if(order?.kind&&p.hold.length)order.flying+=manifest(p)[order.kind]
  }
- const crewView=crews.map(({hands,routes,hulls,exchange,...c})=>({...c,freight:orders[c.id],ports:voyagePorts(crews[c.id],islands),manualOre:hulls.reduce((s,b)=>s+carried(b),0),seats:seats[c.id],trade:tradeView(crews[c.id],crews,islands),belt:belt[c.id],operations:operations[c.id],owned:islands.filter(a=>a.owner===c.id&&a.tier).map(a=>a.id),routes:routes.map(w=>({target:w.target,targetStock:w.targetStock,reserve:w.reserve,revision:w.revision,load:w.load,off:w.off,deliveries:w.deliveries,ferry:w.ferry,batch:w.batch||8,crane:w.crane&&{swing:w.crane.swing,lift:w.crane.lift,capacity:w.crane.capacity,hook:w.crane.hook,cycles:w.crane.cycles},lastRun:w.lastRun,state:shipment(w),kg:payloadKg(w)}))}))
+ const schedules=yards.map((y,i)=>{
+ const c=crews[i]
+ if(c.tech<5)return
+ const order=y.batch,bill=yardNeeds(y)
+ const view={leader:c.leader,revision:y.revision||0,free:8-y.plans.length-(order?.left||0),replace:y.replace}
+ if(y.ships.length)view.ships=y.ships.map(s=>[-s.id,s.role,Math.ceil(s.hp),s.load,Math.ceil(100*s.build/s.plan.duration),s.fire?1:0])
+ if(!bill)return view
+ const plan=yardSupply(c,bill)
+ const needs=plan.missing.map((n,k)=>n?n+' '+['wood','iron','copper','titanium','crystal','coal','quartz'][k]:'').filter(Boolean)
+ const blocked=[]
+ const available=k=>c.built.some(b=>b.k===k&&!b.off)
+ if(bill.steel>c.mill.steel&&!available(12))blocked.push('Blast furnace')
+ for(const [idx,n] of plan.batches.entries())if(n&&!available(idx+27))blocked.push(stages[idx][0])
+ if(plan.power&&!c.mill.power&&!c.mill.generation)blocked.push('Power')
+ const status=c.autoBuild?'Tribe project first':blocked.length?'Build or activate '+blocked.join(', '):needs.length?y.dispatch||'Checking supplies':plan.power?'Producing CPUs':bill.steel>c.mill.steel?'Smelting steel':'Waiting for the slipway'
+ if(order){
+ const site=sitesOnPlanets[order.node-rocks.length]
+ view.batch={role:order.role,count:order.count,left:order.left,blocks:order.plan.cells.length,to:site?worlds[site.world].name+' · '+minerals[site.kind]:'Crystal '+(order.node+1)}
+ }
+ return {...view,bill,needs,status,stock:[c.stock[1],c.mill.steel,c.parts.CPU]}
+ })
+ const crewView=crews.map(({hands,routes,hulls,exchange,...c})=>({...c,schedule:schedules[c.id],freight:orders[c.id],ports:voyagePorts(crews[c.id],islands),manualOre:hulls.reduce((s,b)=>s+carried(b),0),seats:seats[c.id],trade:tradeView(crews[c.id],crews,islands),belt:belt[c.id],operations:operations[c.id],owned:islands.filter(a=>a.owner===c.id&&a.tier).map(a=>a.id),routes:routes.map(w=>({target:w.target,targetStock:w.targetStock,reserve:w.reserve,revision:w.revision,load:w.load,off:w.off,deliveries:w.deliveries,ferry:w.ferry,batch:w.batch||8,crane:w.crane&&{swing:w.crane.swing,lift:w.crane.lift,capacity:w.crane.capacity,hook:w.crane.hook,cycles:w.crane.cycles},lastRun:w.lastRun,state:shipment(w),kg:payloadKg(w)}))}))
  const serialize=JSON.stringify
  const crewText=crewView.map(v=>serialize(v)),memberText=rosters.map(v=>serialize(v))
  const ranks=serialize(ranking),decks=serialize(deckPlans)
@@ -1047,7 +1093,7 @@ function broadcast(){
  lastDesigns=designs
  const designFrames=new Map()
  const surface=pilots.length?sitesOnPlanets.map(r=>[r.left,r.owner,r.bin]):[]
- const yardViews=yards.map((y,i)=>({freight:orders[i],belt:belt[i],haulers:y.ships.filter(s=>s.role==='cargo').map(s=>[s.id,s.pending??s.node,s.load]),operations:operations[i],iron:crews[i].stock[1],steel:crews[i].mill.steel,cpu:crews[i].parts.CPU,delivered:y.delivered,lost:y.lost,replace:y.replace,count:y.ships.length}))
+ const yardViews=yards.map((y,i)=>({schedule:schedules[i],freight:orders[i],belt:belt[i],haulers:y.ships.filter(s=>s.role==='cargo').map(s=>[s.id,s.pending??s.node,s.load]),operations:operations[i],iron:crews[i].stock[1],steel:crews[i].mill.steel,cpu:crews[i].parts.CPU,delivered:y.delivered,lost:y.lost,replace:y.replace,count:y.ships.length}))
  for(let [id,sock] of peers){
  if(sock.bufferedAmount>128000)continue
  const p=players.get(id),c=crews[p.crew]
@@ -1594,7 +1640,24 @@ if(process.argv.includes('--test')){
  check(team.autoBuild&&workUntil(360,()=>team.known.includes(2)),'finish motorboat during CPU order')
  check(team.stock[2]===2&&team.parts.quartz===2&&team.parts.CPU===0,'project pauses line and preserves copper cargo')
  check(workUntil(60,()=>team.parts.CPU===6)&&team.stock[2]===0&&team.parts.wafer===1,'CPU automation resumes after construction')
+ act(captain,{op:'chips',revision:1,target:0})
+ team.stock.fill(0);team.robots=5;team.mill.steel=team.mill.coal=team.mill.fuel=0
+ for(const part of Object.keys(team.parts))team.parts[part]=0
+ team.built.push({k:12,x:0,z:0,source:6})
+ const factory=yards[team.id],design=[[0,0,0,1,0],[0,0,1,2,2],[1,0,0,7,0]]
+ orbitCommand(captain,{op:'flight'})
+ orbitCommand(captain,{op:'hull',cells:design})
+ orbitCommand(captain,{op:'pose',pilot:true,x:2,y:20,z:0,face:0,q:[0,0,0,1]})
+ orbitCommand(captain,{op:'batchShips',version:captain.version,revision:0,node:1,count:2,role:'cargo'})
+ check(factory.batch?.left===2&&!factory.ships.length,'two ship orders wait without charging empty stores')
+ orbitCommand(captain,{op:'replace',enabled:true})
  leave(captain)
+ check(workUntil(720,()=>factory.ships.length===2&&!factory.ships[1].build),'robots gather, smelt and supply two haulers after the pilot leaves')
+ check(!factory.batch&&factory.plans.length===2&&factory.ships.every(s=>s.plan.capacity===6),'queued hull copies retain cargo bays')
+ check(workUntil(120,()=>factory.delivered>=6),'automated convoy delivers asteroid cargo')
+ const sunk=factory.ships[0].id
+ factory.ships[0].hp=0
+ check(workUntil(480,()=>factory.lost===1&&factory.ships.length===2&&factory.ships.every(s=>s.id!==sunk)),'island workers supply automatic replacement after fleet loss')
  const sailor=player(5);sailor.awake=true
  const trial=(rig,heading,keys,hz)=>{
  Object.assign(raft,{rig,x:0,y:.34,z:0,r:heading})

@@ -93,7 +93,9 @@ export function runPlant(c,world){
  m.capacity=40*count(14);m.foodCap=500+200*count(10)
  m.generation=active.reduce((n,b)=>n+output(b),0)
  let energy=m.power+m.generation
- const plan=c.chips?.target?chipPlan(c):null
+ const bill=c.autoBuild?null:world.bill
+ const target=Math.max(c.chips?.target||0,world.bill?.cpu||0)
+ const plan=target?chipPlan(c,target):null
  // Machines may be built in any order. Only completed batches use quota.
  const reserve=plan&&!c.autoBuild?plan.immediate:null
  const priority=k=>[[15,19,20,16,17],[20,17,19,16],[16,17,22]][m.priority].indexOf(k)
@@ -127,6 +129,7 @@ export function runPlant(c,world){
  // A small batch of pit charcoal is less efficient than a dedicated kiln.
  const timber=c.known.includes(5)&&m.steel<4&&c.stock[0]>=23&&!count(11)
  const coal=m.coal>(reserve?.[5]||0)
+ if(bill&&m.steel>=bill.steel&&c.stock[1]<=bill.iron)break
  if((coal||m.fuel||timber)&&c.stock[1]){
  c.stock[1]--
  if(coal)m.coal--
@@ -135,7 +138,7 @@ export function runPlant(c,world){
  m.steel++;b.busy=true}
  break}
  case 15:if(energy>=1&&active.some(x=>x.k===3&&dist(a,x)<a.radius)){c.food+=3;energy--;b.busy=true}break
- case 16:if(energy>=2&&c.stock[2]>(reserve?.[2]||0)&&m.steel>4){m.steel--;c.stock[2]--;m.boards++;energy-=2;b.busy=true}break
+ case 16:if(energy>=2&&c.stock[2]>(reserve?.[2]||0)&&m.steel>Math.max(4,bill?.steel||0)){m.steel--;c.stock[2]--;m.boards++;energy-=2;b.busy=true}break
  case 17:if(energy>=2&&a?.ore>0){a.ore--;c.stock[a.tier]++;energy-=2;b.busy=true}break
  case 18:if(c.stock[0]>=3){c.stock[0]-=3;m.planks+=6;b.busy=true}break
  case 19:{let p=group.find(p=>p.hp<100&&dist(p,b)<14);if(p&&c.food){c.food--;p.hp=Math.min(100,p.hp+20);b.busy=true}}break

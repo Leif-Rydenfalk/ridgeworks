@@ -70,7 +70,7 @@ function glidePeers(dt,center){
  }}
 function spaceSend(data){
  if(orbitalWS?.readyState===1)orbitalWS.send(JSON.stringify(data))
- else if(['prospect','replace','commission','mine','surface','drill','reroute'].includes(data.op)&&scenario==='launch')toast('Waiting for the orbital link')}
+ else if(['prospect','replace','batchShips','commission','mine','surface','drill','reroute'].includes(data.op)&&scenario==='launch')toast('Waiting for the orbital link')}
 function correctPosition(at){
  let target=vec(...at)
  if(piloting&&ship){
@@ -148,7 +148,10 @@ function connectedSpace(){
  const routes=y=>JSON.stringify(y?.haulers?.map(([id,node])=>[id,node]))
  if(routes(sharedYard)!==routes(d.yard))refresh=true
  orbitActive=true;spaceOre=d.crystal;sharedYard=d.yard;clockTarget=d.t
- if(!$('colony').hidden)$('colony').refreshFreight?.(sharedYard?.freight)
+ if(!$('colony').hidden){
+ $('colony').refreshFreight?.(sharedYard?.freight)
+ $('colony').refreshShipOrders?.(sharedYard?.schedule)
+ }
 
  oreBodies.forEach((r,i)=>{r.left=d.remaining[i];r.g.visible=r.left>0;r.b.collisionFilterMask=r.g.visible?-1:0})
  let active=new Set()
@@ -610,7 +613,14 @@ function colonyPanel(){
  el.lastElementChild.id='assign'+id;el.lastElementChild.dataset.label=label
  }
  for(let role of ['cargo','guard'])btn(role==='cargo'?'Build hauler':'Build escort',()=>orderShip(role))
- btn('Toggle automatic replacement',()=>spaceSend({op:'replace'}))
+ el.refreshShipOrders=shipOrders(el,spaceID,m=>{
+ if(m.cancel)return spaceSend(m)
+ if(!piloting||confirmedHull!==publication||published!==ship)return toast('Wait for the current ship to connect')
+ spaceSend({...m,node:freightNode,version:confirmedHull})
+ },cells.length?{cost:Math.ceil(dryMass/36),steel:Math.ceil(cells.length/32),guns:cells.some(p=>p.k===9)}:null)
+ el.refreshShipOrders(sharedYard?.schedule)
+ btn('Toggle automatic replacement',()=>spaceSend({op:'replace',enabled:!sharedYard?.replace}))
+ el.lastElementChild.id='replaceFleet'
  btn('Auto-prospect '+(sharedYard?.belt?.auto?'ON':'OFF'),()=>spaceSend({op:'prospect',enabled:!sharedYard?.belt?.auto}))
  el.lastElementChild.id='prospect'
  const hint=document.createElement('p')
@@ -1660,6 +1670,7 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  else if(sharedYard){
  let y=sharedYard
  if(!$('colony').hidden&&$('prospect')){
+ $('replaceFleet').disabled=y.schedule?.leader!==spaceID
  $('prospect').textContent='Auto-prospect '+(y.belt?.auto?'ON':'OFF')
  beltReport($('beltReport'),y.belt)
  for(const [id,,load] of y.haulers||[]){

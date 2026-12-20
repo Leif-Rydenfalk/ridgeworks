@@ -10,13 +10,13 @@ let host
 async function main(){
  host=startHost()
  let [{port}]=await once(host,'message')
- if(process.env.RIDGE_HARBOR||process.env.RIDGE_CHIPS){
+ if(process.env.RIDGE_HARBOR||process.env.RIDGE_CHIPS||process.env.RIDGE_YARD){
  const stopped=once(host,'exit')
  host.kill()
  await stopped
  const save=join(dir,'test.json'),fixture=JSON.parse(readFileSync(save,'utf8'))
  const crew=fixture.crews[0]
- if(process.env.RIDGE_CHIPS){
+ if(process.env.RIDGE_CHIPS||process.env.RIDGE_YARD){
  crew.parts.quartz=0;crew.mill.coal=0
  }else{
  crew.built=crew.built.filter(b=>b.k!==2)
@@ -31,7 +31,7 @@ async function main(){
  port=ready.port
  }
  const browser=await chromium.launch({executablePath:process.env.CHROME||'/usr/bin/google-chrome',args:['--enable-unsafe-swiftshader']})
- const page=await browser.newPage({deviceScaleFactor:process.env.RIDGE_HARBOR ? .7 : process.env.RIDGE_AIR||process.env.RIDGE_LIFT||process.env.RIDGE_PATROL||process.env.RIDGE_SAMPLE||process.env.RIDGE_COPPER||process.env.RIDGE_WING||process.env.RIDGE_SORTIE ? .48 : process.env.RIDGE_CHASSIS||process.env.RIDGE_BELT||process.env.RIDGE_FREIGHT ? .55 : process.env.RIDGE_LINES||process.env.RIDGE_STOCK||process.env.RIDGE_TRADE||process.env.RIDGE_PASSENGER||process.env.RIDGE_RIG||process.env.RIDGE_DECK||process.env.RIDGE_HELM ? .6 : 1,viewport:{width:1152,height:720}})
+ const page=await browser.newPage({deviceScaleFactor:process.env.RIDGE_HARBOR ? .7 : process.env.RIDGE_AIR||process.env.RIDGE_LIFT||process.env.RIDGE_PATROL||process.env.RIDGE_SAMPLE||process.env.RIDGE_COPPER||process.env.RIDGE_WING||process.env.RIDGE_YARD||process.env.RIDGE_SORTIE ? .48 : process.env.RIDGE_CHASSIS||process.env.RIDGE_BELT||process.env.RIDGE_FREIGHT ? .55 : process.env.RIDGE_LINES||process.env.RIDGE_STOCK||process.env.RIDGE_TRADE||process.env.RIDGE_PASSENGER||process.env.RIDGE_RIG||process.env.RIDGE_DECK||process.env.RIDGE_HELM ? .6 : 1,viewport:{width:1152,height:720}})
  const errors=[]
  page.on('pageerror',e=>{console.error(e);errors.push(e.message)})
  const shot=name=>page.screenshot({path:join(dir,name+'.jpg'),quality:80})
@@ -249,6 +249,44 @@ async function main(){
  assert.deepEqual(cargo.at(-1),[0,0,0,0,0])
  assert.deepEqual(errors,[])
  console.log('PASS browser '+ore+' EVA, reboard, 18 kg shipment and Juniper unloading')
+ return
+ }
+ if(process.env.RIDGE_YARD){
+ page.setDefaultTimeout(90000)
+ await page.goto('http://127.0.0.1:'+port+'/#launch')
+ await page.locator('#panel').filter({hasText:'crew ships'}).waitFor()
+ await press('k')
+ const orders=page.locator('#colony .orders')
+ await orders.getByText('Queue 2 haulers',{exact:true}).click()
+ await orders.filter({hasText:'0 / 2 started'}).waitFor()
+ await shot('yard-order')
+ await page.locator('#sharedResources').filter({hasText:'2/8 ships'}).waitFor({timeout:160000})
+ await orders.filter({hasText:'6 free berths'}).waitFor()
+ await page.locator('#beltReport').filter({hasText:/[1-9]\d* crystal delivered/}).waitFor({timeout:160000})
+ await shot('yard-fleet')
+ await press('k');await press('f');await press('k')
+ await orders.filter({hasText:'6 free berths'}).waitFor()
+ await orders.getByText('Pilot your ship to queue copies.',{exact:true}).waitFor()
+ assert.equal(await orders.getByText(/Rebuild losses/).count(),0,'no duplicate toggle in EVA')
+ await page.locator('#replaceFleet').click()
+ await page.locator('#sharedResources').filter({hasText:'Rebuild on'}).waitFor()
+ await shot('yard-eva')
+ console.log('PASS EVA has one working replacement toggle')
+ await press('k');await page.locator('#islebtn').click()
+ await info('Board Motorboat')
+ await press('b');await page.getByRole('button',{name:'Cargo routes',exact:true}).click()
+ await page.locator('#freightReport').filter({hasText:/[1-9]\d* crystal delivered/}).waitFor()
+ await shot('yard-shore')
+ await press('Escape');await press('Tab')
+ const fleet=page.locator('#menu .orders')
+ await fleet.filter({hasText:'6 free berths'}).waitFor()
+ assert.equal(((await fleet.innerText()).match(/hauler · 100 HP/g)||[]).length,2)
+ await fleet.getByText('Rebuild losses · ON').click()
+ await fleet.getByText('Rebuild losses · OFF').waitFor()
+ await shot('yard-council')
+ console.log('PASS shore fleet roster and leader replacement control')
+ assert.deepEqual(errors,[])
+ console.log('PASS browser two queued haulers, worker supplies, launch, crystal delivery and island receipt')
  return
  }
  if(process.env.RIDGE_WING){

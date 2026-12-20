@@ -58,6 +58,16 @@ export function chipPlan(c,target=c.chips?.target||0){
  const missing=immediate.map((n,i)=>Math.max(0,n-have[i]))
  return {batches,immediate,have,missing,power}
 }
+// A replacement can use the standing CPU reserve. Once it launches,
+// the normal stock target replenishes it. Charcoal can only feed steel.
+export function yardSupply(c,bill){
+ const plan=chipPlan(c,Math.max(c.chips?.target||0,bill.cpu))
+ const smelt=Math.max(0,bill.steel-c.mill.steel)
+ plan.immediate[1]=bill.iron+smelt
+ plan.immediate[5]+=Math.max(0,smelt-c.mill.fuel)
+ plan.missing=plan.immediate.map((n,i)=>Math.max(0,n-plan.have[i]))
+ return plan
+}
 export function setChipTarget(c,p,m){
  if(p.id!==c.leader)return 'Only the elected leader can change CPU stock targets'
  if(!c.known.includes(3))return 'Build a workshop first'

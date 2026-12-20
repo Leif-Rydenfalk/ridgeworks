@@ -23,12 +23,17 @@ export function describe(cells){
  return {cells,weight,engines,guns,radius:.5+Math.max(...cells.map(([x,y,z])=>Math.hypot(x,y,z))),speed:Math.min(110,24+engines*1050/weight),capacity:4+2*bays,
  cost:Math.ceil(weight/36),steel:Math.ceil(cells.length/32),duration:Math.max(2,cells.length*.18)}
 }
-export function commission(c,yard,plan,role,node,rocks,repeat=false){
+function routeError(c,plan,role,node,rocks){
  if(!plan||!['cargo','guard'].includes(role))return 'Pilot a connected build with a core and engines'
  if(role==='guard'&&!plan.guns)return 'Add a cannon to build an escort'
  if(!Number.isInteger(node)||node<0||node>=rocks.length||!rocks[node])return 'Select a route'
  if(rocks[node].kind&&rocks[node].owner!==c.id)return 'Install your crew’s drill first'
- if(yard.ships.length>=8||!repeat&&yard.plans.length>=8)return 'Eight crew vessels already active'
+}
+export function commission(c,yard,plan,role,node,rocks,repeat=false,queued=false){
+ const error=routeError(c,plan,role,node,rocks)
+ if(error)return error
+ const reserved=queued?0:yard.batch?.left||0
+ if(yard.ships.length>=8||!repeat&&yard.plans.length+reserved>=8)return 'Eight crew berths occupied or reserved'
  if(c.stock[1]<plan.cost||c.mill.steel<plan.steel||!c.parts.CPU)return 'Need '+plan.cost+' iron, '+plan.steel+' steel and one CPU'
  c.stock[1]-=plan.cost;c.mill.steel-=plan.steel;c.parts.CPU--
  const id=-(yard.next++*16+c.id+1)
@@ -37,6 +42,42 @@ export function commission(c,yard,plan,role,node,rocks,repeat=false){
  yard.ships.push({id,slot,crew:c.id,plan,role,node,port,...port,vx:0,vy:0,vz:0,load:0,hp:100,build:plan.duration,cool:0})
  if(!repeat)yard.plans.push({plan,role,node,id})
  return ''
+}
+// The yard stores the validated design, independent of later pilot edits.
+// Slots are promised up front. Materials change hands only at keel laying.
+export function scheduleShips(c,y,p,m,rocks){
+ if(c.tech<5||p.id!==c.leader)return 'Only the crew leader can schedule construction'
+ if(m.revision!==(y.revision||0))return 'Orders changed · check the shipyard'
+ if(m.cancel===true){
+ if(!y.batch)return 'No unpaid ships left'
+ delete y.batch
+ }else{
+ if(y.batch)return 'Finish or cancel the current order'
+ if(!p.space||!p.piloting||!p.plan||m.version!==p.version)return 'Pilot the current blueprint before ordering'
+ const error=routeError(c,p.plan,m.role,m.node,rocks)
+ if(error)return error
+ if(!Number.isInteger(m.count)||m.count<1||m.count+y.plans.length>8)return 'Choose a quantity within the eight crew berths'
+ y.batch={plan:p.plan,role:m.role,node:m.node,count:m.count,left:m.count}
+ }
+ y.revision=m.revision+1
+ return ''
+}
+export function startQueued(c,y,rocks){
+ const order=y.batch
+ if(!order||c.autoBuild||y.ships.some(s=>s.build>0))return
+ const error=commission(c,y,order.plan,order.role,order.node,rocks,false,true)
+ if(error)return error
+ if(!--order.left)delete y.batch
+ y.revision++
+}
+export function yardNeeds(y){
+ const batch=y.batch
+ const lost=y.replace?y.plans.filter(o=>!y.ships.some(s=>s.id===o.id)):[]
+ if(!batch&&!lost.length)return null
+ let iron=0,steel=0
+ for(const order of lost){iron+=order.plan.cost;steel+=order.plan.steel}
+ if(batch){iron+=batch.plan.cost*batch.left;steel+=batch.plan.steel*batch.left}
+ return {iron,steel,cpu:(batch?.left||0)+lost.length,rebuild:lost.length}
 }
 export function reroute(yard,id,node,targets,crew){
  const s=yard.ships.find(v=>v.id===id&&v.role==='cargo')
@@ -219,6 +260,8 @@ export function advanceYards(yards,crews,rocks,t,dt,patrols=[]){
  for(let s of y.ships)if(s.hp<=0)y.lost++
  y.ships=y.ships.filter(s=>s.hp>0)
  if(y.replace)for(let order of y.plans){
+ // Keep the lost ship's plan while builders have first call on supplies.
+ if(c.autoBuild)continue
  if(y.ships.some(s=>s.id===order.id))continue
  if(!commission(c,y,order.plan,order.role,order.node,rocks,true))order.id=y.ships.at(-1).id}
  else y.plans=y.plans.filter(o=>y.ships.some(s=>s.id===o.id))

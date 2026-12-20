@@ -118,6 +118,41 @@ async function connect(legacy=!!process.env.RIDGE_LEGACY,fastOrbit=false,cookie,
 try{
  if(!parentPort&&!mixed&&!formation&&!process.argv.includes('--load')){
  {
+ await flightWorld()
+ const shipwright=await connect(false,true),dockhand=await connect(),outsider=await connect()
+ dockhand.send('wake')
+ outsider.send('join',{n:1})
+ const hull=[[0,0,0,1,0],[0,0,1,2,2],[1,0,0,9,0]]
+ shipwright.send('flight');shipwright.send('hull',{cells:hull})
+ shipwright.send('pose',{pilot:true,x:4,y:20,z:0,face:0,q:[0,0,0,1]})
+ await until(()=>shipwright.snap?.yard?.schedule?.leader===shipwright.id&&outsider.snap?.crew.id===1,'crew yards')
+ const build={count:2,role:'guard',node:2,version:1,revision:0}
+ shipwright.send('batchShips',{...build,version:0})
+ shipwright.send('batchShips',build)
+ shipwright.send('batchShips',build)
+ await until(()=>dockhand.snap?.crew.schedule?.batch?.left===2,'shore sees pending escorts')
+ dockhand.send('batchShips',{revision:1,cancel:true})
+ shipwright.send('hull',{cells:hull.slice(0,2)})
+ await until(()=>dockhand.snap.crew.schedule.status.includes('Blast furnace')&&shipwright.snap.yard.schedule.revision===1,'crew sees steel shortage')
+ assert.equal(dockhand.snap.crew.schedule.batch.blocks,3)
+ assert.equal(dockhand.snap.crew.schedule.bill.cpu,2)
+ assert.equal(outsider.snap.crew.schedule.batch,undefined)
+ assert.equal(shipwright.snap.yard.count,0)
+ await stop()
+ await start('islands','fleet')
+ const successor=await connect()
+ successor.send('wake')
+ await until(()=>successor.snap?.crew.schedule?.batch?.blocks===3,'recover order after restart')
+ successor.send('batchShips',{revision:0,cancel:true})
+ await pause(160)
+ assert.equal(successor.snap.crew.schedule.revision,1)
+ successor.send('batchShips',{revision:1,cancel:true})
+ await until(()=>successor.snap.crew.schedule.revision===2&&!successor.snap.crew.schedule.batch,'cancel on shore as successor')
+ assert.equal(successor.snap.crew.schedule.free,8)
+ await stop()
+ console.log('PASS queued escorts, stale orders, island visibility, crew isolation, original blueprint, successor cancellation')
+ }
+ {
  // Two people take opposing runways on the water. All movement after
  // loading the fixture goes through the live host and normal controls.
  await start('midgame','runway-seed')
