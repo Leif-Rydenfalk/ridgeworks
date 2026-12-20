@@ -920,7 +920,7 @@ const clouds=group(s),heavens=group(s)
  $('phase').textContent='ARCHIPELAGO';$('goal').textContent='Joining islands…';$('desc').textContent='';$('info').textContent='Connecting to the world'
  canvas.tabIndex=0
  function focusGame(){if(!dialog)canvas.focus({preventScroll:true})}
- document.body.insertAdjacentHTML('beforeend','<section id="wake"><span>DAY ONE　 /　 THE ARCHIPELAGO</span><h2>Cast ashore</h2><button id="rise">Wake up　 ↵</button></section>')
+ document.body.insertAdjacentHTML('beforeend','<section id="wake"><span>DAY ONE　 /　 THE ARCHIPELAGO</span><h2>Cast ashore</h2><div id="crewStart"><label for="beachCrew">Choose a crew</label><select id="beachCrew" disabled></select><div id="crewHint">Connecting to the islands…</div><button id="rise" disabled>Wake up　 ↵</button></div></section>')
  document.body.classList.add('sleeping')
  st.textContent+=`
  body:after{content:"";position:fixed;inset:0;pointer-events:none;box-shadow:inset 0 0 105px #4828042e}
@@ -947,6 +947,10 @@ const clouds=group(s),heavens=group(s)
  #project button:first-of-type{background:#ffc66a;color:#152a2d}
  #wake{position:fixed;bottom:10vh;left:7vw;text-shadow:0 3px 12px #3e21199c;z-index:3}
  #wake span{font:18px C;letter-spacing:3px}#wake h2{font:clamp(54px,6vw,99px) C;letter-spacing:-.024em;line-height:1;margin:7px 0 24px}
+ #crewStart{background:#102d38ef;padding:17px 20px;border-radius:16px;display:grid;gap:9px;width:min(330px,84vw);box-sizing:border-box;color:#fff;font:17px C;text-shadow:none}
+ #beachCrew{font:21px C;background:#214a53;border:1px solid #719c98;color:white;padding:8px;border-radius:8px;width:100%}
+ #crewHint{color:#b2ebdc;line-height:1.25}
+ #wake{max-height:90vh;overflow:auto}
  #wake button{padding:12px 26px;color:#302921;background:#ffcc6b;font:23px C}
  body.sleeping:after{background:linear-gradient(0deg,#2c1a18aa,transparent 47%)}
  header h1{font-size:23px}header h1 svg{width:35px}
@@ -967,8 +971,28 @@ const clouds=group(s),heavens=group(s)
  freeLook=true;prevPoint=null
  try{let lock=canvas.requestPointerLock?.();lock?.catch(()=>{freeLook=true})}catch{freeLook=true}
  }
+ let pickedCrew=null
+ const invitation=new URLSearchParams(location.search).get('crew')
+ function beachMenu(d){
+ const select=$('beachCrew')
+ if(pickedCrew===null){
+ pickedCrew=/^[0-7]$/.test(invitation)?Number(invitation):d.crew.id
+ select.onchange=()=>{pickedCrew=Number(select.value);if(snap)beachMenu(snap)}
+ select.disabled=$('rise').disabled=false
+ }
+ d.ranking.forEach(([name,,,,,count],i)=>{
+ const title=name+' · '+count+' awake'
+ if(!select.options[i])select.add(new Option(title,i))
+ else if(select.options[i].text!==title)select.options[i].text=title
+ })
+ if(select.selectedIndex!==pickedCrew)select.value=String(pickedCrew)
+ const [name,,,,,count,project]=d.ranking[pickedCrew]
+ const hint=(invitation===String(pickedCrew)?'Invited to '+name+' · ':'')+(project?'Help build '+world.tech[project]:count?'Join the crew on their beach':'Wake first to lead this crew')
+ if($('crewHint').textContent!==hint)$('crewHint').textContent=hint
+ }
  function wake(lock=true){
- if(awake)return
+ if(awake||!world||ws?.readyState!==1||(!world.personal&&!world.awake&&pickedCrew===null))return
+ if(!world.personal&&!world.awake&&pickedCrew!==null)send('join',{n:pickedCrew})
  awake=true;document.body.classList.remove('sleeping');$('wake').hidden=true;focusGame();send('wake');if(lock)grab()
  }
  $('rise').onclick=()=>wake()
@@ -1980,19 +2004,42 @@ const clouds=group(s),heavens=group(s)
  return}
  if(!snap)return
  let c=snap.crew,l=c.leader===id
- line(c.name+' · '+snap.members.length+(snap.members.length===1?' member':' members'),'h2')
+ line(c.name,'h2')
+ const rosterTitle=el.lastElementChild
+ let input=document.createElement('input');input.value=me[1];input.maxLength=18;el.append(input)
+ btn('Set name',()=>{send('name',{name:input.value});openPanel('')})
+ if(!world.personal){
+ btn('Invite to '+c.name,async()=>{
+ const link=new URL('/',location.origin)
+ link.searchParams.set('crew',c.id)
+ const local=['localhost','127.0.0.1','[::1]'].includes(location.hostname)
+ try{
+ await navigator.clipboard.writeText(link.href)
+ toast(local?'Copied · this device only':'Crew link copied')
+ }catch{
+ let box=$('crewLink')
+ if(!box){box=document.createElement('input');box.id='crewLink';box.readOnly=true;box.setAttribute('aria-label','Crew link');input.before(box)}
+ box.value=link.href;box.focus();box.select()
+ }
+ })
+ line(['localhost','127.0.0.1','[::1]'].includes(location.hostname)?'This link works on this device only.':'Share with friends who can reach this server.')
+ }
+ if(!world.personal)line(world.saved?'Progress saves in this browser for up to 30 days. Use a separate browser profile for each student.':'Guest session · only shared progress will be saved.')
+ line('Vote for a leader. A majority changes leadership immediately. Low trust can trigger a revolt.')
+ let roster=document.createElement('div');roster.id='roster';el.append(roster)
+ el.refreshRoster=()=>{
+ const c=snap.crew
+ rosterTitle.textContent=c.name+' · '+snap.members.length+(snap.members.length===1?' member':' members')
+ roster.replaceChildren()
+ for(let [n,name,work] of snap.members){
+ let b=document.createElement('button');b.textContent=(n===c.leader?'★ ':'')+name+' · '+work+' work · '+Object.values(c.votes).filter(x=>x===n).length+' votes';b.onclick=()=>{send('vote',{n});openPanel('')};roster.append(b)}
+ }
+ el.refreshRoster()
  btn('Trade by sail',()=>openPanel('trade'))
  el.refreshShipOrders=shipOrders(el,id,m=>send(m.op,m),null,true)
  el.refreshShipOrders(c.schedule)
  el.refreshFreight=freightBoard(el,id,m=>send('freight',m))
  el.refreshFreight(c.freight)
- let input=document.createElement('input');input.value=me[1];input.maxLength=18;el.append(input)
- btn('Set name',()=>{send('name',{name:input.value});openPanel('')})
- if(!world.personal)line(world.saved?'Progress saves in this browser for up to 30 days. Use a separate browser profile for each student.':'Guest session · only shared progress will be saved.')
- line('Vote for a leader. A majority changes leadership immediately. Low trust can trigger a revolt.')
- let roster=document.createElement('div');roster.id='roster';el.append(roster)
- for(let [n,name,work] of snap.members){
- let b=document.createElement('button');b.textContent=(n===c.leader?'★ ':'')+name+' · '+work+' work · '+Object.values(c.votes).filter(x=>x===n).length+' votes';b.onclick=()=>{send('vote',{n});openPanel('')};roster.append(b)}
  line('Labor · '+c.trust+'% trust','h2')
  let roles=['Miners','Farmers','Builders','Guards']
  line(roles.map((n,i)=>n+' '+c.jobs[i]).join(' · ')+' · Robots '+c.robots)
@@ -2041,7 +2088,7 @@ const clouds=group(s),heavens=group(s)
  let k=e.key.toLowerCase()
  if(dockView){dockView=null;if(k==='escape')return}
  if((e.target instanceof HTMLInputElement||dialog==='lines')&&k!=='escape')return
- if(!awake&&!dialog&&!e.ctrlKey&&!e.altKey){wake();if(k==='enter'||k===' '){e.preventDefault();return}}
+ if(!awake&&!dialog){if(e.target===$('rise')||e.target===$('beachCrew')||k==='tab')return;if(k==='enter'||k===' '||['w','a','s','d'].includes(k)){e.preventDefault();wake()}return}
  if(k==='escape'&&freeLook){freeLook=false;return}
  if(k==='tab'||k===' ')e.preventDefault()
  if(e.repeat)return
@@ -2082,14 +2129,26 @@ const clouds=group(s),heavens=group(s)
  ws.onmessage=e=>{
  let d=typeof e.data==='string'?JSON.parse(e.data):unpackMotion(e.data,snap)
  if(d.islands){nextControls=controlStream();world=d;id=d.id;historyBuffer=motionBuffer(d.motionHz||10);if(d.personal){wake(false);yaw=1.8;pitch=-.42;$('phase').textContent='PRIVATE · MIDGAME';} if(d.resumed&&d.awake){wake(false);yaw=d.yaw;toast('Welcome back · crew and equipment restored')}
- if(awake)send('wake');let group=sessionStorage.getItem('crew');if(group&&!world.personal&&!d.resumed)send('join',{n:+group});return}
+ if(awake){
+ if(!world.personal&&!d.resumed&&me)send('join',{n:me[2]})
+ send('wake')
+ }
+ return}
  if(d.private){extra=d.private;if(dialog==='rig')$('menu').refreshRig?.();if(dialog==='deck')$('menu').refreshDeck?.();return}
  if(d.notice)return toast(d.notice)
- if(d.launch){goScenario('launch');return}
- const before=me?.[7],priorCrew=snap?.crew,priorParked=snap?.parked;snap=d;snapshotAt=performance.now();me=d.people.find(p=>p[0]===id);if(!me)return
+ if(d.launch){
+ history.replaceState({ridgeCrew:me?.[2]},'',location.pathname+location.search+'#launch')
+ location.reload();return
+ }
+ const priorMembers=snap?.members,before=me?.[7],priorCrew=snap?.crew,priorParked=snap?.parked;snap=d;snapshotAt=performance.now();me=d.people.find(p=>p[0]===id);if(!me)return
+ if(!awake&&!world.personal)beachMenu(d)
  if(before!==me[7])fleetButton.textContent=me[7]===1?'Raft workshop':'Vehicles'
  if(dialog==='deck'&&![1,2,6].includes(me[7]))openPanel('')
  if(dialog==='rig'&&me[7]!==1)openPanel('')
+ if(dialog==='tribe'){
+ if(priorCrew?.leader!==snap.crew.leader||priorCrew?.id!==snap.crew.id)openPanel('tribe')
+ else if(priorMembers!==snap.members||JSON.stringify(priorCrew.votes)!==JSON.stringify(snap.crew.votes))$('menu').refreshRoster?.()
+ }
  if(dialog==='tribe'&&priorCrew!==snap.crew)$('menu').refreshShipOrders?.(snap.crew.schedule)
  if(dialog==='tribe'&&priorCrew!==snap.crew)$('menu').refreshFreight?.(snap.crew.freight)
  if(dialog==='trade'&&priorCrew!==snap.crew)$('menu').refreshTrade?.()
@@ -2101,13 +2160,20 @@ const clouds=group(s),heavens=group(s)
  if(me[7]>=3){first=false;zoom=me[7]===5?7:me[7]===6?6:me[7]===3?13:19;pitch=-.29;
  if(me[7]===5&&d.rovers?.find(q=>q.driver===id)?.design.bed){yaw-=.85;zoom=8;pitch=-.33}
  $('cross').hidden=true}}
- historyBuffer.push(d,snapshotAt);if(sessionStorage.getItem('crew')!==String(me[2]))sessionStorage.setItem('crew',me[2]);if(d.local!==world.lastLocal)for(let [i,n,c,empty] of d.local){world.islands[i].empty=empty;world.islands[i].ore=n;world.islands[i].owner=c}
+ historyBuffer.push(d,snapshotAt)
+ // Orbit can reload in a guest tab without a persistent profile.
+ if(awake&&!world.personal&&me[10]&&world.lastCrew!==me[2]){
+ world.lastCrew=me[2]
+ try{sessionStorage.setItem('crew',String(me[2]))}catch{}
+ }
+ if(d.local!==world.lastLocal)for(let [i,n,c,empty] of d.local){world.islands[i].empty=empty;world.islands[i].ore=n;world.islands[i].owner=c}
  world.lastLocal=d.local
  }
- ws.onclose=e=>{release();if(e.code===4001){document.exitPointerLock?.();snap=null;$('wake').hidden=false
+ ws.onclose=e=>{release();if(e.code===4001){document.exitPointerLock?.();openPanel('');snap=null;awake=false;document.body.classList.add('sleeping');$('wake').hidden=false
  $('wake').querySelector('span').textContent='THE ARCHIPELAGO'
  $('wake').querySelector('h2').textContent='Playing in another tab'
- $('rise').textContent='Resume here';$('rise').onclick=()=>location.reload();return}$('goal').textContent='Reconnecting…';snap=null;setTimeout(conn,2000)}
+ $('crewStart').querySelector('label').hidden=$('beachCrew').hidden=$('crewHint').hidden=true
+ $('rise').disabled=false;$('rise').textContent='Resume here';$('rise').onclick=()=>location.reload();return}$('goal').textContent='Reconnecting…';snap=null;setTimeout(conn,2000)}
  }
  const qualityStep=frameBudget()
  let qualityLevel=0,nativeRatio=1,restoreShadows=true

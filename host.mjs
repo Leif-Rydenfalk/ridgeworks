@@ -183,7 +183,7 @@ function nearby(p){
  return node
 }
 function tell(p,text){if(peers.get(p.id)?.open)peers.get(p.id).send(JSON.stringify({notice:text}))}
-function members(id){return [...players.values()].filter(x=>x.crew===id)}
+function members(id){return [...players.values()].filter(x=>x.awake&&x.crew===id)}
 function elect(c){
  let group=members(c.id),count=id=>Object.values(c.votes).filter(x=>x===id).length
  if(!group.length){c.leader=0;return}
@@ -222,6 +222,7 @@ function resume(key){
  if(record){
  Object.assign(p,record.stats,record.position||{})
  p.resumed=true
+ if(p.awake)elect(crews[p.crew])
  }else remember(p)
  }
  return p
@@ -257,7 +258,7 @@ function batchCommand(p,c,m){
 }
 function act(p,m){
  if(!m||typeof m!=='object')return
- if(m.op==='wake'){p.awake=true;return}
+ if(m.op==='wake'){if(!p.awake){p.awake=true;elect(crews[p.crew])}return}
  if(!p.awake&&m.op!=='name'&&m.op!=='join')return
  if(m.op==='move'){
  if(Number.isFinite(m.yaw))p.face=m.yaw%(Math.PI*2)
@@ -339,7 +340,7 @@ function act(p,m){
  return tell(p,b.switchOn?'Switch on':'Switch off')
  }
  if(m.op==='name'){p.name=String(m.name).replace(/[^ a-z0-9_-]/gi,'').trim().slice(0,18)||p.name;return}
- if(m.op==='vote'){if(players.get(arg)?.crew===c.id)c.votes[p.id]=arg;elect(c);return}
+ if(m.op==='vote'){if(players.get(arg)?.awake&&players.get(arg).crew===c.id)c.votes[p.id]=arg;elect(c);return}
  if(m.op==='join'&&crews[arg]&&arg!==p.crew){let old=p.crew;releaseHull(p);p.crew=arg;delete crews[arg].woodCamp;p.work=0;equip(p);delete crews[old].votes[p.id];elect(crews[old]);spawn(p);elect(crews[arg]);return}
  if(m.op==='home'){if(p.homeAt>t)return tell(p,'Rescue cooldown');let hp=p.hp,h=p.hunger;spawn(p);p.hp=hp;p.hunger=h;p.homeAt=t+60;return}
  if(m.op==='orbit'){if(c.tech<5)return tell(p,'Research rockets first');if(p.mode)return tell(p,'Exit before boarding the rocket');return act(p,{op:'vehicle',n:5,walk:true})}
@@ -806,7 +807,7 @@ function orbitCommand(p,m){
  if(p.space)return
  lower(p)
  if(c.tech<5)return tell(p,'Research rockets on the island before launch')
- releaseHull(p);p.hold=[];p.space=true;p.awake=true;p.x=0;p.z=0;p.y=2;p.target=0;p.shield=100;p.last=t
+ releaseHull(p);p.hold=[];p.space=true;act(p,{op:'wake'});p.x=0;p.z=0;p.y=2;p.target=0;p.shield=100;p.last=t
  return}
  if(!p.space)return
  const yard=yards[c.id]
@@ -993,9 +994,9 @@ let lastDesigns=new Map(),designRevision=0
 function broadcast(){
  const list=[...players.values()],land=list.filter(x=>!x.space),pilots=list.filter(x=>x.space)
  if(pilots.length>1)contacts(pilots,t,(p,impulse)=>peers.get(p.id)?.send(JSON.stringify({impulse,version:p.version})))
- const ranking=crews.map(c=>[c.name,c.score,c.leader,c.tech,c.trust])
+ const ranking=crews.map(c=>[c.name,c.score,c.leader,c.tech,c.trust,0,c.project||0])
  const packets=new Map(),rosters=crews.map(()=>[]),bases=crews.flatMap(w=>w.built)
- for(const a of list)rosters[a.crew].push([a.id,a.name,a.work])
+ for(const a of list)if(a.awake){ranking[a.crew][5]++;rosters[a.crew].push([a.id,a.name,a.work])}
  const sites=crews.flatMap(c=>c.sites)
  const cranes=crews.flatMap(c=>c.routes.filter(w=>w.crane).map(w=>({
  id:c.id+':'+w.id,x:w.end.x,z:w.end.z,target:w.target,
@@ -1749,5 +1750,5 @@ process.on('SIGTERM',()=>{
  if(timings)console.log('Server ms',JSON.stringify({...timings,elapsed:performance.now()-profileStart,cpu:process.cpuUsage()}))
  checkpoint();process.exit(0)})
 listenWorld({host,port,personal,cookieName,days30,threaded},port=>{
- process.send?.({port});console.log('Ridgeworks on http://'+host+':'+port+'/')
+ process.send?.({port,host});console.log('Ridgeworks on http://'+host+':'+port+'/')
 },connect,()=>{if(players.size)checkpoint()})

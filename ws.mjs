@@ -145,10 +145,11 @@ function serve({host,port,personal,cookieName,days30},ready,connect){
  if(token&&/^[a-f0-9]{64}$/.test(token))return createHash('sha256').update(token).digest('hex')
  }
  const server=http.createServer((req,res)=>{
- if(req.method!=='GET'||req.url!=='/'){res.writeHead(404);res.end();return}
+ const invitation=!personal&&/^\/\?crew=[0-7]$/.test(req.url)
+ if(req.method!=='GET'||(req.url!=='/'&&!invitation)){res.writeHead(404);res.end();return}
  if(!personal&&!profileKey(req)){
  const secure=process.env.RIDGE_ORIGIN?.startsWith('https://')?'; Secure':''
- res.setHeader('Set-Cookie',cookieName+'='+randomBytes(32).toString('hex')+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+days30+secure)
+ res.setHeader('Set-Cookie',cookieName+'='+randomBytes(32).toString('hex')+'; Path=/; HttpOnly; SameSite=Lax; Max-Age='+days30+secure)
  }
  res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});res.end(page)
  })

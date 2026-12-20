@@ -108,7 +108,13 @@ function connectedSpace(){
  if(d.down){stop();toast('Rescued at Juniper · cargo returned to deposits');return}
  if(d.id){
  orbitHz=d.orbitHz===60?60:30;nextPose=0
- spaceID=d.id;if(!d.resumed)spaceSend({op:'join',n:Number(sessionStorage.getItem('crew'))||0});spaceSend({op:'flight'})
+ spaceID=d.id
+ if(!d.resumed){
+ let crew=history.state?.ridgeCrew
+ if(!Number.isInteger(crew))try{crew=Number(sessionStorage.getItem('crew'))}catch{}
+ spaceSend({op:'join',n:crew>=0&&crew<8?crew:0})
+ }
+ spaceSend({op:'flight'})
  if(!oreBodies.length)for(let r of d.rocks){
  let g=group(s,r.x,r.y,r.z)
  mesh(g,rock,0x48596e,0,0,0,r.r,r.r,r.r)

@@ -22,6 +22,16 @@ The private profile starts on the pier facing your orange motorboat. Press F to 
 
 Use Node 22 or newer. For a fresh source checkout, npm ci and npm run build produce the browser bundle. npm start selects the private midgame on port 8946. npm run shared selects the primitive campaign on port 8945. Neither command opens a window. Each profile writes a different save in the host working directory. Keep the two profiles on separate origins.
 
+## Join a crew
+
+On shared islands, choose a beach and wake up. Each crew shows how many players are awake and whether they have a building project. The first player awake leads until an election or departure. Sleepers have no vote.
+
+Press Tab and choose **Invite**. The link selects your crew for a new arrival. Friends can choose a different beach before waking. Returning builders keep their crew. To switch deliberately, use the island council in Tab. The link includes only the game origin and crew number.
+
+A local link works on the host computer. On a trusted 192.168.x.x classroom network, use `RIDGE_BIND=lan npm run shared` and open the printed address. Use a separate browser profile per student. Anyone who can reach that server can join. Reserve public hosting for a dedicated HTTPS origin.
+
+Run `RIDGE_CLASS=1 npm run test:boarding` to check two independent browser profiles on a disposable campaign.
+
 ## Ore voyages
 
 Open **Ore voyages** in Craft (R) or Cargo (U). Pick a colored port on the chart or select its name. The dotted line shows straight-line distance. On foot, mark the destination for later. The navigator can suggest a destination to the pilot. At the helm, choose **Sail to** to start navigation. T shows the course around islands and steering takes control back.

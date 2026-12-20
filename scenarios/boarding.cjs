@@ -5,11 +5,11 @@ const {resolve,join}=require('node:path')
 const {mkdtempSync,readFileSync,writeFileSync}=require('node:fs')
 const assert=require('node:assert/strict')
 const dir=mkdtempSync('/tmp/ridge-board-')
-const startHost=()=>fork(resolve('host.mjs'),[],{cwd:dir,env:{...process.env,RIDGE_SCENARIO:process.env.RIDGE_RESUME||process.env.RIDGE_WORKERS?'islands':'midgame',RIDGE_PORT:'0',RIDGE_SAVE:join(dir,'test.json')}})
+const startHost=()=>fork(resolve('host.mjs'),[],{cwd:dir,env:{...process.env,RIDGE_BIND:process.env.RIDGE_CLASS_LAN?'lan':'127.0.0.1',RIDGE_ORIGIN:'',RIDGE_SCENARIO:process.env.RIDGE_CLASS||process.env.RIDGE_RESUME||process.env.RIDGE_WORKERS?'islands':'midgame',RIDGE_PORT:'0',RIDGE_SAVE:join(dir,'test.json')}})
 let host
 async function main(){
  host=startHost()
- let [{port}]=await once(host,'message')
+ let [{port,host:address}]=await once(host,'message')
  if(process.env.RIDGE_HARBOR||process.env.RIDGE_CHIPS||process.env.RIDGE_YARD){
  const stopped=once(host,'exit')
  host.kill()
@@ -31,7 +31,7 @@ async function main(){
  port=ready.port
  }
  const browser=await chromium.launch({executablePath:process.env.CHROME||'/usr/bin/google-chrome',args:['--enable-unsafe-swiftshader']})
- const page=await browser.newPage({deviceScaleFactor:process.env.RIDGE_HARBOR ? .7 : process.env.RIDGE_AIR||process.env.RIDGE_LIFT||process.env.RIDGE_PATROL||process.env.RIDGE_SAMPLE||process.env.RIDGE_COPPER||process.env.RIDGE_WING||process.env.RIDGE_YARD||process.env.RIDGE_SORTIE ? .48 : process.env.RIDGE_CHASSIS||process.env.RIDGE_BELT||process.env.RIDGE_FREIGHT ? .55 : process.env.RIDGE_LINES||process.env.RIDGE_STOCK||process.env.RIDGE_TRADE||process.env.RIDGE_PASSENGER||process.env.RIDGE_RIG||process.env.RIDGE_DECK||process.env.RIDGE_HELM ? .6 : 1,viewport:{width:1152,height:720}})
+ const page=await browser.newPage({deviceScaleFactor:process.env.RIDGE_CLASS||process.env.RIDGE_RESUME ? .65 : process.env.RIDGE_HARBOR ? .7 : process.env.RIDGE_AIR||process.env.RIDGE_LIFT||process.env.RIDGE_PATROL||process.env.RIDGE_SAMPLE||process.env.RIDGE_COPPER||process.env.RIDGE_WING||process.env.RIDGE_YARD||process.env.RIDGE_SORTIE ? .48 : process.env.RIDGE_CHASSIS||process.env.RIDGE_BELT||process.env.RIDGE_FREIGHT ? .55 : process.env.RIDGE_LINES||process.env.RIDGE_STOCK||process.env.RIDGE_TRADE||process.env.RIDGE_PASSENGER||process.env.RIDGE_RIG||process.env.RIDGE_DECK||process.env.RIDGE_HELM ? .6 : 1,viewport:{width:1152,height:720}})
  const errors=[]
  page.on('pageerror',e=>{console.error(e);errors.push(e.message)})
  const shot=name=>page.screenshot({path:join(dir,name+'.jpg'),quality:80})
@@ -130,6 +130,57 @@ async function main(){
  await shot('worker-raft')
  assert.deepEqual(errors,[])
  console.log('PASS browser fed helper gathers, builds raft, requests iron access and hands over helm')
+ return
+ }
+ if(process.env.RIDGE_CLASS){
+ page.setDefaultTimeout(60000)
+ const origin='http://'+address+':'+port
+ await page.goto(origin)
+ await page.locator('#beachCrew:enabled').selectOption('2')
+ await page.locator('#rise').click()
+ const tribe=async p=>{
+ await p.waitForFunction(()=>document.querySelector('#phase').textContent==='EMBER'&&sessionStorage.getItem('crew')==='2')
+ await p.keyboard.press('Tab')
+ await p.locator('#roster').waitFor()
+ }
+ await tribe(page)
+ await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:undefined}))
+ await page.getByRole('button',{name:'Invite to Ember'}).click()
+ const link=await page.locator('#crewLink').inputValue()
+ assert.equal(link,origin+'/?crew=2')
+ const classroom=await browser.newContext({deviceScaleFactor:.65,viewport:{width:1152,height:720}})
+ const friend=await classroom.newPage()
+ friend.on('pageerror',e=>errors.push(e.message))
+ friend.setDefaultTimeout(60000)
+ await friend.goto(link)
+ await friend.locator('#beachCrew:enabled').waitFor()
+ assert.equal(await friend.locator('#beachCrew').inputValue(),'2')
+ await friend.locator('#beachCrew option:checked').filter({hasText:'1 awake'}).waitFor({state:'attached'})
+ await friend.screenshot({path:join(dir,'invite.jpg'),quality:84})
+ await friend.locator('#rise').click()
+ await tribe(friend)
+ await friend.locator('#roster button').nth(1).waitFor()
+ await page.locator('#roster button').nth(1).waitFor({state:'attached'})
+ await friend.goto(origin+'/?crew=4')
+ await tribe(friend)
+ await friend.locator('#roster button').nth(1).waitFor()
+ if(process.env.RIDGE_CLASS_LAN){
+ console.log('Waiting for third student',link)
+ await friend.keyboard.press('Escape')
+ await friend.waitForFunction(()=>/wood 3/i.test(document.querySelector('#stock').textContent),null,{timeout:115000})
+ await tribe(friend)
+ await friend.locator('#roster').filter({hasText:'Mariner'}).waitFor()
+ }
+ await friend.screenshot({path:join(dir,'class.jpg'),quality:84})
+ const other=await classroom.newPage()
+ await other.goto(origin)
+ await friend.getByRole('button',{name:'Resume here',disabled:false}).waitFor()
+ await other.close()
+ await friend.getByRole('button',{name:'Resume here'}).click()
+ await tribe(friend)
+ await classroom.close()
+ assert.deepEqual(errors,[])
+ console.log('PASS crew picker, invitation, awake roster, returning student keeps crew')
  return
  }
  if(process.env.RIDGE_RESUME){
@@ -290,6 +341,7 @@ async function main(){
  return
  }
  if(process.env.RIDGE_WING){
+ await page.addInitScript(()=>Object.defineProperty(window,'sessionStorage',{get(){throw new Error('Storage unavailable')}}))
  page.setDefaultTimeout(75000)
  let patches=0
  page.on('websocket',socket=>socket.on('framereceived',({payload})=>{
