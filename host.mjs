@@ -289,6 +289,9 @@ function act(p,m){
  if((p.hull||p.pilotId)&&m.action==='embassy')return tell(p,'Step out before travelling')
  let fail=use(m.action,{p,c,t,a,delegate:!!m.delegate,dist:distance,crews,islands,monsters,shots,height:beachHeight(a,p.x,p.z),group:members(c.id)})
  if(p.hull&&!p.mode)releaseHull(p)
+ if(!fail&&p.tied&&(p.kit.anchor||p.kit.autopilot||p.kit.drift||p.kit.cruise)){
+ p.tied=false;p.privateAt=undefined
+ }
  if(!fail&&m.action==='anchor'&&p.kit.anchor){p.kit.autopilot=false;p.kit.cruise=false;p.course=null}
  return tell(p,fail||list.find(x=>x.id===m.action)?.title||'Done')
  }
@@ -478,7 +481,7 @@ function act(p,m){
  const b=[...c.hulls,...c.routes.filter(w=>w.id===m.id)].filter(h=>!h.driver&&!h.liftFlight&&!h.merchant&&h.transfer==null&&!h.ferry&&(m.id||m.walk||Math.abs(h.y-p.y)<=2.2)&&(!m.id||h.id===m.id)&&(arg<0||arg===h.type)).sort((u,v)=>distance(u,p)-distance(v,p))[0]
  if(!b)return tell(p,'No free vehicle · craft one with R')
  p.approach=null
- if(board(p,b))seatsChanged=true
+ if(board(p,b,nearbyHull(b)))seatsChanged=true
  else{
  if(m.walk||m.id){p.approach=b;p.bestRange=Infinity;p.until=t+12;return tell(p,'Walking to '+(b.type===6?'Trail rover':tech[b.type])+' · WASD cancels')}
  return tell(p,'Walk closer to the '+(b.type===6?'Trail rover':tech[b.type])+' · '+Math.ceil(distance(b,p))+' m')}
@@ -600,8 +603,12 @@ function step(dt){
  if(f||side||p.mode||!c.hulls.includes(b)&&!c.routes.includes(b))p.approach=null
  else if(b.liftFlight||b.transfer!=null||b.ferry||b.merchant){p.approach=null;tell(p,'Vehicle reserved for a crossing')}
  else if(b.driver||t>p.until){tell(p,b.driver?'Seat taken':'Cannot catch this vehicle');p.approach=null}
- else if(board(p,b)){seatsChanged=true;p.approach=null}
+ else if(board(p,b,nearbyHull(b))){seatsChanged=true;p.approach=null}
  else{f=1;heading=Math.atan2(b.x-p.x,p.z-b.z)}
+ }
+ if(p.tied){
+ if(f){p.tied=false;p.privateAt=undefined}
+ else{motion.wind=speed=side=0;p.vx=p.vz=p.yawRate=0}
  }
  if(p.mode===5){
  const b=p.hull
@@ -618,8 +625,10 @@ function step(dt){
  if(p.hull&&(f||side)&&p.kit.autopilot){
  p.kit.autopilot=false;p.course=null;p.kit.cruise=false;tell(p,'Manual steering')}
  if(p.mode&&p.kit.cruise&&!f)f=1
+ p.rowing=false
  if(p.hull&&p.kit.autopilot&&p.pin){
  const nav=helm(p,islands,t)
+ p.rowing=!!nav.rowing
  if(nav.message){tell(p,nav.message);speed=motion.wind=0}
  heading=nav.heading;f=nav.throttle;side=0
  }else if(p.mode&&p.kit.autopilot&&p.pin){
@@ -640,10 +649,20 @@ function step(dt){
  heading%=2*Math.PI;side=0
  }
  let sx=Math.sin(heading),cz=Math.cos(heading),gain=dt*(p.mode?p.kit.drift?.15:1.65:9)
+ // Inertia slows the approach to both water velocity and hull speed.
+ // Applying current before the mass correction amplified it under load.
+ if(p.hull?.bays){
+ const kg=carried(p.hull)*24
+ gain/=1+kg/(mass(p)-kg-(p.hull.passenger?65:0))
+ }
+ if(p.hull?.passenger){
+ gain/=1+65/(mass(p)-65)
+ }
  p.heel=0
+ p.rowing=p.mode===1&&!!motion.wind&&!p.kit.drift&&(p.rowing||(!p.kit.sail&&!!f))
  if(motion.wind){
  const sea=flow(p.x,p.z)
- if(p.mode===1&&p.kit.sail){
+ if(p.mode===1&&p.kit.sail&&!p.rowing){
  const cross=sea.wx*cz+sea.wz*sx,rig=p.hull?.rig||0
  const pressure=cross*Math.abs(cross)*(rig&1?1.75:1)
  p.heel=-pressure*.00065/(p.kit.ballast?1.8:1)
@@ -652,18 +671,13 @@ function step(dt){
  p.vx+=cz*slip;p.vz+=sx*slip
  }
  }
- if(p.mode===1&&!p.kit.drift)speed=p.kit.sail?Math.max(2,sailing({...sea,cx:0,cz:0},sx*Math.sign(f),-cz*Math.sign(f),p.hull?.rig)):3
- let trim=p.kit.sail?(p.mode===1&&f?0:.35):.04
+ if(p.mode===1&&!p.kit.drift)speed=p.kit.sail&&!p.rowing?Math.max(2,sailing({...sea,cx:0,cz:0},sx*Math.sign(f),-cz*Math.sign(f),p.hull?.rig)):4.5
+ let trim=p.kit.sail&&!p.rowing?(p.mode===1&&f?0:.35):.04
  p.vx+=(sea.cx+sea.wx*trim)*gain;p.vz+=(sea.cz+sea.wz*trim)*gain}
  if(p.mode===1)speed/=1+payloadKg(p.hull)/520
- if(p.hull?.bays){
- const kg=carried(p.hull)*24
- gain/=1+kg/(mass(p)-kg-(p.hull.passenger?65:0))
- if(p.mode===2)speed/=1+kg/1520
- }
- if(p.hull?.passenger){
- gain/=1+65/(mass(p)-65)
- if(p.mode===2)speed/=1+65/1520
+ if(p.mode===2){
+ if(p.hull?.bays)speed/=1+carried(p.hull)*24/1520
+ if(p.hull?.passenger)speed/=1+65/1520
  }
  const stride=speed/Math.max(1,Math.sqrt(f*f+side*side))
  p.vx+=((f*sx+side*cz)*stride-p.vx)*gain
@@ -950,7 +964,16 @@ function broadcast(){
  })
  }))
  const decksInUse=land.filter(p=>p.hull?.bays).map(p=>[p.id,p.hull.bays])
- const rigs=land.filter(p=>p.mode===1).map(p=>[p.id,p.hull?.rig||0,!!p.kit.sail])
+ // The vane shows air moving past the hull. Send one compact reading per
+ // vessel so navigators and onlookers see the pilot's steering too.
+ const helms=[]
+ for(const p of land)if(p.mode===1||p.mode===2){
+ const {wx,wz}=flow(p.x,p.z),dx=wx-p.vx,dz=wz-p.vz
+ const rate=p.mode===1?1.15*rudderGain(p.hull):1.45
+ const input=p.kit.anchor?0:p.kit.autopilot&&p.pin?p.helmRate/rate:p.kit.rudder?0:p.steer
+ helms.push([p.id,Math.round(clamp(input||0,-1,1)*100),Math.round(Math.atan2(dx,-dz)*1000),Math.round(Math.hypot(dx,dz)*10),Math.round(Math.hypot(p.vx,p.vz)*10)])
+ }
+ const rigs=land.filter(p=>p.mode===1).map(p=>[p.id,p.hull?.rig||0,!!p.kit.sail&&!p.rowing,!!p.rowing])
  const seats=crews.map(()=>[])
  for(const p of land)if(p.hull?.id>0&&(p.mode===1||p.mode===2))
  seats[p.crew].push({pilot:p.id,navigator:p.hull.passenger,suggestion:p.suggestion})
@@ -999,6 +1022,7 @@ function broadcast(){
  else if(d<255**2)far.push(landRows[i])
  }
  const shared={
+ helms:serialize(helms.filter(([id])=>distance(players.get(id),region)<255)),
  racks:serialize(decksInUse.filter(([id])=>distance(players.get(id),region)<255)),rigs:serialize(rigs.filter(([id])=>distance(players.get(id),region)<255)),
  rovers:serialize(rovers.filter(b=>players.has(b.driver)&&distance(region,players.get(b.driver))<300)),
  cranes:serialize(cranes.filter(q=>distance(region,q)<200)),
@@ -1091,18 +1115,20 @@ function broadcast(){
  if(!item.frames.has(distant))item.frames.set(distant,binaryFrame(distant?withDistant(item.movement,distant):item.movement))
  let bytes=item.frames.get(distant)
  const privatePeriod=Math.floor((counter+tickHz/10*(id%5))/(tickHz/2))
- const inventoryDue=p.privateAt!==privatePeriod
+ // Deliver seat instruments with the first frame after boarding or
+ // handing over the helm, even when a regular inventory just went out.
+ const inventoryDue=p.privateAt!==privatePeriod||p.privateMode!==p.mode||p.privateMate!==p.hull?.passenger
  if(inventoryDue){
  const skipper=p.pilotId?players.get(p.pilotId):p
  const deck=skipper?.hull&&deckStatus(c,skipper,nearby(skipper))
- const boat=p.mode===1||p.mode===2?{kg:mass(p),id:p.hull?.id,rig:p.hull?.rig||0,impact:p.lastImpact?.until>t?p.lastImpact:undefined}:undefined
+ const boat=p.mode===1||p.mode===2?{kg:mass(p),tied:p.tied||undefined,rowing:p.rowing||undefined,id:p.hull?.id,rig:p.hull?.rig||0,impact:p.lastImpact?.until>t?p.lastImpact:undefined}:undefined
  // Separate WebSocket messages in a single write. Never memoize private inventory.
  const inventory={afloat:p.mode===3&&p.afloat||undefined,landingSpeed:p.mode===3?p.landingSpeed:undefined,airHit:p.mode===3&&p.lastImpact?.until>t?p.lastImpact:undefined,deck,...privateState(p,groundAt(p,nearby(p))),boat,flow:flow(p.x,p.z)}
  bytes=Buffer.concat([bytes,textFrame(serialize({private:inventory}))])
  }
  if(!sock.sendFrame(bytes,inventoryDue?2:1))continue
  if(!p.sparse)p.lastNames=packet.names
- if(inventoryDue)p.privateAt=privatePeriod
+ if(inventoryDue){p.privateAt=privatePeriod;p.privateMode=p.mode;p.privateMate=p.hull?.passenger}
  if(refresh&&p.patches)p.farSent=packet.far
  p.region=packet.region;p.sent=packet.near;p.previous=packet.state;p.zone=key;if(refresh)p.farAt=period
  }
@@ -1264,6 +1290,57 @@ if(process.argv.includes('--test')){
  for(let i=0;i<300&&!p.mode;i++)step(1/60)
  check(p.mode===4&&p.hull.type===5,'walk to launch pad and board rocket')
  orbitCommand(p,{op:'flight'});check(p.space,'personal launch');process.exit(0)}
+ if(process.argv.includes('--voyage')){
+ // Play every tribe through its first iron shipment using the same
+ // actions and fixed simulation clock as the shared campaign.
+ const advance=(seconds,done=()=>false)=>{
+ for(let i=0;i<seconds*tickHz&&!done();i++)step(1/tickHz)
+ }
+ for(let team=0;team<8;team++){
+ const p=player(team),c=crews[team],mine=islands[8+team*2]
+ act(p,{op:'wake'})
+ for(let node=0;node<53&&c.stock[0]<15;node++){
+ act(p,{op:'gather',island:team,node});advance(.25)
+ }
+ check(c.stock[0]>=15&&!c.stock[1],tags[team]+' gathers timber before leaving')
+ act(p,{op:'research',n:1})
+ act(p,{op:'vehicle',n:1,walk:true})
+ advance(18,()=>p.mode===1)
+ check(p.tied,'board a new raft at beach '+team)
+ const boat=p.hull
+ function sail(port){
+ act(p,{op:'destination',n:port.id});act(p,{op:'action',action:'autopilot'})
+ step(1/tickHz)
+ const endpoint=p.course?.legs.at(-1)
+ let rowed=p.rowing
+ advance(180,()=>{rowed||=p.rowing;return !p.kit.autopilot})
+ const gap=distance(p,port)-port.radius
+ check(rowed&&endpoint&&distance(p,endpoint)<2.2&&p.hull===boat&&p.kit.anchor&&gap>0&&gap<6,'raft '+team+' reaches island '+port.id)
+ }
+ sail(mine)
+ act(p,{op:'vehicle'})
+ for(let i=0;i<20&&mine.owner<0;i++){
+ const yaw=Math.atan2(mine.x-p.x,p.z-mine.z)
+ act(p,{op:'place',n:0,yaw})
+ if(mine.owner===team)break
+ act(p,{op:'move',keys:'w',yaw});advance(.15)
+ }
+ act(p,{op:'move',keys:'',yaw:0})
+ check(mine.owner===team,'claim iron with a campfire')
+ act(p,{op:'vehicle',id:boat.id,walk:true});advance(18,()=>p.mode===1)
+ act(p,{op:'action',action:'anchor'})
+ for(let revision=0;revision<6;revision++)act(p,{op:'deck',task:'load',id:boat.id,side:revision%2,island:mine.id,revision})
+ check(carried(boat)===6&&!c.stock[1],'144 kg of iron stays on the raft')
+ sail(islands[team])
+ act(p,{op:'deck',task:'unload',id:boat.id,island:team,revision:6})
+ check(c.stock[1]===6&&!carried(boat),'unload iron at home')
+ act(p,{op:'vehicle'})
+ act(p,{op:'research',n:2})
+ check(c.hulls.some(b=>b.type===2)&&!c.stock[1],'tribe '+team+' builds a motorboat using its cargo')
+ leave(p)
+ }
+ process.exit(0)
+ }
  let p=player(0),b=player(0),c=crews[0];act(p,{op:'wake'});act(b,{op:'wake'})
  let first=player(5);act(first,{op:'wake'});let free=crews[5]
  act(first,{op:'gather',island:5,node:1})
@@ -1283,9 +1360,18 @@ if(process.argv.includes('--test')){
  const raft=free.hulls[0]
  Object.assign(first,{x:raft.x,y:raft.y,z:raft.z})
  act(first,{op:'vehicle',n:1});check(first.mode===1&&first.kit.sail,'sail raised on boarding')
+ const berthX=first.x,berthZ=first.z
+ for(let i=0;i<400;i++)step(.05)
+ check(first.tied&&first.x===berthX&&first.z===berthZ,'raised sail stays moored while fitting out')
+ act(first,{op:'move',keys:'w',yaw:0})
+ for(let i=0;i<8;i++)step(.05)
+ check(!first.tied&&distance(first,{x:berthX,z:berthZ})>.1,'throttle casts off without an extra command')
  const budget=free.stock[0],fit=(n,before)=>act(first,{op:'refit',id:raft.id,n,before})
  fit(1,0);check(!raft.rig,'no refitting while under way')
  act(first,{op:'action',action:'anchor'})
+ const anchored={x:first.x,z:first.z}
+ act(first,{op:'move',keys:'w',yaw:0});step(.05)
+ check(first.kit.anchor&&distance(first,anchored)<.001,'throttle does not weigh a manually dropped anchor')
  fit(1,0);fit(1,0);fit(2,1);fit(4,3);fit(8,7)
  check(raft.rig===7&&free.stock[0]===budget-7&&mass(first)===324,'rig adds 64 kg and stale orders cost nothing')
  fit(4,7);fit(1,3);fit(2,2)

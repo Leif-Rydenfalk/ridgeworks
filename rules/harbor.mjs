@@ -187,7 +187,7 @@ export function harborContacts(crews,players,nearby,height){
  continue
  }
  if(b.type>=4)continue
- if(p&&p.hull===b&&!p.kit.anchor)moving.push(p)
+ if(p&&p.hull===b&&!p.kit.anchor&&!p.tied)moving.push(p)
  else if(!p&&(b.id<0||b.merchant)&&!b.off)moving.push({x:b.x,z:b.z,vx:b.vx||0,vz:b.vz||0,mode:1,bearing:b.r,hull:b,yawRate:b.yawRate||0,helmRate:b.helmRate||0,kit:{}})
  else{fixed.push(hull(b));moored.push(b)}
  }

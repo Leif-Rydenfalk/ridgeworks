@@ -214,25 +214,61 @@ const clouds=group(s),heavens=group(s)
  mesh(o,rock,0x734428,j*.128,.082,-.068,.096,.079,.163)}}
  }
  }else if(k===1){
- for(let j=-2;j<=2;j++)cyl(o,0xc07b39,j*.53,.13,0,.29,4.1).rotation.x=pi/2
- for(let j of [-1,1])box(o,0x80472b,0,.41,j*1.34,2.75,.13,.27)
- cyl(o,dark,0,1.7,-.83,.067,3.3)
+ for(let j=-2;j<=2;j++){
+ cyl(o,j%2?0xac6030:0xc07b39,j*.53,.13,0,.29,4.1).rotation.x=pi/2
+ for(const end of [-1,1]){
+ cyl(o,0xf1b866,j*.53,.13,end*2.057,.227,.016).rotation.x=pi/2
+ for(const shift of [-.03,.03])cyl(o,0x754529,j*.53,.13,end*1.8+shift,.298,.044).rotation.x=pi/2
+ }}
+ for(let i=-5;i<=5;i++){
+ box(o,[0xda934b,0xe9a95f,0xc88043][(i+6)%3],0,.432,i*.284,2.51,.081,.268)
+ for(const side of [-1,1])cyl(o,0x854528,side*1.05,.475,i*.284,.025,.009,1,6)
+ }
+ for(const side of [-1,1]){
+ box(o,0x80472b,0,.406,side*1.65,2.73,.13,.22)
+ for(const z of [-1.64,.48,1.65]){
+ cyl(o,0x915129,side*1.18,.61,z,.063,.43,.92,8)
+ for(let k=0;k<3;k++)cyl(o,0xffcd81,side*1.18,.71+k*.03,z,.071,.026)
+ }
+ cyl(o,0xe5a85e,side*1.18,.73,0,.026,3.31,1,6).rotation.x=pi/2
+ }
+ for(const x of [-.58,.54]){
+ box(o,0x7f4828,x,.65,1.19,.42,.39,.26)
+ box(o,0xf1b964,x,.849,1.19,.79,.098,.44)
+ }
+ cyl(o,0x753f23,0,1.7,-.83,.072,3.3,.82,10)
+ for(const y of [.5,.76,2.04,3.19])for(let k=0;k<4;k++)cyl(o,0xf6c078,0,y+k*.032,-.83,.085,.029)
+ cyl(o,0x895432,1.12,.87,-.56,.028,.94)
+ cyl(o,orange,1.12,1.34,-.56,.045,.07)
  batch(o)
  for(const j of [1,-1]){
  const cloth=group(o);cloth.name=j===1?'main':'wing';cloth.visible=j===1
- box(cloth,white,j*.61,2.27,-.83,1.19,1.89,.07)
- box(cloth,j===1?orange:0x18a398,j*.61,2.22,-.83,1.2,.36,.09)
- box(cloth,dark,j*.61,1.3,-.83,1.28,.06,.08)
+ // Lift the boom clear of both seated sightlines. The panels bow
+ // forward between the two spars, leaving the bow and cargo in view.
+ const tint=j===1?orange:0x18a398
+ for(let i=0;i<6;i++){
+ const y=2.12+i*.185
+ const z=h=>-.83-.135*X((h-2.12)*pi/1.11)
+ const panel=box(cloth,i===1?tint:i%2?white:0xffe5ac,j*.63,y+.0925,(z(y)+z(y+.185))*.5,1.22,.2,.036)
+ panel.rotation.x=Math.atan2(z(y+.185)-z(y),.185)
+ }
+ for(const y of [2.10,3.24]){
+ cyl(cloth,0x824122,j*.65,y,-.83,.041,1.36,.91,8).rotation.z=pi/2
+ for(const x of [.14,1.16,1.21])cyl(cloth,0xffcc75,j*x,y,-.83,.05,.037).rotation.z=pi/2
+ }
  }
  const board=group(o);board.name='keel';board.visible=false
  for(const j of [-1,1]){
  box(board,dark,j*1.32,-.19,.06,.11,1.02,.64)
  box(board,0x18a398,j*1.32,.39,.06,.15,.18,.68)
  }
- const blade=group(o);blade.name='rudder';blade.visible=false
- box(blade,dark,0,.22,1.98,.11,1.28,.11)
- box(blade,orange,0,-.12,2.21,.13,.88,.5)
- box(blade,0x995833,0,.83,1.61,.12,.12,.86)
+ const blade=group(o,0,0,1.98);blade.name='rudder';blade.visible=false
+ box(blade,dark,0,.22,0,.11,1.28,.11)
+ box(blade,orange,0,-.12,.23,.13,.88,.5)
+ box(blade,0x995833,0,.83,-.37,.12,.12,.86)
+ const vane=group(o,1.12,1.24,-.56);vane.name='vane';vane.visible=false;vane.rotation.order='YXZ'
+ for(let i=0;i<4;i++)cyl(vane,i%2?orange:white,0,0,-.088-i*.135,.102-i*.014,.136,1-.014/(.102-i*.014),10).rotation.x=-pi/2
+ cyl(vane,0x863510,0,0,-.013,.079,.023,1,10).rotation.x=-pi/2
  }else if(k===2){
  const hull=new T.Shape()
  hull.moveTo(-1.19,-2.05);hull.lineTo(-1.19,1.07)
@@ -246,10 +282,7 @@ const clouds=group(s),heavens=group(s)
  box(o,white,0,.88,-.78,1.66,.55,.43)
  for(const x of [-.79,.79])box(o,iron,x,1.33,-.91,.046,.43,.06).rotation.x=.29
  box(o,iron,0,1.53,-.85,1.64,.04,.055)
- mesh(o,new T.TorusGeometry(.178,.026,6,16),black,0,1.08,-.28,1,1,1).rotation.x=-.3
- for(let i=0;i<3;i++){
- const spoke=group(o,0,1.08,-.28);spoke.rotation.z=i*2*pi/3
- box(spoke,iron,0,.08,0,.034,.16,.04)}
+ cyl(o,iron,0,1.25,-.45,.045,.21).rotation.x=pi/2
  for(let i=-3;i<=3;i++)box(o,0x92542b,i*.29,.665,.3,.012,.012,3.14)
  for(let j of [-1,1]){
  box(o,white,j*1.105,.76,.45,.15,.27,3.2)
@@ -262,12 +295,45 @@ const clouds=group(s),heavens=group(s)
  box(o,white,j*.96,1.22,-1.24,.066,.066,.68)
  mesh(o,rock,j<0?0xff5244:0x40fbb4,j*.96,1.29,-1.54,.085,.085,.085)}
  box(o,dark,0,1.25,-.54,.86,.22,.15)
- for(let i=0;i<3;i++)cyl(o,i===1?cyan:white,(i-1)*.245,1.27,-.45,.075,.036).rotation.x=pi/2
+ for(const side of [-1,1]){
+ const dial=group(o,side*.307,1.257,-.45)
+ cyl(dial,rim,0,0,0,.1,.033,1,24).rotation.x=pi/2
+ cyl(dial,0x13242d,0,0,.019,.09,.011,1,24).rotation.x=pi/2
+ for(let i=0;i<(side<0?10:16);i++){
+ const mark=group(dial)
+ mark.rotation.z=side<0?2.35-i*4.7/9:i*pi/8
+ box(mark,i===0?cyan:side<0&&i>=8?orange:white,0,.073,.026,.008,i%4?.014:.023,.004)
+ }
+ }
+ cyl(o,0x127478,0,1.25,-.45,.075,.036).rotation.x=pi/2
  box(o,white,0,.87,1.45,1.96,.25,.58);box(o,0x16758a,0,1.02,1.74,1.96,.54,.15)
  }else if(k===3){
- cyl(o,orange,0,1,0,.71,6.4,.28).rotation.x=pi/2;box(o,white,0,1,0,9.1,.25,1.74);box(o,dark,0,1.51,-.77,1,.7,1.67)
- box(o,0x65c8db,0,1.58,-.77,1.04,.47,1.46)
- box(o,white,0,1.83,-.77,1.1,.11,1.65)
+ cyl(o,orange,0,1,0,.71,6.4,.28).rotation.x=pi/2;box(o,white,0,1,0,9.1,.25,1.74)
+ // Open flight deck. The raised coaming leaves a sight line over the nose.
+ box(o,dark,0,1.44,-.74,1.08,.23,1.55)
+ box(o,0x885333,0,1.67,-.06,.58,.52,.16)
+ box(o,iron,0,1.6,-1.55,1.05,.29,.14)
+ box(o,dark,0,1.6,-1.46,1.01,.27,.07)
+ for(const side of [-1,1]){
+ box(o,orange,.51*side,1.54,-.72,.089,.24,1.62)
+ box(o,white,.51*side,1.67,-.72,.091,.036,1.62)
+ box(o,iron,.485*side,1.91,-1.54,.026,.41,.039).rotation.x=.32
+ }
+ for(let d=-1;d<=1;d++){
+ const dial=group(o,d*.316,1.61,-1.418)
+ cyl(dial,rim,0,0,0,.118,.018,1,28).rotation.x=pi/2
+ cyl(dial,0x102531,0,0,.012,.108,.014,1,28).rotation.x=pi/2
+ if(d){
+ for(let i=0;i<=12;i++){
+ const tick=group(dial)
+ tick.rotation.z=2.4-i*.4
+ box(tick,d<0&&i>=6&&i<=10?cyan:d>0&&i<5?red:white,0,.09,.022,.007,i%2?.012:.024,.004)
+ }
+ }else{
+ for(const side of [-1,1])box(dial,orange,side*.06,0,.038,.054,.009,.004)
+ box(dial,orange,0,0,.038,.014,.014,.004)
+ }
+ }
  for(const side of [-1,1]){
  box(o,orange,side*4.19,1,0,.74,.28,1.75)
  box(o,0x087c91,side*3.43,1,0,.27,.27,1.75)
@@ -290,7 +356,49 @@ const clouds=group(s),heavens=group(s)
  for(let j of [-1,1]){cyl(o,0xffc792,j*.74,2.48,0,.31,1.09,0).rotation.z=-.34*j;box(o,red,j*.37,1.57,.94,.44,.21,.23);box(o,black,j*.56,.43,0,.57,.66,1.38)}
  }
  if(k===1){for(const part of o.children)if(part.name)batch(part)}else batch(o)
+ if(k===1)for(const sign of [-1,1]){
+ const oar=group(o,sign*1.18,.73,.58)
+ oar.name=sign<0?'portOar':'starboardOar';oar.visible=false
+ box(oar,0x95562b,sign*.62,0,0,2.4,.062,.062)
+ box(oar,0xf5b43a,sign*1.65,0,0,.58,.056,.22)
+ box(oar,white,sign*1.82,0,0,.074,.063,.23)
+ batch(oar)
+ }
+ if(k===3){
+ const glass=box(o,new T.MeshBasicMaterial({color:0x85ecff,transparent:true,opacity:.12,depthWrite:false}),0,1.91,-1.54,.949,.4,.012)
+ glass.rotation.x=.32;glass.castShadow=false
+ for(const side of [-1,1]){
+ const hand=group(o,side*.316,1.61,-1.387)
+ hand.name=side<0?'groundSpeed':'verticalSpeed'
+ box(hand,orange,0,.04,0,.009,.083,.005)
+ cyl(hand,yellow,0,0,.005,.014,.01).rotation.x=pi/2
+ batch(hand)
+ }
+ const horizon=group(o,0,1.61,-1.389);horizon.name='horizon'
+ box(horizon,cyan,0,.006,0,.138,.009,.005)
+ box(horizon,0xd39658,0,-.006,0,.138,.009,.005)
+ batch(horizon)
+ }
  if(k===2){
+ const shaft=group(o,0,1.25,-.335);shaft.rotation.x=-.31
+ const wheel=group(shaft);wheel.name='wheel'
+ mesh(wheel,new T.TorusGeometry(.19,.026,8,24),black,0,0,0,1,1,1)
+ for(let i=0;i<3;i++){
+ const spoke=group(wheel);spoke.rotation.z=(i+.5)*2*pi/3
+ box(spoke,rim,0,.092,0,.035,.18,.03)}
+ cyl(wheel,dark,0,0,.01,.063,.06).rotation.x=pi/2
+ cyl(wheel,orange,0,0,.044,.042,.012).rotation.x=pi/2
+ box(wheel,orange,0,.19,0,.055,.055,.055)
+ batch(wheel)
+ for(const side of [-1,1]){
+ const needle=group(o,side*.307,1.257,-.415)
+ needle.name=side<0?'speed':'north'
+ needle.rotation.z=side<0?2.35:0
+ box(needle,orange,0,.031,0,.012,.062,.006)
+ if(side>0)box(needle,white,0,-.031,0,.012,.062,.006)
+ cyl(needle,yellow,0,0,.004,.013,.009).rotation.x=pi/2
+ batch(needle)
+ }
  const glass=box(o,new T.MeshBasicMaterial({color:0x72deec,transparent:true,opacity:.23,depthWrite:false}),0,1.33,-.91,1.54,.4,.038)
  glass.rotation.x=.29;glass.castShadow=false}
  return o
@@ -402,6 +510,57 @@ const clouds=group(s),heavens=group(s)
  g.getObjectByName('keel').visible=!!(bits&2)
  g.getObjectByName('rudder').visible=!!(bits&4)
  return g
+ }
+ function showOars(g,rowing,time){
+ const oars=g.oars??=[g.getObjectByName('portOar'),g.getObjectByName('starboardOar')]
+ const phase=time*4.2
+ for(let i=0;i<2;i++){
+ const oar=oars[i],sign=i?1:-1
+ oar.visible=!!rowing
+ if(rowing)oar.rotation.set(0,-sign*.48*X(phase),-sign*(.57+.23*Z(phase)),'YXZ')
+ }
+ }
+ function seatPitch(mode){return mode===3?-.08:mode===2?-.18:mode===1?-.11:-.14}
+ function helmEye(row){
+ // Same local origins as the seated crew meshes. The navigator's
+ // replicated position already includes the offset from the hull.
+ const offset=row[7]===1?v(.54,1.70,1.19):row[7]===2?v(0,1.825,.34):v(0,.785,0)
+ return offset.applyEuler(new T.Euler(row[11],-row[13],row[12],'YXZ')).add(v(row[3],row[4],row[5]))
+ }
+ function cockpit(camera,row,yaw,tilt){
+ // Rotate the pilot's head in the plane's frame, even looking across a wing.
+ camera.quaternion.setFromEuler(new T.Euler(row[11],-row[13],-row[12],'YXZ'))
+ camera.position.set(0,1.989,-.57).applyQuaternion(camera.quaternion).add(v(row[3],row[4],row[5]))
+ camera.rotateY(row[13]-yaw);camera.rotateX(tilt)
+ }
+ function flightDials(g,pitch,roll,speed,climb){
+ const d=g.instruments??={speed:g.getObjectByName('groundSpeed'),climb:g.getObjectByName('verticalSpeed'),line:g.getObjectByName('horizon')}
+ d.speed.rotation.z=2.4-clamp(speed||0,0,60)*.08
+ d.climb.rotation.z=-clamp(climb||0,-12,12)*.2
+ d.line.rotation.z=roll
+ const shift=clamp(pitch,-.52,.52)*.12
+ d.line.position.set(shift*X(roll),1.61-shift*Z(roll),-1.389)
+ }
+ function showSteering(g,motor,heading,reading,dt){
+ const parts=g.controls??={wheel:g.getObjectByName(motor?'wheel':'rudder'),vane:g.getObjectByName('vane'),speed:g.getObjectByName('speed'),north:g.getObjectByName('north')}
+ const axis=motor?'z':'y',aim=(reading?.[1]||0)*.01*(motor?-1.92:.59)
+ const gain=1-Math.exp(-dt*18)
+ parts.wheel.rotation[axis]+=(aim-parts.wheel.rotation[axis])*gain
+ if(motor){
+ parts.north.rotation.z=heading
+ const dial=2.35-clamp((reading?.[4]||0)/450,0,1)*4.7
+ parts.speed.rotation.z+=(dial-parts.speed.rotation.z)*gain
+ }
+ if(parts.vane){
+ const vane=parts.vane
+ vane.visible=!!reading
+ if(!reading)return
+ const angle=heading-reading[2]*.001
+ const diff=angle-vane.rotation.y
+ vane.rotation.y=parts.live?vane.rotation.y+Math.atan2(X(diff),Z(diff))*gain:angle
+ vane.rotation.x=-1.48/(1+reading[3]*.07)
+ parts.live=true
+ }
  }
  function showDeck(g,bays,motor){
  const key=bays?bays[0].join('')+'|'+bays[1].join(''):''
@@ -687,6 +846,13 @@ const clouds=group(s),heavens=group(s)
  #stock{top:75px;font:17px C;background:#122620b0}nav{background:#102421ab}nav button{height:50px;font:16px C;background:transparent}
  #route{background:#162725a1;font:16px C;padding:4px 10px;border-radius:5px}
  #info{bottom:116px;font:18px C;background:#102421e8;color:#ffe29a}
+ @media(min-width:800px){
+ .onDeck footer{left:22px;bottom:20px;transform:none}
+ .onDeck nav{display:grid;grid-template-columns:repeat(3,1fr);background:#10292be8}
+ .onDeck nav button{width:clamp(70px,7vw,88px);height:44px;padding-bottom:4px}
+ .onDeck #info{left:auto;right:22px;bottom:20px;width:min(30vw,288px);transform:none;text-align:left;line-height:1.35}
+ .onDeck #keys{display:none}
+ }
  `
  function grab(){
  if(document.pointerLockElement||!awake||dialog)return
@@ -717,7 +883,7 @@ const clouds=group(s),heavens=group(s)
  instruments.id='helm';instruments.hidden=true
  instruments.innerHTML='<div><svg viewBox="-50 -50 100 100" aria-label="Flow relative to bow"><circle r="44" stroke="#598782" fill="#0d2427"/><circle r="39" stroke="#accbc4" stroke-width="4" stroke-dasharray="1 9.21" fill="none"/><path d="M0 -17L8 -5L6 13H-6L-8 -5Z" fill="#fff7dc"/><path id="windNeedle" d="M-8 -31L0 -45L8 -31L0 -34Z" fill="#ffca63"/><path id="tideNeedle" d="M-7 -21L0 -31L7 -21L0 -24Z" fill="#6edaff"/></svg><div><b id="bearing"></b><strong id="waterSpeed"></strong><span id="displacement"></span></div></div><div class="flows"><span id="breeze"></span><span id="tide"></span></div><div id="impact" hidden></div>'
  document.body.append(instruments)
- st.textContent+='#helm{position:fixed;right:24px;top:126px;width:224px;padding:12px;background:#10292bf0;border:1px solid #83ada766;border-radius:12px;pointer-events:none;color:#edf6ec;font:16px C;font-variant-numeric:tabular-nums}#helm>div:not([hidden]){display:flex;align-items:center;justify-content:space-between}#helm svg{width:90px;height:90px;stroke:none}#helm>div:first-child>div{min-width:94px;text-align:right}#helm strong{display:block;font:28px C}#helm b{color:#ffca63}#helm .flows{padding-top:8px;margin-top:8px;border-top:1px solid #56817e;color:#ffca63}#tide{color:#6edaff}#impact{margin-top:8px;color:#ffba83}body:has(#helm:not([hidden])) #readout{top:310px;max-width:235px;font-size:15px}@media(max-width:850px),(max-height:610px){#helm{right:10px;top:106px;transform:scale(.78);transform-origin:top right}body:has(#helm:not([hidden])) #readout{right:10px;top:253px;font-size:13px}}'
+ st.textContent+='#helm{position:fixed;right:24px;top:126px;width:224px;padding:12px;background:#10292bf0;border:1px solid #83ada766;border-radius:12px;pointer-events:none;color:#edf6ec;font:16px C;font-variant-numeric:tabular-nums}#helm>div:not([hidden]){display:flex;align-items:center;justify-content:space-between}#helm svg{flex:none;width:90px;height:90px;stroke:none}#bearing{display:block;white-space:pre-line}#helm>div:first-child>div{min-width:94px;text-align:right}#helm strong{display:block;font:28px C}#helm b{color:#ffca63}#helm .flows{padding-top:8px;margin-top:8px;border-top:1px solid #56817e;color:#ffca63}#tide{color:#6edaff}#impact{margin-top:8px;color:#ffba83}body:has(#helm:not([hidden])) #readout{top:310px;max-width:235px;font-size:15px}@media(max-width:850px),(max-height:610px){#helm{right:10px;top:106px;transform:scale(.78);transform-origin:top right}body:has(#helm:not([hidden])) #readout{right:10px;top:253px;font-size:13px}}'
  function reportTools(){
  if(!snap)return
  let c=snap.crew,m=c.mill,g=c.gov,e=extra
@@ -746,9 +912,9 @@ const clouds=group(s),heavens=group(s)
  const relative=(x,z)=>'rotate('+((Math.atan2(x,-z)-me[13])*180/Math.PI)+')'
  $('windNeedle').setAttribute('transform',relative(wx,wz))
  $('tideNeedle').setAttribute('transform',relative(cx,cz))
- $('bearing').textContent=(k.anchor?'ANCHORED':k.autopilot?'AUTO':'HELM')+'  '+String((Math.round(me[13]*180/Math.PI)%360+360)%360).padStart(3,'0')+'°'
+ $('bearing').textContent=(k.anchor?'ANCHORED':k.autopilot?'AUTO':e.boat.tied?'HELM · MOORED\n':'HELM')+'  '+String((Math.round(me[13]*180/Math.PI)%360+360)%360).padStart(3,'0')+'°'
  $('waterSpeed').textContent=e.speed+' m/s'
- $('displacement').textContent=e.boat.kg+' kg'+(k.sail?' · Sail up':'')
+ $('displacement').textContent=e.boat.kg+' kg'+(e.boat.rowing?' · Oars':k.sail?' · Sail up':'')
  $('breeze').textContent='Wind '+Math.hypot(wx,wz).toFixed(1)+' m/s'
  $('tide').textContent='Flow '+Math.hypot(cx,cz).toFixed(1)+' m/s'
  const hit=e.boat.impact
@@ -1562,7 +1728,7 @@ const clouds=group(s),heavens=group(s)
  $('council').onclick=()=>openPanel('tribe');$('sc').onclick=()=>openPanel('scenarios')
  $('wide').onclick=fullScreen
  let oldFirst=true,oldZoom=16,placement=null
- function switchCam(){first=!first;pitch=first?-.14:me?.[7]===3?-.27:-.88;$('cross').hidden=!first;focusGame()}
+ function switchCam(){first=!first;pitch=first?seatPitch(me?.[7]):me?.[7]===3?-.27:-.88;$('cross').hidden=!first;focusGame()}
  $('view').onclick=switchCam
  function look(x,y){yaw+=x*.0055;pitch=clamp(pitch-y*.0055,-1.47,1.47)}
  canvas.onpointerdown=e=>{if(dockView){dockView=null;return}if(dialog)return;if(!awake){wake();return}
@@ -1601,7 +1767,7 @@ const clouds=group(s),heavens=group(s)
  if(k==='k'){rideAction();return}
  if(k==='y'){buoyRun();return}
  if(k==='v')switchCam()
- if(k==='z'&&me?.[7]){yaw=me[13];pitch=first?-.12:-.27;return}
+ if(k==='z'&&me?.[7]){yaw=me[13];pitch=first?seatPitch(me[7]):-.27;return}
  if(k==='x'){openPanel('tools');return}
  if(k==='b'){openPanel('build');return}
  if(k==='r'){openPanel('craft');return}
@@ -1641,7 +1807,7 @@ const clouds=group(s),heavens=group(s)
  if(dialog==='routes'&&(priorCrew!==snap.crew||priorParked!==snap.parked))$('menu').refreshFerries?.()
  if(dialog==='lines'&&priorCrew!==snap.crew)$('menu').refreshLines?.()
  if(before&&!me[7]){first=oldFirst;zoom=oldZoom;pitch=-.18;$('cross').hidden=!first}
- if(me[7]&&!before){$('toast').hidden=true;oldFirst=first;oldZoom=zoom;placement=null;yaw=me[13];lastBearing=yaw;pitch=-.14;locator=0
+ if(me[7]&&!before){$('toast').hidden=true;oldFirst=first;oldZoom=zoom;placement=null;yaw=me[13];lastBearing=yaw;pitch=seatPitch(me[7]);locator=0
  if(me[7]>=3){first=false;zoom=me[7]===5?7:me[7]===6?6:me[7]===3?13:19;pitch=-.29;
  if(me[7]===5&&d.rovers?.find(q=>q.driver===id)?.design.bed){yaw-=.85;zoom=8;pitch=-.33}
  $('cross').hidden=true}}
@@ -1729,11 +1895,14 @@ const clouds=group(s),heavens=group(s)
  let f=v(X(yaw)*Z(pitch),X(pitch),-Z(yaw)*Z(pitch))
  let anchor=cameraPos.clone().add(v(0,!awake?.69:mode?2.12:1.59,0))
  if(mode===6)anchor.y-=1.17
- if(first&&mode===2)anchor.add(v(-.62*X(rider[13]),-.21,.62*Z(rider[13])))
- if(first){
- if(mode===3){anchor.y+=.55;f.y+=rider[11]}
+ const onDeck=first&&(mode===1||mode===2||mode===6)
+ if(onDeck)anchor.copy(helmEye(rider))
+ const inset=onDeck||first&&mode===3
+ if(document.body.classList.contains('onDeck')!==inset)document.body.classList.toggle('onDeck',inset)
+ if(first&&mode===3)cockpit(cam,rider,yaw,pitch)
+ else if(first){
  if(mode===4){anchor.y+=4.8;anchor.addScaledVector(f,1.45)}
- cam.position.copy(anchor);cam.lookAt(anchor.clone().add(f));if(mode===3)cam.rotateZ(-rider[12])}
+ cam.position.copy(anchor);cam.lookAt(anchor.clone().add(f))}
  else{
  if(mode===4)anchor.y+=2.3
  cam.position.copy(anchor).addScaledVector(f,-zoom)
@@ -1866,14 +2035,16 @@ const clouds=group(s),heavens=group(s)
  if(k===1){
  const rig=snap.rigs?.find(row=>row[0]===n)
  showRig(g,rig?.[1],rig?.[2])
- if(n===id&&first&&!refitting)g.visible=false
+ showOars(g,rig?.[3],now*.001)
  }
  if(k===1||k===2){
+ showSteering(g,k===2,heading,snap.helms?.find(row=>row[0]===n),dt)
  showDeck(g,snap.racks?.find(row=>row[0]===n)?.[1],k===2)
  const pilot=draw('pilot'+n,seatedPerson,px,py,pz,-heading,n!==id||!first||refitting)
  pilot.rotation.set(hullPitch,-heading,hullRoll,'YXZ')
- pilot.position.add((k===1?v(.54,-.26,1.19):v(0,.31,.34)).applyQuaternion(pilot.quaternion))
+ pilot.position.add((k===1?v(.54,.185,1.19):v(0,.31,.34)).applyQuaternion(pilot.quaternion))
  }
+ if(k===3&&n===id)flightDials(g,hullPitch,hullRoll,extra.speed,extra.climb)
  if(k){g.rotation.order='YXZ';g.rotation.set(hullPitch,-heading,k===3?-hullRoll:hullRoll,'YXZ')}
  }
  for(let [n,mx,mz] of snap.mobs){
@@ -1951,6 +2122,7 @@ if(!mode&&hovered)$('info').textContent=hovered.range>(extra.kit.lens?20:12)?'Ap
  if(ready)$('info').textContent='F · Board '+hullName(closest.type)+'  ·  '+dist(closest).toFixed(1)+' m'
  if(mode&&extra.kit.anchor&&mode!==3)$('info').textContent='Anchored · J to sail · F to step out'
  else if(mode&&extra.kit.autopilot)$('info').textContent='Autopilot · P to take the helm'
+ else if((mode===1||mode===2)&&extra.boat?.tied)$('info').textContent=world.tech[mode]+' · W throttle to cast off · A/D steer · F exit'
  else if(mode===6)$('info').textContent='Navigator · T suggest island · Q fish · V view · F exit'
  else if(mode===5){
  const rover=snap.rovers?.find(q=>q.driver===id)

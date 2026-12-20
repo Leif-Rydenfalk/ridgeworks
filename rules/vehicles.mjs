@@ -30,11 +30,15 @@ export function clearStarterLane(crews,home,height){
  w.built.some(q=>Math.hypot(x-q.x,z-q.z)<6)))return
  Object.assign(b,{x,y})
 }
-export function board(p,b){
+export function board(p,b,shore){
  if(b.liftFlight||b.merchant||b.transfer!=null||b.ferry||p.mode||b.driver||Math.hypot(b.x-p.x,b.z-p.z)>(b.type===4?5.5:reach)||Math.abs(b.y-p.y)>2.2)return false
  if(b.hauling){b.hauling=false;b.job='Parked'}
  if(b.id<0){b.partialRun=true;delete b.loading;delete b.dockTime}
  b.driver=p.id
+ // A parked boat stays secured during boarding. Route crews are
+ // intercepted underway and must keep their momentum.
+ p.tied=!!(shore&&b.id>0&&(b.type===1||b.type===2)&&Math.hypot(b.x-shore.x,b.z-shore.z)<=shore.radius+10)
+ if(p.tied)p.keys=''
  Object.assign(p,{ride:null,pilotId:null,hull:b,airborne:false,landingSpeed:undefined,throttle:0,steer:0,mode:b.type>=4?b.type-1:b.type,x:b.x,y:b.y,z:b.z,bearing:b.r,heading:null,vx:0,vy:0,vz:0,spin:0,omega:0,pitch:0,roll:0})
  if(b.id<0)Object.assign(p,{vx:b.vx||0,vz:b.vz||0,yawRate:b.yawRate||0})
  else p.yawRate=0
@@ -45,7 +49,7 @@ export function board(p,b){
 // reconstructed after resolving contacts so both clients see the same deck.
 export function followPilot(p,driver){
  const motor=driver.mode===2
- const x=motor?.46:-.58,z=motor?1.36:1.19,y=motor?.99:.47
+ const x=motor?.46:-.58,z=motor?1.36:1.19,y=motor ? .99 : .915
  const c=Math.cos(driver.bearing),s=Math.sin(driver.bearing)
  const roll=driver.roll,pitch=driver.pitch
  const right=x*Math.cos(roll)-y*Math.sin(roll),up=x*Math.sin(roll)+y*Math.cos(roll)
@@ -75,11 +79,11 @@ export function passHelm(driver,mate){
  const b=driver.hull
  if(!b||!mate||mate.pilotId!==driver.id||mate.id!==b.passenger)return false
  detach(mate,driver)
- for(const key of ['mode','x','y','z','bearing','vx','vy','vz','pitch','roll','spin','omega','yawRate','steer','turbo'])mate[key]=driver[key]
+ for(const key of ['mode','x','y','z','bearing','vx','vy','vz','pitch','roll','spin','omega','yawRate','steer','turbo','tied'])mate[key]=driver[key]
  for(const k of ['anchor','ballast','sail','drift'])mate.kit[k]=!!driver.kit[k]
  mate.kit.cruise=mate.kit.autopilot=mate.kit.rudder=false
  mate.course=mate.heading=null;mate.keys='';mate.hull=b;b.driver=mate.id
- driver.hull=null;driver.course=null;driver.kit.autopilot=driver.kit.anchor=driver.kit.cruise=false
+ driver.tied=false;driver.hull=null;driver.course=null;driver.kit.autopilot=driver.kit.anchor=driver.kit.cruise=false
  driver.mode=0;driver.vx=driver.vy=driver.vz=driver.pitch=driver.roll=driver.spin=driver.omega=driver.yawRate=driver.helmRate=0
  delete driver.lastImpact;delete driver.impact;delete driver.turbo
  return true
@@ -100,7 +104,7 @@ export function park(p,ground){
  b.driver=0
  if(b.type===4)b.pitch=b.roll=0
  b.y=Math.max(b.type>=4?0:.34,ground)
- p.hull=null;p.course=null;p.kit.autopilot=false;p.kit.anchor=false;p.mode=0;p.vx=p.vy=p.vz=p.pitch=p.roll=p.spin=p.omega=0
+ p.tied=false;p.hull=null;p.course=null;p.kit.autopilot=false;p.kit.anchor=false;p.mode=0;p.vx=p.vy=p.vz=p.pitch=p.roll=p.spin=p.omega=0
 }
 
 // A lifting robot travels empty to the aircraft and carries it back under

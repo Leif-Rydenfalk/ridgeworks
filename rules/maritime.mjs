@@ -221,6 +221,20 @@ export function helm(p,islands,t){
  return {message:arrived?'Anchored · F to step out':'Route blocked · anchored',heading:p.bearing,throttle:0}
  }
  const heading=Math.atan2(target.x-p.x,p.z-target.z)
+ if(p.mode===1){
+ // Turn and approach under oars. Spill the sail through a headwind
+ // instead of trying to coast upwind at the minimum sailing speed.
+ const sea=flow(p.x,p.z),x=Math.sin(heading),z=-Math.cos(heading)
+ const drive=sailing(sea,x,z,p.hull?.rig)
+ const aligned=Math.cos(heading-p.bearing)
+ if(!p.kit.sail||range<15||aligned<.72||drive<4.5||t-path.progress>2)path.oarsUntil=t+1
+ if(path.oarsUntil>t){
+ const pace=Math.min(4,range*.6)
+ const vx=pace*x-sea.cx-.04*sea.wx,vz=pace*z-sea.cz-.04*sea.wz
+ const angle=Math.atan2(vx,-vz)
+ return {heading:angle,rowing:true,throttle:Math.max(0,Math.cos(angle-p.bearing))*Math.min(1,Math.hypot(vx,vz)/4.5)}
+ }
+ }
  return {heading,throttle:Math.max(0,Math.cos(heading-p.bearing))*Math.min(1,range/13)}
 }
 // Stagger cargo berths away from the central pier and leave room to turn.

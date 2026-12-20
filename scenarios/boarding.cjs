@@ -55,10 +55,18 @@ async function main(){
  return
  }
  await shot('runway')
+ if(process.env.RIDGE_COCKPIT){
+ await press('v');await press('z')
+ await page.locator('body.onDeck').waitFor()
+ await shot('cockpit')
+ }
  await page.keyboard.down('w');await page.keyboard.down('ArrowDown')
  await panel.filter({hasText:/Throttle 100% · [0-9]+ m\/s · [1-6][0-9] m/}).waitFor()
  await page.keyboard.up('w');await page.keyboard.up('ArrowDown')
  await shot('climb')
+ if(process.env.RIDGE_COCKPIT){
+ await press('v');await page.locator('body.onDeck').waitFor({state:'detached'})
+ }
  await page.keyboard.down('s');await page.keyboard.down('ArrowUp')
  await panel.filter({hasText:/Hard landing · [0-9]+[.][0-9] m\/s down/}).waitFor()
  console.log('Runway result',await panel.textContent())
@@ -158,7 +166,10 @@ async function main(){
  await page.locator('#goal').filter({hasText:'Sailing raft complete'}).waitFor()
  await press('r')
  await page.getByRole('button',{name:/Find Sailing raft/}).click()
- await info(/Sailing raft · W throttle/)
+ await info(/Sailing raft · W throttle to cast off/)
+ await page.keyboard.down('w')
+ await page.locator('#waterSpeed').filter({hasText:/^[1-9][0-9]* m[/]s/}).waitFor()
+ await page.keyboard.up('w')
  await shot('first-sail')
  console.log('PASS browser tribe rocket project, material guide, gathering and live stock')
  console.log('PASS from sleeping beach to sailing raft through project board')
@@ -311,6 +322,8 @@ async function main(){
  await button('Vehicles').click()
  await page.locator('#menu button').filter({hasText:/^Sailing raft/}).first().click()
  await page.locator('#displacement').filter({hasText:'260 kg'}).waitFor()
+ await page.locator('#bearing').filter({hasText:'MOORED'}).waitFor()
+ await shot('aboard')
  await button('Raft workshop').click()
  await button('Drop anchor to fit parts').click()
  const fit=async(name,kg)=>{
@@ -326,6 +339,9 @@ async function main(){
  await page.locator('#bearing').filter({hasText:'HELM'}).waitFor()
  await press('v')
  await shot('fitted')
+ await press('v')
+ await press('z')
+ await shot('twin-sail')
  assert.deepEqual(errors,[])
  console.log('PASS browser fit three raft parts, salvage centerboard, weigh anchor')
  return
@@ -380,9 +396,13 @@ async function main(){
  await page.locator('#info').filter({hasText:'Board Motorboat'}).waitFor()
  await press('f')
  await page.locator('#displacement').filter({hasText:'760 kg'}).waitFor()
- await page.locator('#bearing').filter({hasText:'HELM'}).waitFor()
+ await page.locator('#bearing').filter({hasText:'MOORED'}).waitFor()
+ for(const width of [1152,720,1152]){
+ await page.setViewportSize({width,height:720})
  const dial=await page.locator('#helm svg').boundingBox()
- assert.ok(dial.width>=68&&Math.abs(dial.height-dial.width)<1)
+ assert.ok(dial.width>=68&&Math.abs(dial.height-dial.width)<1,JSON.stringify(dial))
+ assert.ok(await page.locator('#helm').evaluate(el=>el.scrollWidth<=el.clientWidth))
+ }
  for(const id of ['windNeedle','tideNeedle']){
  const rotation=await page.locator('#'+id).evaluate(el=>el.transform.baseVal.getItem(0).angle)
  assert.ok(Number.isFinite(rotation)&&Math.abs(rotation)>.01)

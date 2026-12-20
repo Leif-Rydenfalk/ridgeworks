@@ -30,6 +30,8 @@ Choose Find to turn on the optional resource guide. It points to an available de
 
 To automate a project, choose its goal in R and select Automate project as leader. Fish with Q and wake a helper, or use robots. The crew gathers the materials for the next step, carries supplies back to camp, forges steel and constructs each prerequisite. The project board reports missing access and food. An ore expedition needs a raft and either your own outpost or a treaty with the island owner. Loaded cargo boats count toward expected deliveries. Workers can only spend cargo once it arrives. Stop automatic work to release them back to regular duties. Paid jobs and loaded trips still finish. Changing the goal also stops the order.
 
+Try the first iron run. Gather 15 wood. Build a raft for eight, save three for a campfire and keep four for the motorboat. Use T to chart an iron island and P to sail there. The helm switches to oars for turns, docking and headwinds. Press F to step ashore and build the campfire to claim an unowned island. Board again, drop anchor with J and open U. Load three crates on each side. Sail home, unload all six iron and craft the motorboat. Run `RIDGE_SCENARIO=islands node host.mjs --test --voyage` to play this sequence from all eight beaches.
+
 On a new beach, click driftwood or a palm. Eight wood makes the first sailing raft. Look for it off your home beach. Click a parked vehicle or choose one in Vehicles to walk to its seat. WASD cancels the walk. You can also board with F within 3.8 m, or 5.5 m for a plane. Each craft has one seat. Parked craft stay where you left them. A crew can build five of each kind. Aircraft must land before a normal exit. Look for alternating northbound and southbound wind corridors on the chart. Wind and underwater currents vary by location. Near an owned shoreline, build a tidal rotor or a wave buoy in Tools → Marine power. Outpost owners can use B to commission a cargo sailboat. It carries up to eight ore home per trip.
 
 Catch fish with Q, wake a helper in B and switch construction to the crew. They gather wood, carry it back, and build at marked sites. Shift-click assigns a deposit. R also lets the crew craft a vessel. Workers need food. Robots can work without meals. The tribe shares materials, project costs, generators and machines.
@@ -69,6 +71,10 @@ Use **Vehicles → Sailing raft** to walk to a free raft. Once aboard, open **Ra
 | Long rudder | 2 | 12 kg | Compare turning circles at speed. A bigger blade adds drag. |
 
 The rig stays with the raft when the pilot changes or the tribe sends it on a trade voyage. Automated cargo routes use a separate fleet.
+
+Boarding your own parked boat within 10 metres of the island's shoreline keeps it moored while you load up or invite a navigator. Press W or S to cast off. Engaging autopilot, cruise or drift also releases the line. Press J to switch to an anchor. Throttle alone cannot raise a manually dropped anchor.
+
+In first person the camera follows your seat as waves and cargo tilt the deck. Drag to look around, press Z to face the bow, and use V to switch to the overhead view. A striped windsock on the raft streams with the air passing the deck. Compare it with the gold wind arrow at anchor, then sail across the wind and see how your own motion changes the angle. Crew members can watch the wheel or fitted rudder turn. On the motorboat the left dial shows speed in 5 m/s steps and the orange tip on the right points north.
 
 Boats carry momentum. A heavy motorboat pushes a lighter raft farther than the raft pushes it. Hits near the bow or stern also turn a boat. The helm shows total mass, speed and heading. Its gold arrow points where the wind blows and the blue arrow follows the current, both relative to the bow. After a hit, Δv shows the change in velocity and the second reading shows the change in turn rate. Parked and anchored hulls hold their positions. Steer clear of piers and shallow water, especially with ballast. Stop alongside the pier and press F to step onto the deck.
 
@@ -199,7 +205,15 @@ Other pilots see the orientation and layout of a ship with up to 384 welded bloc
 
 ![Island navigation](evidence/iron-island.jpg)
 
+### Seaplane cockpit
+
+Board a plane for the orbit camera. V switches to the pilot seat. Drag to look over either wing while flying and press Z to face forward. On the left, each tick is 5 m/s of horizontal ground speed. The middle bar shows the horizon relative to the wings. On the right, straight up means level flight. Each tick clockwise means 2 m/s of climb and each tick counterclockwise means 2 m/s of descent.
+
 ## Verification
+
+Use `RIDGE_AIR=1 RIDGE_COCKPIT=1 npm run test:boarding` for a takeoff from the pilot seat followed by a chase view landing.
+
+On Linux, set `RIDGE_HOST_CPUS` and `RIDGE_CLIENT_CPUS` to separate comma-separated lists of available CPU numbers for a load run. Choose different physical cores using `lscpu -e=CPU,CORE`. This uses taskset on the temporary host and load driver only. World sample spacing measures elapsed game time between received states. The reported gaps measure real time between callbacks, including any delays in the client. A loopback result does not measure browser rendering or internet latency.
 
 Run `RIDGE_HARBOR=1 npm run test:boarding` to taxi a seaplane into a moored motorboat and check the cockpit impact readout in a disposable save.
 

@@ -3,7 +3,7 @@ import {cranePlan,switchPlan} from '../rules/rover.mjs'
 import {systemLayout,surfaceSites,advanceSites} from '../rules/surface.mjs'
 import {isOrbitFrame,unpackOrbit,packControls,unpackMotion} from '../rules/snapshot.mjs'
 import {Worker,workerData,parentPort} from 'node:worker_threads'
-import {fork} from 'node:child_process'
+import {fork,execFileSync} from 'node:child_process'
 import {once} from 'node:events'
 import {mkdtempSync,readFileSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
@@ -97,6 +97,7 @@ async function connect(legacy=!!process.env.RIDGE_LEGACY,fastOrbit=false,cookie,
  if(d.people&&!c.snap)c.initial=d
  let now=performance.now()
  if(c.start&&d.people){
+ c.worldGaps.push((d.t-c.lastWorld)*1000);c.lastWorld=d.t
  const pose=d.people.find(row=>row[0]===c.id),yaw=pose?.[6]
  if(pose)c.travel2=Math.max(c.travel2,(pose[3]-c.start[3])**2+(pose[5]-c.start[5])**2)
  if(Number.isFinite(yaw)){
@@ -173,6 +174,8 @@ try{
  const pilot=await connect(),helm=await connect(false,false,null,3),visitor=await connect()
  pilot.send('vehicle',{id:first.id});helm.send('vehicle',{id:motor.id})
  await until(()=>seat(visitor,pilot.id)?.[7]===3&&seat(visitor,helm.id)?.[7]===2,'air and marine seats')
+ // Release the boarding line so the motorboat can take the impulse.
+ helm.send('action',{action:'drift'})
  for(let i=0;i<35&&!(pilot.airHit&&helm.boatHit);i++){
  pilot.send('move',{keys:'w'})
  await pause(100)
@@ -214,7 +217,8 @@ try{
  await start('midgame','manifest')
  const helm=await connect(),loader=await connect(),bystander=await connect()
  helm.send('vehicle',{n:2})
- await until(()=>helm.deck,'cargo enabled')
+ helm.send('action',{action:'anchor'})
+ await until(()=>helm.deck?.anchored,'moored for loading')
  loader.send('ride',{n:helm.id})
  await until(()=>loader.deck,'passenger manifest')
  helm.send('destination',{n:8});helm.send('action',{action:'autopilot'})
@@ -244,6 +248,11 @@ try{
  const rig=()=>observer.snap?.rigs?.find(r=>r[0]===rigger.id)
  rigger.send('vehicle',{id})
  await until(()=>rig()?.[2],'visible sail')
+ const position=()=>observer.snap.people.find(row=>row[0]===rigger.id).slice(3,6)
+ const docked=position()
+ await pause(900)
+ assert.equal(docked[0],position()[0]);assert.equal(docked[2],position()[2])
+ console.log('PASS raised sail holds at the beach while pilot opens the workshop')
  rigger.send('action',{action:'anchor'})
  observer.send('refit',{id,n:2,before:0})
  await pause(200)
@@ -288,8 +297,14 @@ try{
  skipper.send('move',{keys:'wd',yaw:0})
  await pause(90)
  }
+ const steering=()=>nav.snap.helms?.find(reading=>reading[0]===skipper.id)
+ await until(()=>steering()?.[1]>75,'navigator sees starboard helm')
+ assert.ok(Math.abs(steering()[2])<=3142&&steering()[3]>0&&steering()[4]>30)
+ console.log('PASS navigator sees pilot steering and relative wind')
  const underway=row(nav)
  assert.ok(underway[5]<-165&&underway[13]>.25,'pilot moves despite navigator controls')
+ skipper.send('move',{keys:'w',yaw:0})
+ await until(()=>steering()?.[1]<10,'wheel centers when pilot releases steering')
  nav.send('vehicle');await pause(120)
  assert.equal(row(nav)[7],6)
  const helm=nav.snap.people.find(p=>p[0]===skipper.id)
@@ -736,6 +751,29 @@ try{
  await once(parentPort,'message')
  }else{
  if(formation)await flightWorld();else await start()
+ // Only pin the disposable host and this driver. Apply to all existing
+ // threads before creating client workers, which inherit the driver mask.
+ const serverCPUs=process.env.RIDGE_HOST_CPUS,clientCPUs=process.env.RIDGE_CLIENT_CPUS
+ if(serverCPUs||clientCPUs){
+ assert.equal(process.platform,'linux','CPU isolation requires Linux taskset')
+ const parse=list=>{
+ assert.match(list??'',/^\d+(,\d+)*$/,'supply both CPU lists as comma-separated CPU numbers')
+ const cpus=list.split(',').map(Number)
+ assert.ok(cpus.every(n=>n<1048576),'invalid CPU number')
+ return new Set(cpus)
+ }
+ const server=parse(serverCPUs),driver=parse(clientCPUs)
+ assert.ok([...server].every(n=>!driver.has(n)),'overlapping host and client CPUs')
+ for(const [pid,list] of [[host.pid,serverCPUs],[process.pid,clientCPUs]]){
+ execFileSync('taskset',['-acp',list,String(pid)],{stdio:['ignore','ignore','inherit']})
+ // Linux can silently intersect a requested mask with the cgroup's CPUs.
+ const actual=readFileSync('/proc/'+pid+'/status','utf8').match(/^Cpus_allowed:\s*([a-f0-9,]+)/mi)
+ assert.ok(actual,'CPU affinity unavailable')
+ const expected=[...parse(list)].reduce((mask,n)=>mask|(1n<<BigInt(n)),0n)
+ assert.equal(BigInt('0x'+actual[1].replaceAll(',','')),expected,'kernel narrowed CPU affinity')
+ }
+ console.log('Isolated host CPUs',serverCPUs,'client CPUs',clientCPUs)
+ }
  const count=Number(process.env.RIDGE_TEST_PLAYERS||32),threads=Number(process.env.RIDGE_CLIENT_THREADS||1)
  assert.ok(Number.isInteger(count)&&count>=2&&count<=512)
  assert.ok(Number.isInteger(threads)&&threads>=1&&threads<=Math.min(count,16))
@@ -788,7 +826,7 @@ async function crowd(count,offset){
  }
  const self=c=>c.snap.people.find(p=>p[0]===c.id)
  if(!formation)for(let c of clients){
- c.frames=c.bytes=c.deltas=c.inventory=0;c.gaps=[];c.time=0;c.start=self(c);c.startTime=c.snap.t;c.travel2=0;c.lastYaw=c.start[6];c.rotation=0
+ c.frames=c.bytes=c.deltas=c.inventory=0;c.gaps=[];c.time=0;c.start=self(c);c.startTime=c.lastWorld=c.snap.t;c.worldGaps=[];c.travel2=0;c.lastYaw=c.start[6];c.rotation=0
  }
  const begin=startTime??performance.now(),iterations=Number(process.env.RIDGE_STEPS||30)
  assert.ok(Number.isInteger(iterations)&&iterations>=30)
@@ -832,7 +870,7 @@ async function crowd(count,offset){
  }
  assert.ok(slowest/elapsed>=10&&clients.every(c=>c.ws.readyState===1),'sustained at least ten updates/s per client')
  const simulated=formation?null:Math.min(...clients.map(c=>c.snap.t-c.startTime))
- return {formation,elapsed,commands,rate,slowest,gaps,simulated,frames:clients.reduce((n,c)=>n+c.frames,0),target:formation?60:clients[0].motionHz,bytes:clients.reduce((n,c)=>n+c.bytes,0)}
+ return {formation,elapsed,commands,rate,slowest,gaps,simulated,worldGaps:formation?[]:clients.flatMap(c=>c.worldGaps),frames:clients.reduce((n,c)=>n+c.frames,0),target:formation?60:clients[0].motionHz,bytes:clients.reduce((n,c)=>n+c.bytes,0)}
 }
 function flightPose(index,seconds){
  const angle=seconds*.6,s=Math.sin(angle),c=Math.cos(angle)
@@ -851,6 +889,10 @@ function report(results,count){
  console.log(formation?'Orbital formation':'Island crowd','· client threads',results.length)
  console.log('Mean snapshot bytes',Math.round(results.reduce((sum,r)=>sum+r.bytes,0)/results.reduce((sum,r)=>sum+r.frames,0)))
  console.log('Minimum movement commands per client per second',sent.toFixed(1),'requested',rate)
+ if(!formation){
+ const intervals=results.flatMap(r=>r.worldGaps).sort((a,b)=>a-b)
+ console.log('World sample spacing p95',intervals[Math.floor(intervals.length*.95)].toFixed(1),'ms, p99',intervals[Math.floor(intervals.length*.99)].toFixed(1),'ms')
+ }
  if(!formation)console.log('Minimum world seconds received per real second',Math.min(...results.map(r=>r.simulated/r.elapsed)).toFixed(3))
  if(sent<rate*.8)console.log('Underdriven test, observed minimum updates/s',hz.toFixed(1),'p99 gap',Math.round(gaps[Math.floor(gaps.length*.99)]),'ms')
  assert.ok(sent>=rate*.8,'load driver fell below 80% of requested command rate')

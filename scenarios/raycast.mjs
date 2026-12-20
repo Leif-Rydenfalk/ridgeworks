@@ -46,6 +46,11 @@ const cable=new T.Box3().setFromObject(templates[slingTemplate])
 assert.ok(Math.abs(cable.max.y-cable.min.y-1)<.001)
 console.log('PASS four recovery rotors and unit length sling')
 const raft=templates[1].clone()
+showOars(raft,true,0)
+assert.ok(raft.oars.every(o=>o.visible))
+assert.ok(raft.oars[0].rotation.z>0&&raft.oars[1].rotation.z<0)
+showOars(raft,false,1)
+assert.ok(raft.oars.every(o=>!o.visible))
 showDeck(raft,[[1,2],[3,4]],false)
 assert.equal(raft.deckCrates.children.length,4)
 assert.ok(raft.deckCrates.children[0].position.x<0)
@@ -62,6 +67,78 @@ for(let mask=0;mask<=7;mask++)for(let raised of [true,false]){
  }
 }
 console.log('PASS all eight rig combinations with raised and furled sails')
+// Both pilots sit inside the moving model. Rays straight ahead must
+// clear the spars and cargo, while the lower field of view hits the deck.
+for(const mode of [1,2]){
+ const boat=templates[mode].clone()
+ if(mode===1)showRig(boat,7,true)
+ showDeck(boat,[[1,2,3,4],[1,2,3,4]],mode===2)
+ const row=[1,'Pilot',0,10,.4,-71,0,mode,100,0,true,.035,-.048,1.24]
+ const eye=helmEye(row)
+ boat.position.set(row[3],row[4],row[5])
+ boat.rotation.set(row[11],-row[13],row[12],'YXZ')
+ if(mode===1)assert.ok(!boat.getObjectByName('vane').visible)
+ showSteering(boat,mode===2,row[13],[1,100,-500,85,225],1)
+ if(mode===2){
+ assert.equal(boat.getObjectByName('north').rotation.z,row[13])
+ assert.ok(Math.abs(boat.getObjectByName('speed').rotation.z)<.00001)
+ }
+ const turn=boat.getObjectByName(mode===1?'rudder':'wheel')
+ const axis=mode===1?'y':'z'
+ assert.ok(mode===1?turn.rotation.y>.55:turn.rotation.z< -1.9)
+ if(mode===1){
+ const vane=boat.getObjectByName('vane')
+ assert.ok(Math.abs(vane.rotation.y-1.74)<1e-5)
+ const before=vane.rotation.y
+ showSteering(boat,false,row[13],[1,0,5750,85],.02)
+ assert.ok(Math.abs(vane.rotation.y-before)<.04)
+ assert.ok(vane.visible)
+ for(const angle of [-3141,-1570,-640,0,1570,3141]){
+ showSteering(boat,false,row[13],[1,0,angle,1],1)
+ const air=v(0,0,-1).applyQuaternion(vane.quaternion).applyAxisAngle(v(0,1,0),-row[13])
+ assert.ok(air.y<0,'slack windsock always droops')
+ assert.ok(Math.abs(Math.atan2(air.x,-air.z)-angle/1000)<.0001,'droop retains apparent wind bearing')
+ }
+ }
+ showSteering(boat,mode===2,row[13],[1,0,0,0],1)
+ assert.ok(Math.abs(turn.rotation[axis])<.00001)
+ boat.updateMatrixWorld(true)
+ const seat=boat.worldToLocal(eye.clone())
+ assert.ok(seat.distanceTo(mode===1?v(.54,1.70,1.19):v(0,1.825,.34))<1e-6)
+ const aim=v(0,0,-1).applyQuaternion(boat.quaternion)
+ const sight=new T.Raycaster(eye,aim,.06,6)
+ assert.equal(sight.intersectObject(boat).length,0,'clear horizon at a loaded helm')
+ const tilt=seatPitch(mode)
+ sight.ray.direction.set(X(row[13])*Z(tilt),X(tilt),-Z(row[13])*Z(tilt))
+ assert.equal(sight.intersectObject(boat).length,0,'default camera clears helm and loaded cargo')
+ sight.ray.direction.copy(v(0,-.85,-1).normalize().applyQuaternion(boat.quaternion))
+ assert.ok(sight.intersectObject(boat).length,'boat visible below the horizon')
+}
+console.log('PASS loaded raft and motorboat seat transforms, forward visibility, wind vane and helm travel')
+{
+ const plane=templates[3].clone()
+ for(const bank of [-.68,0,.71])for(const tilt of [-.23,.32]){
+ const row=[3,'Pilot',0,10,21,-71,0,3,100,0,true,tilt,bank,1.59]
+ plane.position.set(row[3],row[4],row[5])
+ plane.rotation.set(tilt,-row[13],-bank,'YXZ')
+ plane.updateMatrixWorld(true)
+ flightDials(plane,tilt,bank,30,-6)
+ assert.ok(Math.abs(plane.getObjectByName('groundSpeed').rotation.z)<1e-6)
+ assert.ok(plane.getObjectByName('verticalSpeed').rotation.z>1)
+ assert.equal(plane.getObjectByName('horizon').rotation.z,bank)
+ for(const turn of [0,pi/2,-pi/2]){
+ cockpit(cam,row,row[13]+turn,seatPitch(3))
+ const seat=plane.worldToLocal(cam.position.clone())
+ assert.ok(seat.distanceTo(v(0,1.989,-.57))<1e-6)
+ const dir=cam.getWorldDirection(v())
+ const look=dir.clone().applyQuaternion(plane.quaternion.clone().invert())
+ assert.ok(look.distanceTo(v(X(turn)*Z(seatPitch(3)),X(seatPitch(3)),-Z(turn)*Z(seatPitch(3))))<1e-6)
+ const ray=new T.Raycaster(cam.position,dir,.06,6)
+ assert.ok(ray.intersectObject(plane).every(hit=>hit.object.material.transparent),'clear nose and side views')
+ }
+ }
+}
+console.log('PASS cockpit seat, banked head turns, instrument response and sight lines')
 for(let o of templates)assert.ok(!new T.Box3().setFromObject(o.clone()).isEmpty())
 for(let tier of [0,1]){
  let a={x:0,z:-130-tier*142,radius:27,tier,id:tier}
