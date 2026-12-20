@@ -502,6 +502,9 @@ const clouds=group(s),heavens=group(s)
  #menu .voyage button{width:auto;min-width:37px;margin:0;padding:6px 10px;font:17px C}
  #menu .voyage button[aria-pressed=true]{background:#ffc76a;color:#182e34}
  #menu .voyage button:last-child{margin-left:auto}
+ .voyage form:not([hidden]){border-top:1px solid #426469;margin-top:10px;padding-top:9px;display:flex;flex-wrap:wrap;align-items:center;gap:9px;font:16px C}
+ #menu .voyage form input{width:64px;background:#102d31;color:white;border:1px solid #547678;margin-left:4px}
+ .voyage output{width:100%;color:#88edd1;font:15px B}
  .voyage progress{width:100%;height:9px;accent-color:#61dabe;display:block;margin:6px 0}
  #menu[data-page=build]{width:min(650px,94vw);background:linear-gradient(135deg,#193739,#102128);padding:26px}
  #menu[data-page=build]>button:first-of-type{float:right;margin-top:-7px}
@@ -1051,7 +1054,7 @@ const clouds=group(s),heavens=group(s)
  let prior=''
  el.refreshFerries=()=>{
  refresh()
- const key=JSON.stringify([snap.crew.routes,snap.crew.wharves,snap.crew.known.includes(3)])
+ const key=JSON.stringify([snap.crew.routes,snap.crew.wharves,snap.crew.known.includes(3),snap.crew.stock,snap.crew.leader])
  if(prior===key)return
  prior=key
  while(cards.length>snap.crew.routes.length)cards.pop().box.remove()
@@ -1079,11 +1082,39 @@ const clouds=group(s),heavens=group(s)
  if(!snap.cranes?.some(q=>q.id===id))return toast('Sail closer to watch this crane')
  openPanel('');dockView=id
  })
- card=cards[i]={box,title,bar,detail,choices,pause,rig,watch}
+ const form=document.createElement('form')
+ form.innerHTML='<output></output><label>Home target<input type="number" min="0" max="9999" required></label><label>Keep ashore<input type="number" min="0" max="9999" required></label><button>Set limits</button>'
+ box.append(form)
+ const [target,reserve]=form.querySelectorAll('input'),save=form.querySelector('button')
+ const changed=()=>{
+ const now=snap.crew.routes[i]
+ save.disabled=snap.crew.leader!==id||!form.checkValidity()||target.valueAsNumber===(now.targetStock||0)&&reserve.valueAsNumber===(now.reserve||0)
+ }
+ form.oninput=changed
+ form.onsubmit=e=>{
+ e.preventDefault()
+ if(save.disabled)return
+ const order={n:i,revision:card.rev,target:target.valueAsNumber,reserve:reserve.valueAsNumber}
+ card.submitted.push(order)
+ send('restock',order)
+ }
+ card=cards[i]={box,title,bar,detail,choices,pause,rig,watch,form,target,reserve,changed,submitted:[],status:form.querySelector('output')}
  sailing.append(box)}
  const label=world.resources[world.islands[r.target].tier]+' #'+r.target
  card.box.dataset.target=r.target
  card.title.textContent=label+' · '+r.state
+ card.form.hidden=!snap.crew.known.includes(3)
+ if(card.rev!==(r.revision||0)){
+ const own=card.submitted.some(s=>s.revision+1===r.revision&&s.target===r.targetStock&&s.reserve===r.reserve)
+ card.submitted=[]
+ card.rev=r.revision||0
+ // An acknowledgement may arrive after the leader has started a new draft.
+ if(!own){card.target.value=r.targetStock||0;card.reserve.value=r.reserve||0}
+ }
+ const home=snap.crew.stock[world.islands[r.target].tier]
+ card.status.textContent=home+' at home · '+(r.targetStock?'Target '+r.targetStock:'0 = unlimited')+' · '+(r.reserve||0)+' reserved'+(snap.crew.leader===id?'':' · Leader edits')
+ card.target.disabled=card.reserve.disabled=snap.crew.leader!==id
+ card.changed()
  card.bar.max=r.crane?16:8
  card.bar.value=r.load
  card.choices[3].hidden=!r.crane
@@ -1211,7 +1242,8 @@ const clouds=group(s),heavens=group(s)
  if(d.private){extra=d.private;return}
  if(d.notice)return toast(d.notice)
  if(d.launch){goScenario('launch');return}
- const before=me?.[7],priorCrew=snap?.crew;snap=d;snapshotAt=performance.now();me=d.people.find(p=>p[0]===id);if(!me)return
+ const before=me?.[7],priorCrew=snap?.crew,priorParked=snap?.parked;snap=d;snapshotAt=performance.now();me=d.people.find(p=>p[0]===id);if(!me)return
+ if(dialog==='routes'&&(priorCrew!==snap.crew||priorParked!==snap.parked))$('menu').refreshFerries?.()
  if(dialog==='lines'&&priorCrew!==snap.crew)$('menu').refreshLines?.()
  if(before&&!me[7]){first=oldFirst;zoom=oldZoom;pitch=-.18;$('cross').hidden=!first}
  if(me[7]&&!before){$('toast').hidden=true;oldFirst=first;oldZoom=zoom;placement=null;yaw=me[13];lastBearing=yaw;pitch=-.14;locator=0
@@ -1418,7 +1450,7 @@ const clouds=group(s),heavens=group(s)
  lastUI=now+120;reportTools()
  if(dialog==='vehicles'&&$('menu').roster!==vehicleRoster().map(b=>b.id).join(',')){
  const scroll=$('menu').scrollTop;openPanel('vehicles');$('menu').scrollTop=scroll}
- if(dialog==='vehicles'||dialog==='routes')$('menu').refreshFerries?.()
+ if(dialog==='vehicles')$('menu').refreshFerries?.()
  if(dialog==='vehicles')$('menu').refreshHauling?.()
  if(dialog==='routes'&&$('freightReport'))showFreight(c,$('freightReport'))
  if(dialog==='craft'&&$('project'))projectBoard($('project'))

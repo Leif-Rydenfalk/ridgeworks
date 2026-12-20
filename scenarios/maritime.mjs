@@ -20,6 +20,47 @@ for(let i=0;i<5000&&!r.deliveries;i++){
 assert.equal(c.stock[2],8)
 assert.equal(islands[2].ore,22)
 console.log('PASS wind cargo avoids island, pays on delivery, conserves ore')
+for(const hz of [60,120,240])for(const crane of [false,true]){
+ const ports=structuredClone(islands)
+ ports[1].tier=2
+ const crew={id:0,known:[1,3],stock:[50,0,9],mill:{steel:6},routes:[],hulls:[{type:6,island:2}],wharves:{2:12}}
+ assert.equal(charter(crew,ports[2],ports),undefined)
+ const w=crew.routes[0]
+ if(crane)assert.equal(installCrane(crew,w,ports[2]),undefined)
+ Object.assign(w,w.end,{targetStock:15,reserve:5})
+ delete w.out;delete w.back
+ // Three more units committed by another ship serving the same resource.
+ crew.routes.push({target:1,load:2,off:true,loading:true,x:0,z:0,end:{x:0,z:0},crane:{hook:1}})
+ let consumed=0
+ const step=()=>{
+ freight(crew,1/hz,ports)
+ assert.equal(crew.stock[2]+crew.wharves[2]+w.load+(w.crane?.hook||0)+consumed,21)
+ assert.ok(crew.wharves[2]>=w.reserve)
+ }
+ step()
+ if(crane){
+ assert.equal(w.crane.hook,3)
+ w.targetStock=11;step()
+ assert.equal(w.crane.hook,0);assert.equal(crew.wharves[2],12)
+ w.targetStock=15
+ }
+ for(let i=0;i<20*hz&&w.loading;i++)step()
+ assert.equal(w.load,3)
+ for(let i=0;i<180*hz&&w.load;i++)step()
+ assert.equal(crew.stock[2],12);step()
+ assert.equal(w.hold,'Target met')
+ const pos=[w.x,w.z]
+ for(let i=0;i<hz;i++)step()
+ assert.deepEqual([w.x,w.z],pos)
+ // A factory consumes five units. Only four can ship before hitting the floor.
+ consumed=5;crew.stock[2]-=consumed
+ for(let i=0;i<300*hz&&w.hold!=='Keeping reserve';i++)step()
+ assert.equal(crew.stock[2],11);assert.equal(w.hold,'Keeping reserve')
+ w.reserve--
+ for(let i=0;i<hz*10&&!w.load;i++)step()
+ assert.equal(w.load,1)
+ console.log('PASS',hz,'Hz',crane?'crane':'hand','shared target, resume and reserve')
+}
 for(const hz of [60,120,240]){
  const crew={id:0,stock:[0,0,0],routes:[],hulls:[{type:6,island:2}],wharves:{2:7}}
  const boat={...r,...r.end,load:0,leg:0,batch:4}

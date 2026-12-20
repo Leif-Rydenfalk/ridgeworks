@@ -9,7 +9,7 @@ const host=fork(resolve('host.mjs'),[],{cwd:dir,env:{...process.env,RIDGE_SCENAR
 async function main(){
  const [{port}]=await once(host,'message')
  const browser=await chromium.launch({executablePath:process.env.CHROME||'/usr/bin/google-chrome',args:['--enable-unsafe-swiftshader']})
- const page=await browser.newPage({deviceScaleFactor:process.env.RIDGE_PATROL||process.env.RIDGE_SAMPLE||process.env.RIDGE_SORTIE ? .48 : process.env.RIDGE_CHASSIS||process.env.RIDGE_BELT||process.env.RIDGE_FREIGHT ? .55 : process.env.RIDGE_LINES ? .6 : 1,viewport:{width:1152,height:720}})
+ const page=await browser.newPage({deviceScaleFactor:process.env.RIDGE_PATROL||process.env.RIDGE_SAMPLE||process.env.RIDGE_SORTIE ? .48 : process.env.RIDGE_CHASSIS||process.env.RIDGE_BELT||process.env.RIDGE_FREIGHT ? .55 : process.env.RIDGE_LINES||process.env.RIDGE_STOCK ? .6 : 1,viewport:{width:1152,height:720}})
  const errors=[]
  page.on('pageerror',e=>{console.error(e);errors.push(e.message)})
  const shot=name=>page.screenshot({path:join(dir,name+'.jpg'),quality:80})
@@ -200,6 +200,39 @@ async function main(){
  await page.locator('#lineStatus').filter({hasText:'No rule installed'}).waitFor()
  assert.deepEqual(errors,[])
  console.log('PASS browser factory preview, furnace hold, retained rule, latch and removal')
+ return
+ }
+ if(process.env.RIDGE_STOCK){
+ page.setDefaultTimeout(90000)
+ await page.goto('http://127.0.0.1:'+port)
+ await page.locator('#info').filter({hasText:'Board Motorboat'}).waitFor()
+ const panel=async()=>{
+ await press('b');await page.getByRole('button',{name:'Cargo routes',exact:true}).click()
+ }
+ await panel()
+ const card=page.locator('.voyage[data-target="8"]')
+ const submit=card.getByText('Set limits',{exact:true})
+ await card.getByLabel('Home target').fill('32')
+ await card.getByLabel('Keep ashore').fill('4')
+ // Edit again in the same event turn, before a network acknowledgement can arrive.
+ await submit.evaluate(button=>{
+ button.click()
+ const field=button.form.querySelector('input')
+ field.value='48';field.dispatchEvent(new Event('input',{bubbles:true}))
+ })
+ await card.locator('output').filter({hasText:'Target 32 · 4 reserved'}).waitFor()
+ assert.equal(await card.getByLabel('Home target').inputValue(),'48')
+ await press('Escape');await panel()
+ assert.equal(await card.getByLabel('Home target').inputValue(),'32')
+ assert.equal(await card.getByLabel('Keep ashore').inputValue(),'4')
+ await card.scrollIntoViewIfNeeded()
+ await shot('stock')
+ await card.getByLabel('Home target').fill('0')
+ await card.getByLabel('Keep ashore').fill('0')
+ await submit.click()
+ await card.locator('output').filter({hasText:'unlimited · 0 reserved'}).waitFor()
+ assert.deepEqual(errors,[])
+ console.log('PASS browser cargo stock targets, wharf reserve, reopen and clear')
  return
  }
  if(process.env.RIDGE_FREIGHT){

@@ -260,10 +260,28 @@ function setDown(c,w){
  }
  k.phase=k.rate=0
 }
-function operateCrane(c,w,a,staffed,dt){
- const k=w.crane,limit=w.batch||8
+export function restock(c,w,a,p,m){
+ if(!w||!a||a.owner!==c.id)return 'Reclaim this island first'
+ if(p.id!==c.leader)return 'Only the elected leader sets stock targets'
+ if(!c.known.includes(3))return 'Research Workshop first'
+ if(m.revision!==(w.revision||0))return 'Route changed · reopen Cargo routes'
+ if(![m.target,m.reserve].every(x=>Number.isInteger(x)&&x>=0&&x<=9999))return 'Enter whole quantities from 0 to 9999'
+ w.targetStock=m.target;w.reserve=m.reserve;w.revision=m.revision+1
+}
+// Count cargo in transit, including suspended crates, before starting another lift.
+function demand(c,w,a,islands){
+ if(!w.targetStock)return Infinity
+ let n=w.targetStock-c.stock[a.tier]
+ for(const b of c.routes)if(b!==w&&islands[b.target].tier===a.tier)n-=b.load+(b.crane?.hook||0)
+ return Math.max(0,n)
+}
+function surplus(c,w){
+ return Math.max(0,(c.wharves?.[w.target]||0)-(w.reserve||0))
+}
+function operateCrane(c,w,a,staffed,dt,limit){
+ const k=w.crane
  if(!k.hook&&!k.phase){
- const stock=c.wharves?.[a.id]||0
+ const stock=surplus(c,w)
  const n=Math.min(limit-w.load,k.capacity,stock||(staffed?0:a.ore))
  if(!n){if(w.load)depart(w);return}
  if(stock)c.wharves[a.id]-=n
@@ -287,6 +305,7 @@ export function shipment(w){
  if(w.driver)return 'Manual helm'
  if(w.off)return 'Paused'
  if(w.ferry)return w.ferry.aboard?'Carrying rover':w.load?'Finishing delivery':'Collecting rover'
+ if(w.hold)return w.hold
  if(w.crane?.hook)return 'Hoisting '+w.crane.hook
  if(w.crane?.phase&&w.loading)return 'Returning hook'
  if(w.loading)return w.load?'Loading':'Waiting for ore'
@@ -299,12 +318,14 @@ function depart(w){
 export function freight(c,dt,islands,height,crews=[c]){
  for(let w of c.routes){
  const a=islands[w.target]
+ delete w.hold
+ const limit=Math.min(w.batch||8,demand(c,w,a,islands))
  const k=w.crane
  if(k){
  if(w.loading&&Math.hypot(w.x-w.end.x,w.z-w.end.z)>4.5){
  setDown(c,w);depart(w)
  }
- if(k.hook&&(w.driver||w.ferry||!w.loading||a.owner!==c.id||w.load+k.hook>(w.batch||8)))setDown(c,w)
+ if(k.hook&&(w.driver||w.ferry||!w.loading||a.owner!==c.id||w.load+k.hook>limit))setDown(c,w)
  if(!k.hook&&k.phase&&!w.loading&&!w.off){
  k.phase+=dt*k.rate
  if(k.phase>=1)k.phase=k.rate=0
@@ -312,12 +333,15 @@ export function freight(c,dt,islands,height,crews=[c]){
  }
  if(w.driver)continue
  if(w.off){w.vx=w.vz=0;continue}
+ if(!w.ferry&&!w.load&&!limit&&a.owner===c.id&&(w.loading||Math.hypot(w.x-w.start.x,w.z-w.start.z)<=4.5)){
+ w.hold='Target met';w.vx=w.vz=w.speed=w.dockTime=0;continue
+ }
  if(!w.ferry)w.sailingTime=(w.sailingTime||0)+dt
  if(w.ferry&&a.owner!==c.id){
  if(!w.ferry.aboard)recall(c,w)
  else if(w.ferry.to!==c.id){w.ferry.to=c.id;w.ferry.returning=true;delete w.out}
  }
- if(w.loading&&(w.load>=(w.batch||8)||a.owner!==c.id))depart(w)
+ if(w.loading&&(w.load&&w.load>=limit||a.owner!==c.id))depart(w)
  const home=homebound(w,c)
  if(!w.out||!w.back){
  const position={x:w.x,z:w.z}
@@ -372,13 +396,16 @@ export function freight(c,dt,islands,height,crews=[c]){
  w.leg=path.length-1;w.loading=true
  w.dockTime=(w.dockTime||0)+dt
  const staffed=c.hulls?.some(b=>b.type===6&&b.island===a.id&&!b.atSea)
- if(w.crane){operateCrane(c,w,a,staffed,dt);continue}
+ if(!w.load&&(!limit||w.reserve&&!surplus(c,w)&&(staffed||!a.ore)&&!w.crane?.hook)){
+ w.hold=limit?'Keeping reserve':'Target met';w.dockTime=0;continue
+ }
+ if(w.crane){operateCrane(c,w,a,staffed,dt,limit);continue}
  while(w.dockTime+1e-9>=.5){
  w.dockTime=Math.max(0,w.dockTime-.5)
- if(c.wharves?.[a.id]>0)c.wharves[a.id]--
+ if(surplus(c,w))c.wharves[a.id]--
  else if(!staffed&&a.ore>0)a.ore--
  else{if(w.load)depart(w);break}
- if(++w.load>=(w.batch||8)){depart(w);break}
+ if(++w.load>=limit){depart(w);break}
  }
  }
  }

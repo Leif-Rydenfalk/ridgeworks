@@ -99,6 +99,12 @@ To keep six iron available for boats, select Blast furnace. Set A to steel below
 
 OR allows either signal. XOR requires exactly one. Latch starts on A and stops on B, with B taking priority. Try A below four steel and B at least twelve steel. The furnace stays on between these limits until it reaches twelve. The latch survives restarts and resets when you edit the rule. The battery sensor reads stored power before the production turn. Ashore, aboard and on hook sum cargo across the crew's sailing routes.
 
+### Replenishment by sail
+
+After Workshop research the elected leader can set limits per boat in Build → Cargo routes. For example, set the iron route to 32 at home and keep 4 ashore. Ships count iron on other boats and hooks before loading. They sail with partial loads when needed and resume when the furnace uses iron. A zero target allows continuous shipping. A zero reserve releases every crate.
+
+The reserve protects stored crates on that wharf. An unstaffed boat can still collect loose ore from the island. A staffed boat waits for the rover to bring more. Loaded cargo always finishes its trip, so other deliveries or a lower target can temporarily push the stock above target. Manual steering, pauses and rover ferries take priority.
+
 ### Wind cranes on sailing routes
 
 After Workshop research, open Build → Cargo routes. Six wood and two steel install a wind crane at a claimed ore island and reinforce that route's boat for sixteen units. The crane takes wharf stock first. A stationed rover supplies the wharf. Without one, the crew can collect from the deposit. Wind and suspended mass set the winch speed. Try four versus sixteen per trip and compare the last trip's deliveries per minute. Watch opens a camera at a nearby crane. Escape returns to the player.

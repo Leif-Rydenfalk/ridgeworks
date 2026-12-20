@@ -4,7 +4,7 @@ import {programLine} from './rules/production.mjs'
 import {stages,fabricate,steelCost,projectPlan} from './rules/chips.mjs'
 import {packFleet,packOrbit,readControls,cruiseLimit,packMotion,motionPatch,withDistant} from './rules/snapshot.mjs'
 import {makePatrols,advancePatrols,patrolHit,reroute,contacts,freshYard,describe,commission,advanceYards,aimTarget} from './rules/orbital.mjs'
-import {flow,sailing,order,labor,installCrane,supplyProject,stopProject,charter,freight,helm,berth,shipment} from './rules/maritime.mjs'
+import {flow,sailing,order,labor,installCrane,supplyProject,stopProject,charter,freight,helm,berth,shipment,restock} from './rules/maritime.mjs'
 import {cutsPier,deckHeight,landing,harborContacts,payloadKg,sinkage} from './rules/harbor.mjs'
 import {parking,bookFerry,recall} from './rules/ferry.mjs'
 import {reaperPlan,cutDeposit,haul,setHauling,loadRover,unloadRover,trailPlan,roverSpec,roverObstacles,driveRover,depot,loadSize} from './rules/rover.mjs'
@@ -332,6 +332,10 @@ function act(p,m){
  const error=installCrane(c,w,islands[w?.target],m.plan)
  if(!error)p.work++
  return tell(p,error||'Wind crane installed · reinforced hold carries 16')
+ }
+ if(m.op==='restock'){
+ const w=c.routes[arg]
+ return tell(p,restock(c,w,islands[w?.target],p,m)||'Route settings saved')
  }
  if(m.op==='batch'&&c.routes[arg]){
  if(![1,4,8].includes(m.size)&&!(m.size===16&&c.routes[arg].crane))return
@@ -806,7 +810,7 @@ function broadcast(){
  return {id:s.id,node:s.node,state,load:s.load,capacity:s.plan.capacity,left:r.left}
  })
  }))
- const crewView=crews.map(({hands,routes,hulls,...c})=>({...c,belt:belt[c.id],operations:operations[c.id],owned:islands.filter(a=>a.owner===c.id&&a.tier).map(a=>a.id),routes:routes.map(w=>({target:w.target,load:w.load,off:w.off,deliveries:w.deliveries,ferry:w.ferry,batch:w.batch||8,crane:w.crane&&{swing:w.crane.swing,lift:w.crane.lift,capacity:w.crane.capacity,hook:w.crane.hook,cycles:w.crane.cycles},lastRun:w.lastRun,state:shipment(w),kg:payloadKg(w)}))}))
+ const crewView=crews.map(({hands,routes,hulls,...c})=>({...c,belt:belt[c.id],operations:operations[c.id],owned:islands.filter(a=>a.owner===c.id&&a.tier).map(a=>a.id),routes:routes.map(w=>({target:w.target,targetStock:w.targetStock,reserve:w.reserve,revision:w.revision,load:w.load,off:w.off,deliveries:w.deliveries,ferry:w.ferry,batch:w.batch||8,crane:w.crane&&{swing:w.crane.swing,lift:w.crane.lift,capacity:w.crane.capacity,hook:w.crane.hook,cycles:w.crane.cycles},lastRun:w.lastRun,state:shipment(w),kg:payloadKg(w)}))}))
  const serialize=JSON.stringify
  const crewText=crewView.map(v=>serialize(v)),memberText=rosters.map(v=>serialize(v))
  const ranks=serialize(ranking),decks=serialize(deckPlans)
