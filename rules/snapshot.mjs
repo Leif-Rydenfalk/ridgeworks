@@ -96,8 +96,12 @@ export function packMotion(rows,metadata){
  const frame=new Uint8Array(2+stride*rows.length+tail.length)
  const view=new DataView(frame.buffer)
  view.setUint16(0,rows.length,true)
- for(let i=0;i<rows.length;i++){
- let [id,,crew,x,y,z,yaw,mode,hp,hunger,awake,pitch,roll,bearing]=rows[i],at=2+i*stride
+ for(let i=0;i<rows.length;i++)writePose(view,2+i*stride,rows[i])
+ frame.set(tail,2+rows.length*stride)
+ return frame
+}
+function writePose(view,at,row){
+ const [id,,crew,x,y,z,yaw,mode,hp,hunger,awake,pitch,roll,bearing]=row
  view.setUint32(at,id,true)
  view.setInt32(at+4,Math.round(x*1000),true)
  view.setInt16(at+8,Math.round(y*500),true)
@@ -110,22 +114,35 @@ export function packMotion(rows,metadata){
  view.setInt16(at+20,Math.round(pitch*4000),true)
  view.setInt16(at+22,Math.round(roll*4000),true)
  view.setInt16(at+24,Math.round(bearing*4000),true)
- }
- frame.set(tail,2+rows.length*stride)
- return frame
 }
-// Reliable, ordered sockets can refer to the previous list by slot until membership changes.
+// Player IDs increase in join order. With patch=3, skip departed slots and
+// insert absolute poses while keeping deltas for players still in view.
+// Both heading flags together only occur on short walks, which never set bit 7.
+const skipPoses=0x98,insertPose=0x99
 // Compare quantized integers so a hundred small movements accumulate without drift.
-export function motionPatch(rows,prior,t,metadata='',short=false){
+export function motionPatch(rows,prior,t,metadata='',short=false,roster=false){
  const count=rows.length
- if(!prior||prior.length!==count)return null
+ if(!prior||(!roster&&prior.length!==count))return null
  const tail=metadata?writer.encode(metadata):null
- const bytes=new Uint8Array(10+count*23+(tail?.length||0)),v=new DataView(bytes.buffer)
+ const bytes=new Uint8Array(10+count*(roster?30:23)+(tail?.length||0)),v=new DataView(bytes.buffer)
  v.setUint16(0,0x8000|count,true);v.setFloat64(2,t,true)
- let pos=10
+ let pos=10,cursor=0
  for(let i=0;i<count;i++){
- const a=prior[i],b=rows[i]
- if(a[0]!==b[0])return null
+ const b=rows[i]
+ let a=prior[cursor]
+ if(!a||a[0]!==b[0]){
+ if(!roster)return null
+ const from=cursor
+ while(a&&a[0]<b[0])a=prior[++cursor]
+ if(cursor!==from){
+ bytes[pos++]=skipPoses;v.setUint16(pos,cursor-from,true);pos+=2
+ }
+ if(!a||a[0]!==b[0]){
+ bytes[pos++]=insertPose;writePose(v,pos,b);pos+=stride
+ continue
+ }
+ }
+ cursor++
  const slot=pos++
  let mask=0
  const dx=Math.round(b[3]*1000)-Math.round(a[3]*1000)
@@ -135,10 +152,9 @@ export function motionPatch(rows,prior,t,metadata='',short=false){
  if(short&&(dx||dz)&&dx>=-128&&dx<=127&&dz>=-128&&dz<=127){
  const dy=Math.round(b[4]*500)-Math.round(a[4]*500)
  const yaw=Math.round(b[6]*4000),turn=yaw-Math.round(a[6]*4000)
- if(dy>=-128&&dy<=127&&turn>=-128&&turn<=127&&Math.round(b[13]*4000)===yaw&&
+ if(dy>=-128&&dy<=127&&turn>=-128&&turn<=127&&b[13]===b[6]&&
  b[2]===a[2]&&b[7]===a[7]&&b[10]===a[10]&&
- Math.round(b[11]*4000)===Math.round(a[11]*4000)&&Math.round(b[12]*4000)===Math.round(a[12]*4000)&&
- Math.round(a[8])===Math.round(b[8])&&Math.round(a[9])===Math.round(b[9])){
+ b[11]===a[11]&&b[12]===a[12]&&b[8]===a[8]&&Math.round(a[9])===Math.round(b[9])){
  bytes[slot]=24|(dy?2:0)|(turn?4:0)
  bytes[pos++]=dx;bytes[pos++]=dz
  if(dy)bytes[pos++]=dy
@@ -170,9 +186,18 @@ export function motionPatch(rows,prior,t,metadata='',short=false){
 }
 function readPatch(view,count,previous,far){
  const people=new Array(count)
- let pos=10
+ let pos=10,cursor=0
  for(let i=0;i<count;i++){
- const mask=view.getUint8(pos++),row=previous.people[i]
+ let mask=view.getUint8(pos++)
+ if(mask===skipPoses){
+ cursor+=view.getUint16(pos,true);pos+=2
+ mask=view.getUint8(pos++)
+ }
+ if(mask===insertPose){
+ people[i]=readPose(view,pos,previous.names);pos+=stride
+ continue
+ }
+ const row=previous.people[cursor++]
  if(!mask){people[i]=row;continue}
  // Build the new pose directly, keeping previous rows immutable for interpolation.
  const b=people[i]=[row[0],row[1],row[2],row[3],row[4],row[5],row[6],row[7],row[8],row[9],row[10],row[11],row[12],row[13]]
@@ -232,14 +257,15 @@ function unpackRows(view,previous,far){
  if(count&0x8000)return readPatch(view,count&0x7fff,previous,far)
  let d={...previous,...JSON.parse(reader.decode(new Uint8Array(view.buffer,view.byteOffset+2+count*stride,view.byteLength-2-count*stride)))}
  d.people=new Array(count)
- for(let i=0;i<count;i++){
- let at=2+i*stride,id=view.getUint32(at,true),flags=view.getUint8(at+17)
- d.people[i]=[id,d.names[id],view.getUint8(at+16),view.getInt32(at+4,true)/1000,view.getInt16(at+8,true)/500,
- view.getInt32(at+10,true)/1000,view.getInt16(at+14,true)/4000,flags&127,view.getUint8(at+18),view.getUint8(at+19),
- !!(flags&128),view.getInt16(at+20,true)/4000,view.getInt16(at+22,true)/4000,view.getInt16(at+24,true)/4000]
- }
+ for(let i=0;i<count;i++)d.people[i]=readPose(view,2+i*stride,d.names)
  // A crossing player can still exist in the slower distant sample.
  return appendDistant(d,previous,far)
+}
+function readPose(view,at,names){
+ const id=view.getUint32(at,true),flags=view.getUint8(at+17)
+ return [id,names[id],view.getUint8(at+16),view.getInt32(at+4,true)/1000,view.getInt16(at+8,true)/500,
+ view.getInt32(at+10,true)/1000,view.getInt16(at+14,true)/4000,flags&127,view.getUint8(at+18),view.getUint8(at+19),
+ !!(flags&128),view.getInt16(at+20,true)/4000,view.getInt16(at+22,true)/4000,view.getInt16(at+24,true)/4000]
 }
 
 // Render hulls, riders and camera on one clock. Bridge brief packet gaps

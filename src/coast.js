@@ -1561,7 +1561,7 @@ const clouds=group(s),heavens=group(s)
  keys.add(k)}
  onkeyup=e=>keys.delete(e.key.toLowerCase())
  function conn(){
- ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/mp?patch=2')
+ ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/mp?patch=3')
  ws.binaryType='arraybuffer'
  ws.onmessage=e=>{
  let d=typeof e.data==='string'?JSON.parse(e.data):unpackMotion(e.data,snap)

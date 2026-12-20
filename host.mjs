@@ -23,6 +23,15 @@ function beachHeight(a,x,z){
  let b=a.radius-r+Math.sin(q*3+a.id)*1.45+Math.cos(q*7)*.74+Math.sin(x*.87+z*.24)*.25
  return Math.min(1.7,b*.19)+Math.max(0,1-u*1.52)**1.6*(4.2+2*Math.sin(dx*.3)+2*Math.cos(dz*.35))
 }
+// Physics samples the end of one step and starts the next at that same
+// point. Store the terrain alone, never the changing deck or water level.
+function groundAt(p,a){
+ if(p.soilIsland!==a.id||p.soilX!==p.x||p.soilZ!==p.z){
+ p.soilX=p.x;p.soilZ=p.z;p.soilIsland=a.id
+ p.soilHeight=beachHeight(a,p.x,p.z)
+ }
+ return p.soilHeight
+}
 function gatherAt(a,i){
  if(i>=18){
  let n=i-18,q=n*2.4,r=a.radius*(.21+.48*(.5+.5*Math.sin(n*53+a.id*7)))
@@ -187,7 +196,7 @@ function player(crew){
  x:0,y:0,z:0,vx:0,vy:0,vz:0,face:0,bearing:null,omega:0,spin:0,pitch:0,roll:0,
  kit:null,mode:0,keys:'',last:-Infinity,next:0,hp:100,hunger:0,energy:100,
  water:0,rations:0,shielding:0,heading:null,chute:false,rest:0,pin:null,partner:-1,goal:-1,
- hull:null,approach:null,space:false,hiddenUntil:0,patches:false,sent:null,previous:null,
+ soilX:0,soilZ:0,soilIsland:-1,soilHeight:0,heel:0,hull:null,approach:null,space:false,hiddenUntil:0,patches:false,sent:null,previous:null,
  region:null,zone:null,farSent:null,farAt:undefined,privateAt:undefined}
  equip(p);players.set(id,p);spawn(p);if(personal&&crew===0){p.awake=true;p.x=-.45;p.z=islands[0].z-31.3;p.y=1.34;p.face=1.8;if(personalKit)Object.assign(p,personalKit)}elect(crews[crew]);return p
 }
@@ -572,7 +581,7 @@ function step(dt){
  continue
  }
  if(t-p.last>=.6)p.keys=''
- let c=crews[p.crew],a=nearby(p),land=beachHeight(a,p.x,p.z)>.08,keys=t-p.last<.6?p.keys:''
+ let c=crews[p.crew],a=nearby(p),land=groundAt(p,a)>.08,keys=t-p.last<.6?p.keys:''
  let f=+keys.includes('w')-keys.includes('s'),side=+keys.includes('d')-keys.includes('a'),motion=moveKit(p,land,t,dt),speed=motion.speed,heading=motion.heading
  if(p.approach){
  const b=p.approach
@@ -594,7 +603,7 @@ function step(dt){
  const unloaded=unloadRover(p,c,islands[b.island])
  if(unloaded)tell(p,a.tier?'Stored '+unloaded+' at the wharf · Cargo routes in Build':'Unloaded '+unloaded+' resources at camp')
  }
- else if(p.mode===3)fly(p,dt,beachHeight(a,p.x,p.z))
+ else if(p.mode===3)fly(p,dt,groundAt(p,a))
  else if(p.mode!==4){
  if(p.hull&&(f||side)&&p.kit.autopilot){
  p.kit.autopilot=false;p.course=null;p.kit.cruise=false;tell(p,'Manual steering')}
@@ -651,7 +660,7 @@ function step(dt){
  p.vz+=((-f*cz+side*sx)*stride-p.vz)*gain
  p.x=clamp(p.x+p.vx*dt,-810,810);p.z=clamp(p.z+p.vz*dt,-810,810)
  p.bearing=heading
- let ground=beachHeight(a,p.x,p.z)
+ let ground=groundAt(p,a)
  if(!p.mode)ground=deckHeight(p.x,p.z,crews,ground)
  integrate(p,dt,t,ground,heading)}
  trackHull(p)
@@ -847,6 +856,12 @@ function orbitMotion(){
  for(const sock of sockets)sock.sendFrame(message)
  }
 }
+// Keep the actor baseline with the exact row array delivered to each socket.
+// Backpressure leaves both baselines untouched until a successful write.
+const emptyActors=JSON.stringify({workers:[],ships:[],mobs:[],haulers:[]})
+function actorStamp(actors){
+ return actors.workers.length||actors.ships.length||actors.mobs.length||actors.haulers.length?JSON.stringify(actors):emptyActors
+}
 function motionOnly(){
  const cache=new Map(),current=new Map()
  // Overlapping sectors share immutable rows for this instant, even when
@@ -863,11 +878,12 @@ function motionOnly(){
  const row=current.get(prior[0])
  if(row)rows.push(row)}
  const actors=actorSample(p.region)
- const details=actors.haulers.length||actors.workers.length||actors.ships.length||actors.mobs.length?JSON.stringify(actors):''
+ const stamp=rows.actors=actorStamp(actors)
+ const details=p.sent.actors===stamp?'':stamp
  packet={rows,details,actors}
  cache.set(p.sent,packet)}
- const kind=p.short?'short':p.patches?'patch':'full'
- packet[kind]??=binaryFrame((p.patches&&motionPatch(packet.rows,p.sent,t,packet.details,p.short))||packMotion(packet.rows,JSON.stringify({t,...packet.actors})))
+ const kind=p.roster?'roster':p.short?'short':p.patches?'patch':'full'
+ packet[kind]??=binaryFrame((p.patches&&motionPatch(packet.rows,p.sent,t,packet.details,p.short,p.roster))||packMotion(packet.rows,JSON.stringify({t,...packet.actors})))
  if(sock.sendFrame(packet[kind]))p.sent=packet.rows
  }}
 function landRow(x){
@@ -878,7 +894,8 @@ function broadcast(){
  const list=[...players.values()],land=list.filter(x=>!x.space),pilots=list.filter(x=>x.space)
  if(pilots.length>1)contacts(pilots,t,(p,impulse)=>peers.get(p.id)?.send(JSON.stringify({impulse,version:p.version})))
  const ranking=crews.map(c=>[c.name,c.score,c.leader,c.tech,c.trust])
- const packets=new Map(),rosters=crews.map(c=>members(c.id).map(a=>[a.id,a.name,a.work])),bases=crews.flatMap(w=>w.built)
+ const packets=new Map(),rosters=crews.map(()=>[]),bases=crews.flatMap(w=>w.built)
+ for(const a of list)rosters[a.crew].push([a.id,a.name,a.work])
  const sites=crews.flatMap(c=>c.sites)
  const cranes=crews.flatMap(c=>c.routes.filter(w=>w.crane).map(w=>({
  id:c.id+':'+w.id,x:w.end.x,z:w.end.z,target:w.target,
@@ -955,13 +972,14 @@ function broadcast(){
  built:serialize(bases.filter(q=>distance(region,players.get(q.lifted)??q)<200)),
  local:serialize(islands.filter(a=>(a.x-region.x)**2+(a.z-region.z)**2<205**2).map(a=>[a.id,a.ore,a.owner,a.empty]))
  }
- const motion=serialize({t,...actorSample(region),shots:shots.filter(m=>distance(region,m)<200).map(m=>[m.x,m.y,m.z])})
- area={shared,region,near,far,motion,distant:new Map()}
+ const stamp=near.actors=actorStamp(actorSample(region))
+ const motion=serialize({t,shots:shots.filter(m=>distance(region,m)<200).map(m=>[m.x,m.y,m.z])})
+ area={shared,region,near,far,motion,stamp,distant:new Map(),rosterDistant:new Map()}
  regional.set(cell,area)
  }
  const state={...area.shared,crew:crewText[c.id],members:memberText[c.id],ranking:ranks,deckPlans:decks,
  parked:serialize(parked.filter(b=>b.crew===c.id||distance(region,b)<215))}
- packets.set(key,{...area,state,variants:new Map()})
+ packets.set(key,{...area,state,fields:Object.keys(state),variants:new Map()})
  }
  }
  if(p.space&&p.designRevision!==designRevision){
@@ -979,7 +997,17 @@ function broadcast(){
  if(sock.sendFrame(packet[format]))p.orbitReady=true
  }
  else{
- const changed=Object.keys(packet.state).filter(field=>p.previous?.[field]!==packet.state[field])
+ // Most recipients in a sector also shared their previous crew state.
+ // Reuse its diff, keeping individual baselines for late or stalled peers.
+ let mask=packet.lastMask
+ if(mask===undefined||packet.lastState!==p.previous){
+ mask=0
+ for(let i=0;i<packet.fields.length;i++){
+ const field=packet.fields[i]
+ if(p.previous?.[field]!==packet.state[field])mask|=1<<i
+ }
+ packet.lastState=p.previous;packet.lastMask=mask
+ }
  // Spread the 2 Hz updates over five settlement ticks. Everyone in one
  // crew shares a distant baseline, while private inventories alternate.
  const period=Math.floor((counter+tickHz/10*(c.id%5))/(tickHz/2))
@@ -989,35 +1017,49 @@ function broadcast(){
  const base=p.patches?p.sent:undefined
  if(!packet.variants.has(base))packet.variants.set(base,new Map())
  const variants=packet.variants.get(base)
- const variant=(p.short?'!':'')+changed.join()+(refresh?'*':'')
+ const variant=mask*8+(p.roster?6:p.short?4:p.patches?2:0)+Number(refresh)
  if(!variants.has(variant)){
- let more=changed.map(field=>',"'+field+'":'+packet.state[field]).join('')
+ let more=''
+ for(let bits=mask;bits;bits&=bits-1){
+ const field=packet.fields[31-Math.clz32(bits&-bits)]
+ more+=',"'+field+'":'+packet.state[field]
+ }
+ if(base?.actors!==packet.stamp)more+=','+packet.stamp.slice(1,-1)
  if(refresh&&!p.patches)more+=',"far":'+serialize(packet.far)
  const metadata=packet.motion.slice(0,-1)+more+'}'
- const movement=motionPatch(packet.near,base,t,metadata,p.short)||packMotion(packet.near,metadata)
+ const movement=motionPatch(packet.near,base,t,metadata,p.short,p.roster)||packMotion(packet.near,metadata)
  variants.set(variant,{movement,frames:new Map()})}
  const item=variants.get(variant)
  let distant=null
  if(refresh&&p.patches){
- if(!packet.distant.has(p.farSent)){
+ const distantFrames=p.roster?packet.rosterDistant:packet.distant
+ if(!distantFrames.has(p.farSent)){
  const prior=p.farSent
- const same=prior?.length===packet.far.length&&prior.every((row,i)=>row[1]===packet.far[i][1])
- const patch=same&&motionPatch(packet.far,prior,t)
- if(!patch)packet.farFull??=packMotion(packet.far,serialize({t,names:Object.fromEntries(packet.far.map(r=>[r[0],r[1]]))}))
- packet.distant.set(prior,patch||packet.farFull)}
- distant=packet.distant.get(p.farSent)
+ const same=prior?.length===packet.far.length&&prior.every((row,i)=>row[0]===packet.far[i][0]&&row[1]===packet.far[i][1])
+ const labels=()=>packet.farLabels??=serialize({t,names:Object.fromEntries(packet.far.map(r=>[r[0],r[1]]))})
+ const patch=(same||p.roster)&&motionPatch(packet.far,prior,t,same?'':labels(),p.roster,p.roster)
+ if(!patch)packet.farFull??=packMotion(packet.far,labels())
+ distantFrames.set(prior,patch||packet.farFull)}
+ distant=distantFrames.get(p.farSent)
  }
  if(!item.frames.has(distant))item.frames.set(distant,binaryFrame(distant?withDistant(item.movement,distant):item.movement))
- if(!sock.sendFrame(item.frames.get(distant)))continue
+ let bytes=item.frames.get(distant)
+ const privatePeriod=Math.floor((counter+tickHz/10*(id%5))/(tickHz/2))
+ const inventoryDue=p.privateAt!==privatePeriod
+ if(inventoryDue){
+ const skipper=p.pilotId?players.get(p.pilotId):p
+ const deck=skipper?.hull&&deckStatus(c,skipper,nearby(skipper))
+ const boat=p.mode===1||p.mode===2?{kg:mass(p),id:p.hull?.id,rig:p.hull?.rig||0,impact:p.lastImpact?.until>t?p.lastImpact:undefined}:undefined
+ // Separate WebSocket messages in a single write. Never memoize private inventory.
+ const inventory={deck,...privateState(p,groundAt(p,nearby(p))),boat,flow:flow(p.x,p.z)}
+ bytes=Buffer.concat([bytes,textFrame(serialize({private:inventory}))])
+ }
+ if(!sock.sendFrame(bytes,inventoryDue?2:1))continue
+ if(inventoryDue)p.privateAt=privatePeriod
  if(refresh&&p.patches)p.farSent=packet.far
  p.region=packet.region;p.sent=packet.near;p.previous=packet.state;p.zone=key;if(refresh)p.farAt=period
  }
- const privatePeriod=Math.floor((counter+tickHz/10*(id%5))/(tickHz/2))
- if(!p.space&&p.privateAt!==privatePeriod){
- const skipper=p.pilotId?players.get(p.pilotId):p
- const deck=skipper?.hull&&deckStatus(c,skipper,nearby(skipper))
- if(sock.send(JSON.stringify({private:{deck,...privateState(p,beachHeight(nearby(p),p.x,p.z)),boat:p.mode===1||p.mode===2?{kg:mass(p),id:p.hull?.id,rig:p.hull?.rig||0,impact:p.lastImpact?.until>t?p.lastImpact:undefined}:undefined,flow:flow(p.x,p.z)}})))p.privateAt=privatePeriod
- }
+
  }
 }
 
@@ -1276,7 +1318,7 @@ attachWebSocket(server,{maxPayload:12288,onConnection(sock,req){
  if((req.headers.origin!==(process.env.RIDGE_ORIGIN||'http://'+host+':'+port)&&!(host==='127.0.0.1'&&!process.env.RIDGE_ORIGIN&&req.headers.origin==='http://localhost:'+port))||players.size>=512){sock.close(1008);return}
  const p=resume(profileKey(req))
  const options=new URL(req.url,'http://x').searchParams
- p.short=options.get('patch')==='2';p.patches=options.has('patch');p.fastOrbit=options.has('orbit');p.compactOrbit=options.get('orbit')==='2';peers.set(p.id,sock)
+ p.roster=options.get('patch')==='3';p.short=p.roster||options.get('patch')==='2';p.patches=options.has('patch');p.fastOrbit=options.has('orbit');p.compactOrbit=options.get('orbit')==='2';peers.set(p.id,sock)
  sock.send(JSON.stringify({id:p.id,resumed:!!p.resumed,awake:p.awake,saved:!!p.profile,yaw:p.face,islands,resources,tech,recipes,rocks,personal,motionHz,orbitHz:60,controls:1,reach,prereq,stages,actions:list}))
  let n=0
  sock.on('message',(data,binary)=>{

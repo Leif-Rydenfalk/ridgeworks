@@ -1,5 +1,21 @@
 import assert from 'node:assert/strict'
 import {packFleet,isOrbitFrame,packOrbit,unpackOrbit,readControls,packControls,controlStream,withDistant,motionPatch,packMotion,unpackMotion} from '../rules/snapshot.mjs'
+import {WSConn,textFrame,binaryFrame} from '../ws.mjs'
+import {EventEmitter} from 'node:events'
+{
+ const writes=[]
+ const wire=Object.assign(new EventEmitter(),{setNoDelay(){},write(bytes){writes.push(bytes)}})
+ const socket=new WSConn(wire,{headers:{},socket:wire})
+ const movement=binaryFrame(Uint8Array.of(11,12)),inventory=textFrame('{"private":{}}')
+ assert.ok(socket.sendFrame(Buffer.concat([movement,inventory]),2))
+ assert.ok(socket.sendFrame(movement))
+ assert.equal(socket.msgsOut,3)
+ assert.equal(writes.length,2)
+ assert.equal(socket.bytesOut,2*movement.length+inventory.length)
+ assert.deepEqual(writes[0].subarray(movement.length),inventory)
+ assert.deepEqual(writes[1],movement)
+ console.log('PASS movement and private inventory maintain separate frame boundaries and counters')
+}
 for(let bits=0;bits<512;bits++){
  const keys=[...'wasdcuqeb'].filter((_,i)=>bits&(1<<i)).join('')
  const yaw=(bits-256)*.135
@@ -112,6 +128,48 @@ const empty=unpackMotion(withDistant(keyframe(nearSample),keyframe([])).buffer,c
 assert.equal(empty.people.length,16)
 console.log('PASS independent distant updates, roster overlap and empty sectors')
 
+// Independent near/far membership, reordered joins at the sector boundary,
+// sparse departures, skipped writes and renamed builders all share this path.
+{
+ let a=rows.slice(0,173),b=rows.slice(173)
+ let prior=unpackMotion(withDistant(keyframe(a),keyframe(b)).buffer)
+ let full=0,encoded=0
+ const roundTrip=(cur,old,tick)=>{
+ const label=JSON.stringify({t:tick,names:labels(cur)})
+ const patch=motionPatch(cur,old,tick,label,true,true)
+ assert.ok(patch)
+ encoded+=patch.length;full+=packMotion(cur,label).length
+ return patch
+ }
+ for(let tick=1;tick<=100;tick++){
+ const next=[],distant=[]
+ for(let i=0;i<rows.length;i++){
+ if((i+tick)%61===0)continue
+ const q=rows[i].slice()
+ q[3]+=tick*.017;q[5]-=tick*.019
+ if(i%3===0)q[13]=q[6]=tick*.002
+ if(i%13===0)q[1]='Captain '+tick
+ if(i%4===0)q[7]=tick%7
+ if(i%8===0)q[9]=tick*.4
+ if((i+tick*3)%512<173)next.push(q)
+ else distant.push(q)
+ }
+ const near=roundTrip(next,a,tick),far=roundTrip(distant,b,tick)
+ const actual=unpackMotion(withDistant(near,far).buffer,prior)
+ const expected=unpackMotion(withDistant(keyframe(next),keyframe(distant)).buffer)
+ assert.deepEqual(actual.people,expected.people)
+ assert.deepEqual(actual.names,expected.names)
+ assert.deepEqual(actual.distant.people,expected.distant.people)
+ if(tick%7!==0){a=next;b=distant;prior=actual}
+ }
+ assert.ok(encoded<full*.7)
+ const all=rows.slice(0,511)
+ const replaced=motionPatch([rows[511]],all,200,JSON.stringify({names}),true,true)
+ assert.deepEqual(unpackMotion(replaced.slice().buffer,receive(all,{names})).people,receive([rows[511]],{names}).people)
+ const gone=motionPatch([],all,201,'',true,true)
+ assert.equal(unpackMotion(gone.slice().buffer,receive(all,{names})).people.length,0)
+ console.log('PASS 512 builders crossing sectors, skipped deliveries and replacements ·',encoded,'bytes versus',full,'full')
+}
 import {motionBuffer} from '../rules/snapshot.mjs'
 for(const hz of [30,60,120]){
  const history=motionBuffer(hz)

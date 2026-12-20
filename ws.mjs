@@ -88,11 +88,11 @@ export class WSConn extends EventEmitter {
     this.socket.write(Buffer.concat([head, payload]));
     this.bytesOut += head.length + n;
   }
-  sendFrame(bytes) {
+  sendFrame(bytes, messageCount = 1) {
     if (!this.open || this.socket.destroyed) return false;
     this.socket.write(bytes);
     this.bytesOut += bytes.length;
-    this.msgsOut++;
+    this.msgsOut += messageCount;
     return true;
   }
   send(data) {
