@@ -5,12 +5,12 @@ import {EventEmitter} from 'node:events'
 {
  const socket={readyState:1,send:bytes=>acks.push(bytes[0]|bytes[1]<<8)},acks=[]
  const receive=snapshotReceipt(socket)
- for(let i=0;i<65540;i++)receive()
- assert.equal(acks.length,16385)
- assert.deepEqual(acks.slice(-3),[65532,0,4])
+ for(let i=0;i<65544;i++)receive()
+ assert.equal(acks.length,8193)
+ assert.deepEqual(acks.slice(-3),[65528,0,8])
  socket.readyState=3
- for(let i=0;i<4;i++)receive()
- assert.equal(acks.length,16385)
+ for(let i=0;i<8;i++)receive()
+ assert.equal(acks.length,8193)
  console.log('PASS cumulative browser receipts wrap and stop on close')
 }
 {

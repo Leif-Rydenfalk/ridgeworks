@@ -153,18 +153,18 @@ try{
  if(!process.env.RIDGE_UNPACED){
  await start('islands','slow-reader')
  const slow=await connect(false,false,undefined,'4',true),fast=await connect(true)
- await until(()=>slow.received>=8&&fast.snap?.people,'browser credit fills')
+ await until(()=>slow.received>=16&&fast.snap?.people,'browser credit fills')
  const before=fast.frames,stale=slow.snap.t
  slow.ws.send(Uint8Array.of(99,0))
  await until(()=>fast.frames>=before+12,'legacy player advances while peer stalled')
- assert.equal(slow.received,8)
+ assert.equal(slow.received,16)
  assert.ok(slow.compressed>0&&slow.receipt&&!fast.receipt)
  fast.send('wake')
  slow.hold=false
- for(let i=0;i<8;i++)slow.receipt()
- await until(()=>slow.received>=20&&slow.snap.t>stale&&slow.snap.people.some(r=>r[0]===fast.id&&r[10]),'fresh delta after backpressure')
+ for(let i=0;i<16;i++)slow.receipt()
+ await until(()=>slow.received>=36&&slow.snap.t>stale&&slow.snap.people.some(r=>r[0]===fast.id&&r[10]),'fresh delta after backpressure')
  assert.ok(slow.inventory>=1)
- console.log('PASS paused browser bounded to eight snapshots, invalid credit ignored, independent legacy peer and delta recovery')
+ console.log('PASS paused browser bounded to sixteen snapshots, invalid credit ignored, independent legacy peer and delta recovery')
  await stop()
  }
  {

@@ -290,7 +290,7 @@ Run `RIDGE_CLIENT_THREADS=4 RIDGE_TEST_PLAYERS=256 RIDGE_STEPS=150 RIDGE_INPUT_H
 
 For a crowded classroom Wi-Fi network, start the shared campaign with `RIDGE_CLASSROOM=1 RIDGE_BIND=lan npm run shared`. Physics still runs at 120 Hz. Clients exchange positions at 30 Hz. Leave out RIDGE_CLASSROOM for 60 Hz. Orbit clients that request version 4 can receive compressed fleet and sector frames. Flight controls use 45 bytes while piloting and 17 during EVA on compatible hosts. Prior clients still use JSON controls and uncompressed frames.
 
-Updated shared clients acknowledge every four binary snapshots. Each connection can have up to eight outstanding snapshots, with the last two slots reserved for world updates. A stalled browser pauses its own stream. On recovery it receives changes from its last delivered state. The game keeps simulating while it waits. Large shore frames use the same compression as orbital frames. Single-player and older clients keep their existing delivery mode.
+Updated shared clients acknowledge every eight binary snapshots. Each connection can have up to sixteen outstanding snapshots, with the last two slots reserved for world updates. A stalled browser pauses its own stream. On recovery it receives changes from its last delivered state. The game keeps simulating while it waits. Large shore frames use the same compression as orbital frames. Single-player and older clients keep their existing delivery mode.
 
 Compare `npm run test:network -- --classroom --crowd128 --unpaced` and `npm run test:network -- --classroom --crowd128` on the same host to measure the previous and current streams with 64 pilots and 64 players on shore. These are loopback tests. Wi-Fi needs a separate client machine.
 

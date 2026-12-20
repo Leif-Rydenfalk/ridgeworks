@@ -985,6 +985,7 @@ function actorSample(region){
 let orbitBase
 // Deflate once per shared sector or crew. Never reuse a dictionary between
 // messages. Small frames keep their original tags.
+function shoreFrame(bytes){return bytes.length>=768?orbitFrame(bytes):binaryFrame(bytes)}
 function orbitFrame(bytes){
  if(bytes.length>=192){
  const data=deflateRawSync(bytes,{level:2})
@@ -1003,7 +1004,7 @@ function orbitMotion(){
  const groups=new Map()
  for(const [id,sock] of peers){
  const p=players.get(id)
- if(!p?.space||!p.fastOrbit||!p.orbitReady||sock.flow?.pending>=6||sock.bufferedAmount>64000)continue
+ if(!p?.space||!p.fastOrbit||!p.orbitReady||sock.flow?.pending>=14||sock.bufferedAmount>64000)continue
  const x=Math.round(p.x/240)*240,y=Math.round(p.y/240)*240,z=Math.round(p.z/240)*240
  const key=x+','+y+','+z
  let sector=groups.get(key)
@@ -1065,7 +1066,7 @@ function motionOnly(){
  for(const q of players.values())if(!q.space)current.set(q.id,landRow(q))
  for(const [id,sock] of peers){
  const p=players.get(id)
- if(p.space||!p.sent||sock.flow?.pending>=6||sock.bufferedAmount>64000)continue
+ if(p.space||!p.sent||sock.flow?.pending>=14||sock.bufferedAmount>64000)continue
  // Only players who received the same rows can share a relative update.
  let packet=cache.get(p.sent)
  if(!packet){
@@ -1079,7 +1080,7 @@ function motionOnly(){
  packet={rows,details,actors}
  cache.set(p.sent,packet)}
  const kind=(sock.flow?'paced-':'')+(p.sparse?'sparse':p.roster?'roster':p.short?'short':p.patches?'patch':'full')
- packet[kind]??=(sock.flow?orbitFrame:binaryFrame)((p.patches&&motionPatch(packet.rows,p.sent,t,packet.details,p.short,p.roster,p.sparse))||packMotion(packet.rows,JSON.stringify({t,...packet.actors,names:p.sparse?Object.fromEntries(packet.rows.map(r=>[r[0],r[1]])):undefined})))
+ packet[kind]??=(sock.flow?shoreFrame:binaryFrame)((p.patches&&motionPatch(packet.rows,p.sent,t,packet.details,p.short,p.roster,p.sparse))||packMotion(packet.rows,JSON.stringify({t,...packet.actors,names:p.sparse?Object.fromEntries(packet.rows.map(r=>[r[0],r[1]])):undefined})))
  if(snapshot(sock,packet[kind]))p.sent=packet.rows
  }}
 function landRow(x){
@@ -1191,7 +1192,7 @@ function broadcast(){
  const surface=pilots.length?sitesOnPlanets.map(r=>[r.left,r.owner,r.bin]):[]
  const yardViews=yards.map((y,i)=>({schedule:schedules[i],freight:orders[i],belt:belt[i],haulers:y.ships.filter(s=>s.role==='cargo').map(s=>[s.id,s.pending??s.node,s.load]),operations:operations[i],iron:crews[i].stock[1],steel:crews[i].mill.steel,cpu:crews[i].parts.CPU,delivered:y.delivered,lost:y.lost,replace:y.replace,count:y.ships.length}))
  for(let [id,sock] of peers){
- if(sock.flow?.pending>=8||sock.bufferedAmount>128000)continue
+ if(sock.flow?.pending>=16||sock.bufferedAmount>128000)continue
  const p=players.get(id),c=crews[p.crew]
  const ix=Math.floor(p.x/55),iz=Math.floor(p.z/55)
  const key=p.space?'orbit'+p.crew:((ix+16)*32+iz+16)*crews.length+p.crew
@@ -1304,7 +1305,7 @@ function broadcast(){
  distantFrames.set(prior,patch||packet.farFull)}
  distant=distantFrames.get(p.farSent)
  }
- if(!item.frames.has(distant))item.frames.set(distant,(sock.flow?orbitFrame:binaryFrame)(distant?withDistant(item.movement,distant):item.movement))
+ if(!item.frames.has(distant))item.frames.set(distant,(sock.flow?shoreFrame:binaryFrame)(distant?withDistant(item.movement,distant):item.movement))
  let bytes=item.frames.get(distant)
  const privatePeriod=Math.floor((counter+tickHz/10*(id%5))/(tickHz/2))
  // Deliver seat instruments with the first frame after boarding or

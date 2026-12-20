@@ -58,14 +58,14 @@ const stride=26, writer=new TextEncoder(),reader=new TextDecoder()
 // Orbit uses centimetres and a signed quaternion. Non-pilot rows keep
 // their variable-length construction, targeting and beam fields in the tail.
 const orbitTag=0x6001,fleetTag=0x6002,deltaTag=0x6003,orbitStride=28
-// Ordered WebSocket messages let us acknowledge four decoded snapshots at
+// Ordered WebSocket messages let us acknowledge eight decoded snapshots at
 // a time. Only binary server messages consume credit, including the shore
 // frames a pilot may receive while switching realms.
 export function snapshotReceipt(socket){
  let sequence=0
  return ()=>{
  sequence=(sequence+1)&65535
- if(!(sequence&3)&&socket.readyState===1)socket.send(Uint8Array.of(sequence,sequence>>8))
+ if(!(sequence&7)&&socket.readyState===1)socket.send(Uint8Array.of(sequence,sequence>>8))
  }
 }
 export function expandFleet(buffer,inflate){
