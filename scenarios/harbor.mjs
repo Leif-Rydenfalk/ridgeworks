@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
-import {payloadKg,sinkage,driftYaw,harborContacts,deckHeight,landing,cutsPier} from '../rules/harbor.mjs'
-import {helm} from '../rules/maritime.mjs'
+import {homeRaft} from '../rules/trade.mjs'
+import {readMeter} from '../rules/production.mjs'
+import {integrate} from '../rules/motion.mjs'
+import {cargoRoll,payloadKg,sinkage,driftYaw,harborContacts,deckHeight,landing,cutsPier} from '../rules/harbor.mjs'
+import {helm,handleDeck,deckStatus} from '../rules/maritime.mjs'
 import {embark,passHelm,park,board,trackHull,launchHull} from '../rules/vehicles.mjs'
 import {freight} from '../rules/maritime.mjs'
 const sea={x:0,z:80,radius:20},deep=()=>-5
@@ -29,6 +32,46 @@ function pilot(id,type,x,z,r=0){
  assert.equal(mate.vz,2)
  assert.equal(payloadKg(raft),0)
 }
+{
+ const p=pilot(8,1,0,0),b=p.hull
+ p.crew=0;b.id=7
+ const island={id:8,x:0,z:21,radius:17,ore:20,tier:1,owner:0}
+ const c={id:0,stock:[0,0,0,0,0],hulls:[b,{type:6,island:8}],routes:[{target:8,reserve:2,load:0}],wharves:{8:4}}
+ const order=(task,side,revision=b.deckRevision||0)=>handleDeck(c,p,island,{task,side,revision,id:7,island:island.id})
+ assert.ok(order('load',0))
+ p.kit.anchor=true
+ p.z=-30;assert.ok(order('load',0));p.z=0
+ island.owner=1;assert.ok(order('load',0));island.owner=0
+ assert.equal(order('load',0),undefined)
+ assert.ok(order('load',0,0))
+ assert.equal(order('load',0),undefined)
+ assert.ok(order('load',0))
+ assert.equal(c.wharves[8],2);assert.equal(island.ore,20)
+ assert.equal(readMeter(c,'aboard'),2)
+ assert.ok(!order('shift',1));assert.equal(cargoRoll(b),0)
+ Object.assign(island,{id:24,tier:2,ore:9})
+ for(let i=0;i<3;i++)assert.ok(!order('load',1))
+ assert.ok(order('load',1));assert.equal(island.ore,6)
+ assert.equal(payloadKg(b),120)
+ assert.ok(cargoRoll(b)<0)
+ for(let i=0;i<300;i++)integrate(p,1/120,0,-20,0)
+ const tilted=p.roll
+ assert.ok(!order('shift',0))
+ for(let i=0;i<300;i++)integrate(p,1/120,0,-20,0)
+ assert.ok(p.roll>tilted+.07)
+ assert.ok(order('unload'))
+ const saved=JSON.parse(JSON.stringify(b))
+ assert.deepEqual(saved.bays,[[1,2],[1,2,2]])
+ b.driver=0
+ assert.equal(homeRaft(c,island),undefined)
+ b.driver=p.id
+ island.id=0
+ assert.equal(deckStatus(c,p,island).home,true)
+ assert.ok(!order('unload'))
+ assert.ok(order('unload'))
+ assert.deepEqual(c.stock,[0,2,3,0,0]);assert.equal(payloadKg(b),0)
+ console.log('PASS wharf reserve, mixed crates, stale load, rack limit, heel, trim and single payout')
+}
 function tick(ps,parked=[],built=[],land=sea,height=deep){
  const crews=[{built:[],hulls:ps.map(p=>p.hull)},{built,hulls:parked}]
  for(const p of ps)trackHull(p)
@@ -45,7 +88,7 @@ function tick(ps,parked=[],built=[],land=sea,height=deep){
  console.log('PASS unequal-mass hull impulse, tangential speed, no repeated bounce')
 }
 {
- for(const payload of [{load:8},{ferry:{aboard:true,mass:192}}]){
+ for(const payload of [{load:8},{bays:[[1,1,3,2],[4,2,2,4]]},{ferry:{aboard:true,mass:192}}]){
  const p=pilot(1,2,0,0)
  const carrier={id:-1,type:1,x:2.4,z:0,r:0,vx:0,vz:0,...payload}
  p.vx=8

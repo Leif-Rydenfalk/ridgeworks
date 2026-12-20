@@ -9,7 +9,7 @@ const host=fork(resolve('host.mjs'),[],{cwd:dir,env:{...process.env,RIDGE_SCENAR
 async function main(){
  const [{port}]=await once(host,'message')
  const browser=await chromium.launch({executablePath:process.env.CHROME||'/usr/bin/google-chrome',args:['--enable-unsafe-swiftshader']})
- const page=await browser.newPage({deviceScaleFactor:process.env.RIDGE_PATROL||process.env.RIDGE_SAMPLE||process.env.RIDGE_SORTIE ? .48 : process.env.RIDGE_CHASSIS||process.env.RIDGE_BELT||process.env.RIDGE_FREIGHT ? .55 : process.env.RIDGE_LINES||process.env.RIDGE_STOCK||process.env.RIDGE_TRADE||process.env.RIDGE_PASSENGER||process.env.RIDGE_RIG||process.env.RIDGE_HELM ? .6 : 1,viewport:{width:1152,height:720}})
+ const page=await browser.newPage({deviceScaleFactor:process.env.RIDGE_PATROL||process.env.RIDGE_SAMPLE||process.env.RIDGE_SORTIE ? .48 : process.env.RIDGE_CHASSIS||process.env.RIDGE_BELT||process.env.RIDGE_FREIGHT ? .55 : process.env.RIDGE_LINES||process.env.RIDGE_STOCK||process.env.RIDGE_TRADE||process.env.RIDGE_PASSENGER||process.env.RIDGE_RIG||process.env.RIDGE_DECK||process.env.RIDGE_HELM ? .6 : 1,viewport:{width:1152,height:720}})
  const errors=[]
  page.on('pageerror',e=>{console.error(e);errors.push(e.message)})
  const shot=name=>page.screenshot({path:join(dir,name+'.jpg'),quality:80})
@@ -200,6 +200,35 @@ async function main(){
  await page.locator('#lineStatus').filter({hasText:'No rule installed'}).waitFor()
  assert.deepEqual(errors,[])
  console.log('PASS browser factory preview, furnace hold, retained rule, latch and removal')
+ return
+ }
+ if(process.env.RIDGE_DECK){
+ page.setDefaultTimeout(90000)
+ await page.goto('http://127.0.0.1:'+port)
+ const button=name=>page.getByRole('button',{name,exact:true})
+ const deck=async()=>{await page.locator('nav button').filter({hasText:'Cargo'}).click();await page.locator('#manifest b').waitFor()}
+ const anchored=()=>page.locator('#bearing').filter({hasText:'ANCHORED'}).waitFor()
+ const weight=kg=>page.locator('#manifest b').filter({hasText:kg+' kg'}).waitFor()
+ await page.locator('#info').filter({hasText:'Board Motorboat'}).waitFor()
+ await press('f');await deck()
+ await button('iron #8').click()
+ await anchored();await deck()
+ const portLoad=page.locator('#manifest article').first().getByRole('button',{name:'Load iron'})
+ for(let n=1;n<=4;n++){await portLoad.click();await weight(n*24)}
+ await shot('port')
+ await button('Shift right →').click()
+ await page.locator('#manifest article').last().filter({hasText:'Starboard · 24 kg'}).waitFor()
+ await button('Shift right →').click()
+ await page.locator('#manifest b').filter({hasText:'Level'}).waitFor()
+ await shot('balanced')
+ await page.locator('#manifest button').filter({hasText:/^Home$/}).click()
+ await page.locator('#bearing').filter({hasText:'AUTO'}).waitFor()
+ await anchored();await press('u')
+ await button('Unload to stockpile').click()
+ await page.locator('#manifest b').filter({hasText:'0 / 8 crates'}).waitFor()
+ await shot('delivered')
+ assert.deepEqual(errors,[])
+ console.log('PASS browser motorboat loads at iron island, trims deck and delivers to home')
  return
  }
  if(process.env.RIDGE_RIG){

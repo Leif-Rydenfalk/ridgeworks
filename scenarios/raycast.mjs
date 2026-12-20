@@ -33,6 +33,13 @@ for(let j=0;j<threads;j++){
 console.log('PASS 48 visible trade wind ribbons follow sailing lanes')
 assert.equal(templates.length,40)
 const raft=templates[1].clone()
+showDeck(raft,[[1,2],[3,4]],false)
+assert.equal(raft.deckCrates.children.length,4)
+assert.ok(raft.deckCrates.children[0].position.x<0)
+assert.ok(raft.deckCrates.children[2].position.x>0)
+showDeck(raft,undefined,false)
+assert.equal(raft.deckCrates.children.length,0)
+console.log('PASS port and starboard crate positions and empty deck')
 for(let mask=0;mask<=7;mask++)for(let raised of [true,false]){
  showRig(raft,mask,raised)
  for(const [name,visible] of [['main',raised],['wing',raised&&!!(mask&1)],['keel',!!(mask&2)],['rudder',!!(mask&4)]]){

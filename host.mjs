@@ -5,8 +5,8 @@ import {stages,fabricate,steelCost,projectPlan} from './rules/chips.mjs'
 import {packFleet,packOrbit,readControls,cruiseLimit,packMotion,motionPatch,withDistant} from './rules/snapshot.mjs'
 import {makePatrols,advancePatrols,patrolHit,reroute,contacts,freshYard,describe,commission,advanceYards,aimTarget} from './rules/orbital.mjs'
 import {tradeOrder,tradeView} from './rules/trade.mjs'
-import {flow,sailing,order,labor,installCrane,supplyProject,stopProject,charter,freight,helm,berth,shipment,restock} from './rules/maritime.mjs'
-import {cutsPier,deckHeight,landing,harborContacts,payloadKg,sinkage,driftYaw,mass,refit,rudderGain} from './rules/harbor.mjs'
+import {deckStatus,handleDeck,flow,sailing,order,labor,installCrane,supplyProject,stopProject,charter,freight,helm,berth,shipment,restock} from './rules/maritime.mjs'
+import {carried,cutsPier,deckHeight,landing,harborContacts,payloadKg,sinkage,driftYaw,mass,refit,rudderGain} from './rules/harbor.mjs'
 import {parking,bookFerry,recall} from './rules/ferry.mjs'
 import {reaperPlan,cutDeposit,haul,setHauling,loadRover,unloadRover,trailPlan,roverSpec,roverObstacles,driveRover,depot,loadSize} from './rules/rover.mjs'
 import {hullTypes,reach,launchHull,board,trackHull,park,embark,detach,followPilot,passHelm} from './rules/vehicles.mjs'
@@ -227,6 +227,16 @@ function act(p,m){
  if(Number.isFinite(m.yaw))p.face=m.yaw%(Math.PI*2)
  p.keys=typeof m.keys==='string'?m.keys.slice(0,14):'';p.last=t;return}
  let c=crews[p.crew],a=nearby(p),near=distance(a,p)<a.radius+4&&p.y<6,arg=Number.isInteger(m.n)?m.n:-1
+ if(m.op==='deck'){
+ const driver=p.pilotId?players.get(p.pilotId):p
+ if(!driver||driver!==p&&driver.hull?.passenger!==p.id)return
+ const notice=handleDeck(c,driver,nearby(driver),m)
+ if(notice)return tell(p,notice)
+ driver.privateAt=undefined
+ const mate=players.get(driver.hull.passenger)
+ if(mate)mate.privateAt=undefined
+ return
+ }
  if(m.op==='refit'){
  const notice=refit(p,c,m.id,m.before,arg)
  p.privateAt=undefined
@@ -627,6 +637,11 @@ function step(dt){
  let trim=p.kit.sail?(p.mode===1&&f?0:.35):.04
  p.vx+=(sea.cx+sea.wx*trim)*gain;p.vz+=(sea.cz+sea.wz*trim)*gain}
  if(p.mode===1)speed/=1+payloadKg(p.hull)/520
+ if(p.hull?.bays){
+ const kg=carried(p.hull)*24
+ gain/=1+kg/(mass(p)-kg-(p.hull.passenger?65:0))
+ if(p.mode===2)speed/=1+kg/1520
+ }
  if(p.hull?.passenger){
  gain/=1+65/(mass(p)-65)
  if(p.mode===2)speed/=1+65/1520
@@ -887,11 +902,12 @@ function broadcast(){
  return {id:s.id,node:s.node,state,load:s.load,capacity:s.plan.capacity,left:r.left}
  })
  }))
+ const decksInUse=land.filter(p=>p.hull?.bays).map(p=>[p.id,p.hull.bays])
  const rigs=land.filter(p=>p.mode===1).map(p=>[p.id,p.hull?.rig||0,!!p.kit.sail])
  const seats=crews.map(()=>[])
  for(const p of land)if(p.hull?.id>0&&(p.mode===1||p.mode===2))
  seats[p.crew].push({pilot:p.id,navigator:p.hull.passenger,suggestion:p.suggestion})
- const crewView=crews.map(({hands,routes,hulls,exchange,...c})=>({...c,seats:seats[c.id],trade:tradeView(crews[c.id],crews,islands),belt:belt[c.id],operations:operations[c.id],owned:islands.filter(a=>a.owner===c.id&&a.tier).map(a=>a.id),routes:routes.map(w=>({target:w.target,targetStock:w.targetStock,reserve:w.reserve,revision:w.revision,load:w.load,off:w.off,deliveries:w.deliveries,ferry:w.ferry,batch:w.batch||8,crane:w.crane&&{swing:w.crane.swing,lift:w.crane.lift,capacity:w.crane.capacity,hook:w.crane.hook,cycles:w.crane.cycles},lastRun:w.lastRun,state:shipment(w),kg:payloadKg(w)}))}))
+ const crewView=crews.map(({hands,routes,hulls,exchange,...c})=>({...c,manualOre:hulls.reduce((s,b)=>s+carried(b),0),seats:seats[c.id],trade:tradeView(crews[c.id],crews,islands),belt:belt[c.id],operations:operations[c.id],owned:islands.filter(a=>a.owner===c.id&&a.tier).map(a=>a.id),routes:routes.map(w=>({target:w.target,targetStock:w.targetStock,reserve:w.reserve,revision:w.revision,load:w.load,off:w.off,deliveries:w.deliveries,ferry:w.ferry,batch:w.batch||8,crane:w.crane&&{swing:w.crane.swing,lift:w.crane.lift,capacity:w.crane.capacity,hook:w.crane.hook,cycles:w.crane.cycles},lastRun:w.lastRun,state:shipment(w),kg:payloadKg(w)}))}))
  const serialize=JSON.stringify
  const crewText=crewView.map(v=>serialize(v)),memberText=rosters.map(v=>serialize(v))
  const ranks=serialize(ranking),decks=serialize(deckPlans)
@@ -932,7 +948,7 @@ function broadcast(){
  else if(d<255**2)far.push(row)
  }
  const shared={
- names:serialize(names),rigs:serialize(rigs.filter(([id])=>distance(players.get(id),region)<255)),
+ names:serialize(names),racks:serialize(decksInUse.filter(([id])=>distance(players.get(id),region)<255)),rigs:serialize(rigs.filter(([id])=>distance(players.get(id),region)<255)),
  rovers:serialize(rovers.filter(b=>players.has(b.driver)&&distance(region,players.get(b.driver))<300)),
  cranes:serialize(cranes.filter(q=>distance(region,q)<200)),
  sites:serialize(sites.filter(q=>distance(region,q)<180)),
@@ -998,7 +1014,9 @@ function broadcast(){
  }
  const privatePeriod=Math.floor((counter+tickHz/10*(id%5))/(tickHz/2))
  if(!p.space&&p.privateAt!==privatePeriod){
- if(sock.send(JSON.stringify({private:{...privateState(p,beachHeight(nearby(p),p.x,p.z)),boat:p.mode===1||p.mode===2?{kg:mass(p),id:p.hull?.id,rig:p.hull?.rig||0,impact:p.lastImpact?.until>t?p.lastImpact:undefined}:undefined,flow:flow(p.x,p.z)}})))p.privateAt=privatePeriod
+ const skipper=p.pilotId?players.get(p.pilotId):p
+ const deck=skipper?.hull&&deckStatus(c,skipper,nearby(skipper))
+ if(sock.send(JSON.stringify({private:{deck,...privateState(p,beachHeight(nearby(p),p.x,p.z)),boat:p.mode===1||p.mode===2?{kg:mass(p),id:p.hull?.id,rig:p.hull?.rig||0,impact:p.lastImpact?.until>t?p.lastImpact:undefined}:undefined,flow:flow(p.x,p.z)}})))p.privateAt=privatePeriod
  }
  }
 }
@@ -1043,6 +1061,17 @@ if(process.argv.includes('--test')){
  check(distance(p,mooring)<2.2,'reached offshore waypoint within arrival tolerance')
  const arrival=distance(p,islands[8])-islands[8].radius
  check(p.kit.anchor&&!p.kit.autopilot&&arrival>0&&arrival<6,'ore waypoint anchors off the correct island')
+ const carriedHome=p.hull
+ const take={op:'deck',task:'load',id:p.hull.id,island:8,side:1,revision:0}
+ const ore=islands[8].ore
+ act(p,take);act(p,take)
+ check(ore===islands[8].ore+1&&mass(p)===784,'load once at the anchored motorboat')
+ act(p,{op:'destination',n:0});act(p,{op:'action',action:'autopilot'})
+ for(let i=0;i<1800&&p.kit.autopilot;i++)step(1/60)
+ const ironBefore=c.stock[1]
+ const unload={...take,task:'unload',island:0,revision:1}
+ act(p,unload);act(p,unload)
+ check(p.kit.anchor&&!carriedHome.bays&&c.stock[1]===ironBefore+1,'return across open water and deliver once')
  act(p,{op:'vehicle'})
  act(p,{op:'vehicle',n:4});check(!p.mode,'no remote plane')
  const plane=c.hulls.find(b=>b.type===4)

@@ -4,11 +4,11 @@ export function openTrade(c,o){
  return !!o&&o!==c&&c.treaties.includes(o.id)&&o.treaties.includes(c.id)&&!c.gov.embargo[o.id]&&!o.gov.embargo[c.id]
 }
 export function homeRaft(c,home){
- return c.hulls?.find(b=>b.type===1&&!b.driver&&!b.merchant&&Math.hypot(b.x-home.x,b.z-home.z)<=home.radius+16)
+ return c.hulls?.find(b=>b.type===1&&!b.bays?.some(side=>side.length)&&!b.driver&&!b.merchant&&Math.hypot(b.x-home.x,b.z-home.z)<=home.radius+16)
 }
 function depart(c,o,islands,t){
  const d=c.exchange,home=islands[c.id],dest=islands[o.id],w=homeRaft(c,home)
- if(!w)return 'Park a sailing raft near the home beach'
+ if(!w)return 'Park an empty sailing raft near the home beach'
  if(c.stock[d.give]<d.send)return 'Waiting for exports'
  if(o.stock[d.want]<d.take)return 'Waiting for payment'
  const distance=Math.hypot(home.x-dest.x,home.z-dest.z)
@@ -43,7 +43,7 @@ export function offerTrade(c,o,m,islands,t,proposer){
  if(c.exchange&&!c.exchange.closed)return 'Finish or withdraw the current offer first'
  if(![m.give,m.want].every(n=>Number.isInteger(n)&&n>=0&&n<5)||m.give===m.want||
  ![m.send,m.take].every(n=>Number.isInteger(n)&&n>=1&&n<=8)||![1,3,5].includes(m.trips))return 'Choose two different goods and 1–8 units'
- if(!homeRaft(c,islands[c.id]))return 'Build a raft and park it at home'
+ if(!homeRaft(c,islands[c.id]))return 'Park an empty sailing raft at home'
  if(c.stock[m.give]<m.send)return 'Gather the first shipment before offering'
  if(o.woodCamp&&(m.want!==0||m.give===0||m.send*3<m.take*2))return 'Tide offers up to three wood per two ore'
  c.exchange={id:(c.exchange?.id||0)+1,from:c.id,to:o.id,proposer,give:m.give,want:m.want,send:m.send,take:m.take,trips:m.trips,done:0,phase:'offered',since:t}

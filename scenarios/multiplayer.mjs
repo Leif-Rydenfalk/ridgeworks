@@ -81,7 +81,7 @@ async function connect(legacy=!!process.env.RIDGE_LEGACY,fastOrbit=false,cookie)
  assert.equal(d.yard.delivered,40+c.team%8)
  }
  }
- if(d.private){c.inventory=(c.inventory||0)+1;c.kit=d.private.kit}
+ if(d.private){c.inventory=(c.inventory||0)+1;c.kit=d.private.kit;c.deck=d.private.deck}
  if(Number.isInteger(d.route))c.route=d.route
  if(d.correct)c.correction=d.correct
  if(Number.isInteger(d.payload)){c.load=d.payload;c.manifest=d.manifest}
@@ -109,6 +109,32 @@ async function connect(legacy=!!process.env.RIDGE_LEGACY,fastOrbit=false,cookie)
 }
 try{
  if(!parentPort&&!formation&&!process.argv.includes('--load')){
+ {
+ await start('midgame','manifest')
+ const helm=await connect(),loader=await connect(),bystander=await connect()
+ helm.send('vehicle',{n:2})
+ await until(()=>helm.deck,'cargo enabled')
+ loader.send('ride',{n:helm.id})
+ await until(()=>loader.deck,'passenger manifest')
+ helm.send('destination',{n:8});helm.send('action',{action:'autopilot'})
+ await until(()=>loader.deck?.anchored&&loader.deck.port,'iron berth')
+ const msg={id:loader.deck.id,revision:0,island:8,task:'load',side:0}
+ bystander.send('deck',msg)
+ await pause(260);assert.equal(helm.snap.crew.manualOre,0)
+ loader.send('deck',msg);helm.send('deck',msg)
+ await until(()=>helm.deck?.kg===24&&loader.deck?.kg===24&&bystander.snap.crew.manualOre===1,'single shared crate')
+ assert.deepEqual(bystander.snap.racks.find(q=>q[0]===helm.id)[1],[[1],[]])
+ helm.ws.close()
+ await until(()=>loader.snap.crew.seats.some(q=>q.pilot===loader.id),'new cargo skipper')
+ loader.send('deck',{...msg,revision:1,side:1,task:'shift'})
+ await until(()=>loader.deck?.revision===2,'cargo handed over')
+ await stop();await start('midgame','manifest')
+ const next=await connect()
+ await until(()=>next.snap?.parked.some(b=>b.type===2&&b.deckRevision===2),'parked cargo restart')
+ assert.deepEqual(next.snap.parked.find(b=>b.type===2).bays,[[],[1]])
+ console.log('PASS pilot and navigator share one load, reject bystander and retain shifted crate on restart')
+ await stop()
+ }
  {
  await start('midgame','refit')
  const rigger=await connect(),observer=await connect()

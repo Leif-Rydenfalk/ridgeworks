@@ -1,5 +1,6 @@
 import {evaluateGate} from './rover.mjs'
 import {fabricate,stages} from './chips.mjs'
+import {carried} from './harbor.mjs'
 import {order,output} from './maritime.mjs'
 // One controller per machine type across a crew's islands. Read the same
 // inventory that the next batch can spend, after any earlier station ran.
@@ -11,7 +12,7 @@ export function readMeter(c,key){
  if(i>=0)return c.stock[i]
  if(key==='food'||key==='robots')return c[key]
  if(key==='ashore')return Object.values(c.wharves||{}).reduce((n,q)=>n+q,0)
- if(key==='aboard'||key==='on hook')return (c.routes||[]).reduce((n,w)=>n+(key==='aboard'?w.load:w.crane?.hook||0),0)
+ if(key==='aboard'||key==='on hook')return (c.routes||[]).reduce((n,w)=>n+(key==='aboard'?w.load:w.crane?.hook||0),key==='aboard'?(c.manualOre??c.hulls?.reduce((s,b)=>s+carried(b),0)??0):0)
  return c.mill[key]??c.parts[key]??0
 }
 export function sampleRule(c,rule){

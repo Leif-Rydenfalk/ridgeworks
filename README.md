@@ -50,6 +50,14 @@ A sailing raft or motorboat seats two people from the same tribe. Press F to pil
 
 The navigator can fish with Q and suggest an island by pressing T and clicking the chart. The pilot presses K to mark the suggestion and P to engage autopilot. Both players can look around independently and use V to change views. Slow below 3 m/s and press F to step out. When the pilot steps out or disconnects, the navigator takes the helm. Working cargo and trade rafts have no passenger seat.
 
+### Carry ore by hand
+
+Board a sailing raft or motorboat and choose **U · Cargo**. Select a claimed ore island to sail there. For the first trip in Midgame, choose iron #8. The boat anchors near the shore. Inside 10 m, use **Load iron** on either side. Each rack holds four 24 kg crates. Load from wharf stock above the reserve first. If a rover is stationed here, wait for it to restock the wharf. Otherwise you can collect loose ore.
+
+Try filling port first. Watch the hull lean, then shift two crates to starboard. You can mix ores by sailing to a second island. A navigator can handle crates while anchored and suggest the next stop. Only the pilot steers. Choose **Home** and **Unload to stockpile** to release the cargo for crafting.
+
+A parked boat keeps its crates across restarts. Unload before using a raft for trade. Factory sensors count ore on parked and crewed boats. Automatic routes count crewed loads toward replenishment targets and resume shipping when a loaded boat is parked.
+
 ### Raft workshop
 
 Use **Vehicles → Sailing raft** to walk to a free raft. Once aboard, open **Raft workshop** and drop anchor. Fit any combination of three parts from the tribe's wood stock. Salvaging returns the timber. Press Esc and J to weigh anchor. Use V to see the rig.

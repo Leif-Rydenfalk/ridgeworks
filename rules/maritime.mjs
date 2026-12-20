@@ -1,7 +1,7 @@
 import {advanceTrade,arriveTrade} from './trade.mjs'
 import {cranePlan,craneSpec} from './rover.mjs'
 import {homebound,transferAtPort,recall} from './ferry.mjs'
-import {cutsPier,payloadKg,rudderGain,driftYaw} from './harbor.mjs'
+import {carried,cargoRoll,cutsPier,payloadKg,rudderGain,driftYaw} from './harbor.mjs'
 import {hullTypes,launchHull} from './vehicles.mjs'
 // Fixed trade-wind corridors. Wind varies across longitude, deep current across latitude.
 export function flow(x,z){
@@ -270,10 +270,54 @@ export function restock(c,w,a,p,m){
  if(![m.target,m.reserve].every(x=>Number.isInteger(x)&&x>=0&&x<=9999))return 'Enter whole quantities from 0 to 9999'
  w.targetStock=m.target;w.reserve=m.reserve;w.revision=m.revision+1
 }
+// Two physical racks, with the last crate on each side accessible first.
+// The caller resolves the pilot from the current crew, never from client coordinates.
+export function deckStatus(c,p,a){
+ const b=p?.hull
+ if(!b||b.id<1||b.driver!==p.id||![1,2].includes(b.type)||b.merchant||p.crew!==c.id)return
+ const gap=Math.hypot(a.x-p.x,a.z-p.z)-a.radius
+ const home=a.id===c.id&&gap<=10,port=a.owner===c.id&&a.tier>0&&gap<=10
+ const route=port&&c.routes.find(w=>w.target===a.id)
+ const reserve=route?.reserve||0
+ const stored=port?Math.max(0,(c.wharves?.[a.id]||0)-reserve):0
+ const staffed=port&&c.hulls.some(h=>h.type===6&&!h.atSea&&h.island===a.id)
+ const loose=port&&!staffed?a.ore:0
+ return {id:b.id,revision:b.deckRevision||0,bays:b.bays||[[],[]],anchored:!!p.kit.anchor,
+ home,port,island:a.id,tier:a.tier,stored,reserve,loose,staffed,kg:carried(b)*24,
+ roll:Math.round(cargoRoll(b,p.kit.ballast)*180/Math.PI)}
+}
+export function handleDeck(c,p,a,m){
+ const d=deckStatus(c,p,a)
+ if(!d||m.id!==d.id||!c.hulls.includes(p.hull))return 'Board a crew boat'
+ if(!d.anchored)return 'Drop anchor first'
+ if(m.revision!==d.revision||m.island!==a.id)return 'Deck or berth changed'
+ const b=p.hull,[left,right]=d.bays
+ if(m.task==='unload'){
+ if(!d.home||!carried(b))return 'Anchor within 10 m of your home shore'
+ for(const kind of [...left,...right])c.stock[kind]++
+ delete b.bays
+ }else{
+ if(m.side!==0&&m.side!==1)return 'Choose a rack'
+ const dest=d.bays[m.side],source=d.bays[1-m.side]
+ if(dest.length>=4)return 'Rack full'
+ if(m.task==='shift'){
+ if(!source.length)return 'Opposite rack empty'
+ dest.push(source.pop())
+ }else if(m.task==='load'){
+ if(!d.port||!(d.stored+d.loose))return 'No ore available here'
+ if(d.stored)c.wharves[a.id]--
+ else a.ore--
+ dest.push(a.tier)
+ }else return 'Choose a deck action'
+ b.bays=d.bays
+ }
+ b.deckRevision=d.revision+1
+}
 // Count cargo in transit, including suspended crates, before starting another lift.
 function demand(c,w,a,islands){
  if(!w.targetStock)return Infinity
  let n=w.targetStock-c.stock[a.tier]
+ for(const b of c.hulls||[])if(b.driver&&b.bays)for(const side of b.bays)for(const kind of side)if(kind===a.tier)n--
  for(const b of c.routes)if(b!==w&&islands[b.target].tier===a.tier)n-=b.load+(b.crane?.hook||0)
  return Math.max(0,n)
 }

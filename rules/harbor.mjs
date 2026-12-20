@@ -70,8 +70,17 @@ export function refit(p,c,id,before,bit){
  b.rig=before^bit
  return part.label+(remove?' salvaged':' fitted')
 }
+export function carried(b){
+ return b?.bays?b.bays[0].length+b.bays[1].length:0
+}
+// Positive roll drops the port side. The righting moment grows with hull mass.
+export function cargoRoll(b,ballast=false){
+ if(!b?.bays)return 0
+ const torque=(b.bays[0].length-b.bays[1].length)*24*.68
+ return Math.atan2(torque,((b.type===1?260:760)+payloadKg(b)+(ballast?180:0))*.83)
+}
 export function payloadKg(b){
- return (b?.rig?rigWeight(b.rig):0)+(b?.passenger?65:0)+(b?.load||0)*24+(b?.ferry?.aboard?b.ferry.mass||0:0)
+ return (b?.rig?rigWeight(b.rig):0)+(b?.passenger?65:0)+((b?.load||0)+carried(b))*24+(b?.ferry?.aboard?b.ferry.mass||0:0)
 }
 export function sinkage(b,ballast=false){
  return (b?.rig&2?.09:0)+Math.min(.26,((ballast?180:0)+payloadKg(b))*.14/180)

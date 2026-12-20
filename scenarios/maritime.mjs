@@ -52,6 +52,15 @@ for(const hz of [60,120,240])for(const crane of [false,true]){
  const pos=[w.x,w.z]
  for(let i=0;i<hz;i++)step()
  assert.deepEqual([w.x,w.z],pos)
+ // Active pilots count toward the same stock target as the crane.
+ crew.stock[2]-=2;consumed=2
+ const boat={driver:4,type:2,bays:[[1,2],[2]]}
+ crew.hulls.push(boat)
+ step();assert.equal(w.hold,'Target met')
+ boat.driver=0
+ step();assert.notEqual(w.hold,'Target met')
+ crew.hulls.pop()
+ crew.stock[2]+=2;consumed=0
  // A factory consumes five units. Only four can ship before hitting the floor.
  consumed=5;crew.stock[2]-=consumed
  for(let i=0;i<300*hz&&w.hold!=='Keeping reserve';i++)step()
