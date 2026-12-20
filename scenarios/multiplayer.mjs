@@ -11,7 +11,13 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {setTimeout as pause} from 'node:timers/promises'
 import assert from 'node:assert/strict'
-const mixed=workerData?.mixed??process.argv.includes('--mixed')
+if(process.argv.includes('--classroom')){
+ process.env.RIDGE_CLASSROOM='1'
+ process.env.RIDGE_INPUT_HZ??='30'
+ process.env.RIDGE_SPREAD??='1'
+ process.env.RIDGE_STEPS??='150'
+}
+const mixed=workerData?.mixed??(process.argv.includes('--mixed')||process.argv.includes('--classroom'))
 const formation=workerData?.formation??process.argv.includes('--formation')
 const serveClass=process.argv.includes('--class-host')
 const classAddress=process.env.RIDGE_CLASS_WORLD

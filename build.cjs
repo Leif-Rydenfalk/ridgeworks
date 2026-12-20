@@ -9,3 +9,9 @@ const page=fs.readFileSync('ui.html','utf8').replace('Foundry Valley','Archipela
 fs.mkdirSync('play',{recursive:true})
 fs.writeFileSync('play/index.next',page)
 fs.renameSync('play/index.next','play/index.html')
+// Remote builds can return the exact self-contained page over a text channel.
+if(process.argv.includes('--emit-gzip')){
+ const digest=require('node:crypto').createHash('sha256').update(page).digest('hex')
+ const bytes=require('node:zlib').gzipSync(page)
+ process.stdout.write(JSON.stringify({sha256:digest,gzip:bytes.toString('base64')})+'\n')
+}
