@@ -2650,7 +2650,7 @@ const clouds=group(s),heavens=group(s)
  if(now>nextAction){nextAction=now+90
  if(keys.has('e')&&(me[7]===5||!me[7]&&!clickMine()))send('gather');if((me[7]<3||me[7]===6)&&keys.has(' '))send('shoot')}
  if(dialog==='deck'&&extra.deck?.anchored&&painted&&now<=lastUI)return
- const editor=dialog==='outpost'||dialog==='blueprints'||dialog==='trade'||dialog==='routes'||dialog==='lines'||dialog==='build'
+ const editor=dialog==='tribe'||dialog==='outpost'||dialog==='blueprints'||dialog==='trade'||dialog==='routes'||dialog==='lines'||dialog==='build'
  if(editor&&painted&&now<=lastUI)return
  const sample=historyBuffer.sample(now),people=snap.people.map(sample)
  const rider=sample(me)
