@@ -882,8 +882,8 @@ function motionOnly(){
  const details=p.sent.actors===stamp?'':stamp
  packet={rows,details,actors}
  cache.set(p.sent,packet)}
- const kind=p.roster?'roster':p.short?'short':p.patches?'patch':'full'
- packet[kind]??=binaryFrame((p.patches&&motionPatch(packet.rows,p.sent,t,packet.details,p.short,p.roster))||packMotion(packet.rows,JSON.stringify({t,...packet.actors})))
+ const kind=p.sparse?'sparse':p.roster?'roster':p.short?'short':p.patches?'patch':'full'
+ packet[kind]??=binaryFrame((p.patches&&motionPatch(packet.rows,p.sent,t,packet.details,p.short,p.roster,p.sparse))||packMotion(packet.rows,JSON.stringify({t,...packet.actors,names:p.sparse?Object.fromEntries(packet.rows.map(r=>[r[0],r[1]])):undefined})))
  if(sock.sendFrame(packet[kind]))p.sent=packet.rows
  }}
 function landRow(x){
@@ -947,9 +947,11 @@ function broadcast(){
  const yardViews=yards.map((y,i)=>({belt:belt[i],haulers:y.ships.filter(s=>s.role==='cargo').map(s=>[s.id,s.pending??s.node,s.load]),operations:operations[i],iron:crews[i].stock[1],steel:crews[i].mill.steel,cpu:crews[i].parts.CPU,delivered:y.delivered,lost:y.lost,replace:y.replace,count:y.ships.length}))
  for(let [id,sock] of peers){
  if(sock.bufferedAmount>128000)continue
- let p=players.get(id),c=crews[p.crew],key=p.space?'orbit'+p.crew:[p.crew,Math.floor(p.x/55),Math.floor(p.z/55)].join(',')
+ const p=players.get(id),c=crews[p.crew]
+ const ix=Math.floor(p.x/55),iz=Math.floor(p.z/55)
+ const key=p.space?'orbit'+p.crew:((ix+16)*32+iz+16)*crews.length+p.crew
  if(!packets.has(key)){
- let region=pos((Math.floor(p.x/55)+.5)*55,(Math.floor(p.z/55)+.5)*55)
+ let region=pos((ix+.5)*55,(iz+.5)*55)
  if(p.space){
  packets.set(key,{state:{fleet,patrols:patrolView,t,surface,yard:yardViews[c.id],remaining:rocks.map(r=>r.left),crystal:c.stock[4]}})
  }else{
@@ -958,14 +960,14 @@ function broadcast(){
  const cell=region.x*2048+region.z
  let area=regional.get(cell)
  if(!area){
- const near=[],far=[],names={}
+ const near=[],far=[]
  for(const row of landRows){
  const d=(row[3]-region.x)**2+(row[5]-region.z)**2
- if(d<130**2){near.push(row);names[row[0]]=row[1]}
+ if(d<130**2)near.push(row)
  else if(d<255**2)far.push(row)
  }
  const shared={
- names:serialize(names),racks:serialize(decksInUse.filter(([id])=>distance(players.get(id),region)<255)),rigs:serialize(rigs.filter(([id])=>distance(players.get(id),region)<255)),
+ racks:serialize(decksInUse.filter(([id])=>distance(players.get(id),region)<255)),rigs:serialize(rigs.filter(([id])=>distance(players.get(id),region)<255)),
  rovers:serialize(rovers.filter(b=>players.has(b.driver)&&distance(region,players.get(b.driver))<300)),
  cranes:serialize(cranes.filter(q=>distance(region,q)<200)),
  sites:serialize(sites.filter(q=>distance(region,q)<180)),
@@ -974,7 +976,7 @@ function broadcast(){
  }
  const stamp=near.actors=actorStamp(actorSample(region))
  const motion=serialize({t,shots:shots.filter(m=>distance(region,m)<200).map(m=>[m.x,m.y,m.z])})
- area={shared,region,near,far,motion,stamp,distant:new Map(),rosterDistant:new Map()}
+ area={shared,region,near,far,motion,stamp,distant:new Map(),rosterDistant:new Map(),sparseDistant:new Map()}
  regional.set(cell,area)
  }
  const state={...area.shared,crew:crewText[c.id],members:memberText[c.id],ranking:ranks,deckPlans:decks,
@@ -997,6 +999,13 @@ function broadcast(){
  if(sock.sendFrame(packet[format]))p.orbitReady=true
  }
  else{
+ // Legacy names belong to the exact delivered baseline, including
+ // when a socket skipped the previous settlement update.
+ let labelsChanged=false
+ if(!p.sparse){
+ packet.names??=serialize(Object.fromEntries(packet.near.map(r=>[r[0],r[1]])))
+ labelsChanged=p.lastNames!==packet.names
+ }
  // Most recipients in a sector also shared their previous crew state.
  // Reuse its diff, keeping individual baselines for late or stalled peers.
  let mask=packet.lastMask
@@ -1017,27 +1026,32 @@ function broadcast(){
  const base=p.patches?p.sent:undefined
  if(!packet.variants.has(base))packet.variants.set(base,new Map())
  const variants=packet.variants.get(base)
- const variant=mask*8+(p.roster?6:p.short?4:p.patches?2:0)+Number(refresh)
+ const variant=mask*32+Number(labelsChanged)*16+(p.sparse?8:p.roster?6:p.short?4:p.patches?2:0)+Number(refresh)
  if(!variants.has(variant)){
  let more=''
  for(let bits=mask;bits;bits&=bits-1){
  const field=packet.fields[31-Math.clz32(bits&-bits)]
  more+=',"'+field+'":'+packet.state[field]
  }
+ if(labelsChanged)more+=',"names":'+packet.names
  if(base?.actors!==packet.stamp)more+=','+packet.stamp.slice(1,-1)
  if(refresh&&!p.patches)more+=',"far":'+serialize(packet.far)
  const metadata=packet.motion.slice(0,-1)+more+'}'
- const movement=motionPatch(packet.near,base,t,metadata,p.short,p.roster)||packMotion(packet.near,metadata)
+ let movement=motionPatch(packet.near,base,t,metadata,p.short,p.roster,p.sparse)
+ if(!movement){
+ if(p.sparse)packet.names??=serialize(Object.fromEntries(packet.near.map(r=>[r[0],r[1]])))
+ movement=packMotion(packet.near,p.sparse?metadata.slice(0,-1)+',"names":'+packet.names+'}':metadata)
+ }
  variants.set(variant,{movement,frames:new Map()})}
  const item=variants.get(variant)
  let distant=null
  if(refresh&&p.patches){
- const distantFrames=p.roster?packet.rosterDistant:packet.distant
+ const distantFrames=p.sparse?packet.sparseDistant:p.roster?packet.rosterDistant:packet.distant
  if(!distantFrames.has(p.farSent)){
  const prior=p.farSent
- const same=prior?.length===packet.far.length&&prior.every((row,i)=>row[0]===packet.far[i][0]&&row[1]===packet.far[i][1])
+ const same=p.sparse||prior?.length===packet.far.length&&prior.every((row,i)=>row[0]===packet.far[i][0]&&row[1]===packet.far[i][1])
  const labels=()=>packet.farLabels??=serialize({t,names:Object.fromEntries(packet.far.map(r=>[r[0],r[1]]))})
- const patch=(same||p.roster)&&motionPatch(packet.far,prior,t,same?'':labels(),p.roster,p.roster)
+ const patch=(same||p.roster)&&motionPatch(packet.far,prior,t,same?'':labels(),p.roster,p.roster,p.sparse)
  if(!patch)packet.farFull??=packMotion(packet.far,labels())
  distantFrames.set(prior,patch||packet.farFull)}
  distant=distantFrames.get(p.farSent)
@@ -1055,6 +1069,7 @@ function broadcast(){
  bytes=Buffer.concat([bytes,textFrame(serialize({private:inventory}))])
  }
  if(!sock.sendFrame(bytes,inventoryDue?2:1))continue
+ if(!p.sparse)p.lastNames=packet.names
  if(inventoryDue)p.privateAt=privatePeriod
  if(refresh&&p.patches)p.farSent=packet.far
  p.region=packet.region;p.sent=packet.near;p.previous=packet.state;p.zone=key;if(refresh)p.farAt=period
@@ -1318,7 +1333,7 @@ attachWebSocket(server,{maxPayload:12288,onConnection(sock,req){
  if((req.headers.origin!==(process.env.RIDGE_ORIGIN||'http://'+host+':'+port)&&!(host==='127.0.0.1'&&!process.env.RIDGE_ORIGIN&&req.headers.origin==='http://localhost:'+port))||players.size>=512){sock.close(1008);return}
  const p=resume(profileKey(req))
  const options=new URL(req.url,'http://x').searchParams
- p.roster=options.get('patch')==='3';p.short=p.roster||options.get('patch')==='2';p.patches=options.has('patch');p.fastOrbit=options.has('orbit');p.compactOrbit=options.get('orbit')==='2';peers.set(p.id,sock)
+ p.sparse=options.get('patch')==='4';p.roster=p.sparse||options.get('patch')==='3';p.short=p.roster||options.get('patch')==='2';p.patches=options.has('patch');p.fastOrbit=options.has('orbit');p.compactOrbit=options.get('orbit')==='2';peers.set(p.id,sock)
  sock.send(JSON.stringify({id:p.id,resumed:!!p.resumed,awake:p.awake,saved:!!p.profile,yaw:p.face,islands,resources,tech,recipes,rocks,personal,motionHz,orbitHz:60,controls:1,reach,prereq,stages,actions:list}))
  let n=0
  sock.on('message',(data,binary)=>{

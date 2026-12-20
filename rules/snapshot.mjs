@@ -120,11 +120,14 @@ function writePose(view,at,row){
 // Both heading flags together only occur on short walks, which never set bit 7.
 const skipPoses=0x98,insertPose=0x99
 // Compare quantized integers so a hundred small movements accumulate without drift.
-export function motionPatch(rows,prior,t,metadata='',short=false,roster=false){
+export function motionPatch(rows,prior,t,metadata='',short=false,roster=false,sparse=false){
  const count=rows.length
  if(!prior||(!roster&&prior.length!==count))return null
- const tail=metadata?writer.encode(metadata):null
- const bytes=new Uint8Array(10+count*(roster?30:23)+(tail?.length||0)),v=new DataView(bytes.buffer)
+ // Patch 4 carries names only for arrivals and renames. A shorter
+ // roster also needs an empty edit map so the receiver drops stale IDs.
+ let edits=sparse&&prior.length!==count?{}:null
+
+ const bytes=new Uint8Array(10+count*(roster?30:23)+metadata.length),v=new DataView(bytes.buffer)
  v.setUint16(0,0x8000|count,true);v.setFloat64(2,t,true)
  let pos=10,cursor=0
  for(let i=0;i<count;i++){
@@ -138,11 +141,13 @@ export function motionPatch(rows,prior,t,metadata='',short=false,roster=false){
  bytes[pos++]=skipPoses;v.setUint16(pos,cursor-from,true);pos+=2
  }
  if(!a||a[0]!==b[0]){
+ if(sparse)(edits??={})[b[0]]=b[1]
  bytes[pos++]=insertPose;writePose(v,pos,b);pos+=stride
  continue
  }
  }
  cursor++
+ if(sparse&&a[1]!==b[1])(edits??={})[b[0]]=b[1]
  const slot=pos++
  let mask=0
  const dx=Math.round(b[3]*1000)-Math.round(a[3]*1000)
@@ -181,7 +186,18 @@ export function motionPatch(rows,prior,t,metadata='',short=false,roster=false){
  for(let j=8;j<=9;j++)bytes[pos++]=Math.round(Math.max(0,Math.min(100,b[j])))}
  bytes[slot]=mask
  }
- if(tail){bytes.set(tail,pos);pos+=tail.length}
+ if(edits){
+ const fields=metadata.trim().slice(1,-1).trim()
+ metadata='{'+(fields?fields+',':'')+'"edits":'+JSON.stringify(edits)+'}'
+ }
+ if(metadata){
+ const text=writer.encode(metadata)
+ if(pos+text.length>bytes.length){
+ const out=new Uint8Array(pos+text.length)
+ out.set(bytes.subarray(0,pos));out.set(text,pos);return out
+ }
+ bytes.set(text,pos);pos+=text.length
+ }
  return bytes.subarray(0,pos)
 }
 function readPatch(view,count,previous,far){
@@ -221,6 +237,12 @@ function readPatch(view,count,previous,far){
  if(mask&128){b[8]=view.getUint8(pos++);b[9]=view.getUint8(pos++)}
  }
  const meta=pos<view.byteLength?JSON.parse(reader.decode(new Uint8Array(view.buffer,view.byteOffset+pos,view.byteLength-pos))):null
+ if(meta?.edits){
+ const names={}
+ for(const row of people)names[row[0]]=meta.edits[row[0]]??row[1]
+ meta.names=names
+ delete meta.edits
+ }
  const d={...previous,...meta,t:view.getFloat64(2,true),people}
  if(d.names!==previous.names)for(let i=0;i<count;i++){
  const row=people[i]
@@ -272,13 +294,21 @@ function readPose(view,at,names){
 // visually, without ever advancing the server's collision or gathering state.
 export function motionBuffer(hz){
  const frames=[]
- let offset,shown=-Infinity
+ // Measure how old the last available sample was just before delivery.
+ // Keep normal controls responsive, easing toward a longer playout delay
+ // only when repeated wide gaps would exhaust the coasting window.
+ const normal=2/hz
+ let offset,shown=-Infinity,delay=normal,target=normal,lastSample
  return {
  push(d,now){
  const lag=now*.001-d.t,prior=frames.at(-1)
  if(!prior||d.t<=prior.t||d.t-prior.t>.25||Math.abs(lag-offset)>.25){
- frames.length=0;offset=lag;shown=-Infinity
- }else offset=Math.min(lag,offset+.00008)
+ frames.length=0;offset=lag;shown=-Infinity;delay=target=normal;lastSample=undefined
+ }else{
+ offset=Math.min(lag,offset+.00008)
+ const age=now*.001-offset-prior.t
+ target=Math.max(normal,target-(d.t-prior.t)*.035,Math.min(.125,age-.012))
+ }
  const rows=new Map()
  for(const row of d.people)rows.set(row[0],row)
  for(const row of d.haulers||[])rows.set(row[0],row)
@@ -286,11 +316,14 @@ export function motionBuffer(hz){
  for(const w of d.ships||[])rows.set('s'+w.crew+':'+w.id,['s'+w.crew+':'+w.id,null,0,w.x,0,w.z,w.r,0])
  for(const [n,x,z] of d.mobs||[])rows.set('m'+n,['m'+n,null,0,x,0,z,0,0])
  frames.push({t:d.t,rows})
- if(frames.length>12)frames.shift()
+ if(frames.length>Math.max(12,Math.ceil(.14*hz)+2))frames.shift()
  },
  sample(now){
  const last=frames.at(-1)
- shown=Math.max(shown,Math.min(last.t+.05,now*.001-offset-2/hz))
+ const elapsed=Math.max(0,(now-(lastSample??now))*.001)
+ lastSample=now
+ delay+=Math.max(-elapsed*.04,Math.min(elapsed*.08,target-delay))
+ shown=Math.max(shown,Math.min(last.t+.05,now*.001-offset-delay))
  while(frames.length>2&&frames[1].t<=shown)frames.shift()
  const [a,b]=frames
  const span=b?b.t-a.t:0

@@ -133,13 +133,15 @@ console.log('PASS independent distant updates, roster overlap and empty sectors'
 {
  let a=rows.slice(0,173),b=rows.slice(173)
  let prior=unpackMotion(withDistant(keyframe(a),keyframe(b)).buffer)
- let full=0,encoded=0
+ let full=0,encoded=0,sparse=0,legacy=prior
  const roundTrip=(cur,old,tick)=>{
  const label=JSON.stringify({t:tick,names:labels(cur)})
  const patch=motionPatch(cur,old,tick,label,true,true)
  assert.ok(patch)
  encoded+=patch.length;full+=packMotion(cur,label).length
- return patch
+ const compact=motionPatch(cur,old,tick,'{"shots":[]}',true,true,true)
+ sparse+=compact.length
+ return [compact,patch]
  }
  for(let tick=1;tick<=100;tick++){
  const next=[],distant=[]
@@ -154,15 +156,36 @@ console.log('PASS independent distant updates, roster overlap and empty sectors'
  if((i+tick*3)%512<173)next.push(q)
  else distant.push(q)
  }
- const near=roundTrip(next,a,tick),far=roundTrip(distant,b,tick)
+ const [near,near3]=roundTrip(next,a,tick),[far,far3]=roundTrip(distant,b,tick)
+ const v3=unpackMotion(withDistant(near3,far3).buffer,legacy)
  const actual=unpackMotion(withDistant(near,far).buffer,prior)
  const expected=unpackMotion(withDistant(keyframe(next),keyframe(distant)).buffer)
+ assert.deepEqual(v3.people,expected.people)
+ assert.deepEqual(v3.names,expected.names)
+ assert.deepEqual(v3.distant.people,expected.distant.people)
  assert.deepEqual(actual.people,expected.people)
  assert.deepEqual(actual.names,expected.names)
  assert.deepEqual(actual.distant.people,expected.distant.people)
- if(tick%7!==0){a=next;b=distant;prior=actual}
+ assert.deepEqual(actual.distant.names,expected.distant.names)
+ assert.deepEqual(actual.shots,[])
+ assert.equal(actual.edits,undefined)
+ if(tick%7!==0){a=next;b=distant;prior=actual;legacy=v3}
  }
+ assert.ok(sparse<encoded*.7)
+ console.log('PASS patch 4 sparse names',sparse,'bytes vs',encoded,'with patch 3')
  assert.ok(encoded<full*.7)
+ const original=rows.slice(0,3),baseline=unpackMotion(keyframe(original).buffer)
+ const renamed=original[1].slice()
+ renamed[1]='⚓️ Åsa "岛"'.repeat(30)
+ for(const extra of ['', '{}', ' { } ']){
+ const change=motionPatch([renamed],original,110,extra,true,true,true)
+ const received=unpackMotion(change.slice().buffer,baseline)
+ assert.deepEqual(received.names,{[renamed[0]]:renamed[1]})
+ assert.equal(received.people[0][1],renamed[1])
+ const departure=motionPatch([], [renamed],111,extra,true,true,true)
+ assert.deepEqual(unpackMotion(departure.slice().buffer,received).names,{})
+ assert.equal(baseline.people[1][1],original[1][1])
+ }
  const all=rows.slice(0,511)
  const replaced=motionPatch([rows[511]],all,200,JSON.stringify({names}),true,true)
  assert.deepEqual(unpackMotion(replaced.slice().buffer,receive(all,{names})).people,receive([rows[511]],{names}).people)
@@ -212,4 +235,24 @@ for(const hz of [30,60,120]){
  else assert.equal(end[3],next[3])
  }
  console.log('PASS',hz,'Hz brief stall, bounded coasting, worker motion, crew and seat transitions')
+}
+{
+ const stream=motionBuffer(60)
+ let latest,previous,next=0,steps=0,worst=0
+ // Simulate bursts followed by long gaps, then a healthy 60 Hz stream.
+ for(let frame=0;frame<1200;frame++){
+ if(frame===next){
+ const t=frame/120
+ latest=[1,'Harbor',0,t*10,0,0,0,2,100,0,true,0,0,0]
+ stream.push({t,people:[latest]},t*1000)
+ next+=frame<600?[15,2,4,3][steps++%4]:2
+ }
+ const x=stream.sample(frame*1000/120)(latest)[3]
+ if(frame>240&&frame<600)worst=Math.max(worst,Math.abs(x-previous-10/120))
+ if(frame>0)assert.ok(x>=previous-1e-6,'interpolation never reverses a steady course')
+ previous=x
+ }
+ assert.ok(worst<.01,'coastal jitter '+worst)
+ assert.ok(Math.abs(previous-1195/12)<.001,'restored nominal delay')
+ console.log('PASS 125 ms gaps on a 120 Hz display, worst settled step error',worst.toFixed(5),'m, normal latency restored')
 }

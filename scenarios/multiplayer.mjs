@@ -45,7 +45,7 @@ async function until(fn,label){
  throw Error('Timed out waiting for '+label)
 }
 async function connect(legacy=!!process.env.RIDGE_LEGACY,fastOrbit=false,cookie,format){
- let ws=new WebSocket(origin.replace('http','ws')+(fastOrbit?(fastOrbit==='text'?'/mp?patch&orbit':'/mp?patch&orbit=2'):legacy?'/mp':format?'/mp?patch='+format:process.env.RIDGE_WIDE?'/mp?patch':process.env.RIDGE_V2?'/mp?patch=2':'/mp?patch=3'),{headers:{Origin:origin,...(cookie?{Cookie:cookie}:{})}})
+ let ws=new WebSocket(origin.replace('http','ws')+(fastOrbit?(fastOrbit==='text'?'/mp?patch&orbit':'/mp?patch&orbit=2'):legacy?'/mp':format?'/mp?patch='+format:process.env.RIDGE_WIDE?'/mp?patch':process.env.RIDGE_V2?'/mp?patch=2':process.env.RIDGE_V3?'/mp?patch=3':'/mp?patch=4'),{headers:{Origin:origin,...(cookie?{Cookie:cookie}:{})}})
  let c={ws,deltas:0,frames:0,bytes:0,gaps:[],send:(op,data={})=>ws.send(JSON.stringify({op,...data}))}
  ws.binaryType='arraybuffer';clients.push(c)
  ws.onmessage=({data})=>{
@@ -335,7 +335,7 @@ try{
  console.log('PASS restart restores shared buildings, harvest cooldowns and inventory')
  back.send('join',{n:2})
  await until(()=>back.snap.crew.id===2,'distant player')
- const observers=await Promise.all([connect(false,false,null,3),connect(false,false,null,2),connect(false,false,null,1),connect(true)])
+ const observers=await Promise.all([connect(false,false,null,4),connect(false,false,null,3),connect(false,false,null,2),connect(false,false,null,1),connect(true)])
  await until(()=>observers.every(c=>c.initial),'mixed first packets')
  for(const c of observers){
  assert.ok(c.initial.far.some(p=>p[0]===back.id),'distant player present on first packet')
@@ -351,7 +351,7 @@ try{
  }
  back.ws.close()
  await until(()=>observers.every(c=>!c.snap.people.some(r=>r[0]===back.id)),'discard disconnected peer across patch versions')
- console.log('PASS simultaneous legacy and binary distant rosters with v1, v2, v3 crossings and departure')
+ console.log('PASS simultaneous legacy and binary distant rosters with v1, v2, v3, v4 crossings and departure')
  await stop();await start('midgame')
  const pilot=await connect(),mate=await connect(false,true)
  await until(()=>pilot.snap&&mate.snap,'midgame')
