@@ -1,9 +1,50 @@
 import assert from 'node:assert/strict'
 import {cranePlan,craneSpec} from '../rules/rover.mjs'
 import {voyagePorts,coastalCourse,installCrane,flow,sailing,output,order,labor,charter,freight} from '../rules/maritime.mjs'
-import {prepare,runPlant,use} from '../rules/index.mjs'
-import {mineReports,programLine,readMeter} from '../rules/production.mjs'
+import {list,prepare,runPlant,use} from '../rules/index.mjs'
+import {outpostPlan,dispatchOutpost,mineReports,programLine,readMeter} from '../rules/production.mjs'
 import {deckStatus,handleDeck} from '../rules/maritime.mjs'
+{
+ const home={id:0,tier:0,owner:0,radius:27,x:0,z:-130,ore:18,empty:{}}
+ const a={id:1,tier:2,owner:0,radius:25,x:0,z:-272,ore:40,empty:{}}
+ const islands=[home,a],p={id:7},c={id:0,leader:7,known:[1,3],built:[],hulls:[],stock:[60,40,20,0,0],food:10,robots:0,jobs:[1,0,0,0],treaties:[],tools:[]}
+ prepare(c)
+ const height=(a,x,z)=>a.radius-Math.hypot(x-a.x,z-a.z)
+ const plan=(revision,options={})=>dispatchOutpost(c,p,a,{revision,mask:7,turn:0,...options},list,[c],height)
+ const layout=outpostPlan(a,7,0,list)
+ assert.deepEqual(layout.cost,[13,10,7])
+ c.built.push(layout.sites[2])
+ assert.match(plan(0),/occupied/)
+ assert.equal(c.sites.length,0)
+ c.built.pop()
+ assert.match(plan(0,{mask:64}),/Invalid/)
+ assert.deepEqual(c.stock,[60,40,20,0,0])
+ assert.equal(plan(0),undefined)
+ assert.match(plan(0),/changed/)
+ let t=0,sailed=false
+ function advance(){
+ labor(c,.05,t+=.05,islands,()=>home,height)
+ sailed||=c.hands.some(w=>w.boat)
+ }
+ c.gov.strike=1
+ advance();assert.equal(c.hands[0].task,'On strike')
+ while(!c.completed&&t<180)advance()
+ assert.ok(sailed&&c.completed===1)
+ assert.equal(plan(1,{cancel:true}),undefined)
+ assert.match(plan(1,{cancel:true}),/changed/)
+ assert.deepEqual(c.stock,[55,38,18,0,0])
+ assert.equal(plan(2,{mask:6}),undefined)
+ while(c.sites.length&&t<240)advance()
+ assert.equal(c.completed,3)
+ const monster={x:a.x,z:a.z,hp:30,island:1}
+ for(let i=0;i<10;i++)runPlant(c,{t:t+=6,islands,group:[],monsters:[monster],dist:(a,b)=>Math.hypot(a.x-b.x,a.z-b.z)})
+ assert.ok(monster.hp<=0&&c.wharves[1]>=8)
+ assert.equal(charter(c,a,islands),undefined)
+ for(let i=0;i<40000&&!c.routes[0].deliveries;i++)freight(c,1/120,islands)
+ assert.ok(c.stock[2]>13&&c.routes[0].deliveries===1)
+ console.log('PASS outpost layout, strike, sail, partial refund, defense and ore delivery')
+}
+
 {
  const home={id:0,tier:0,owner:0,radius:27,x:0,z:-130,ore:18}
  const mine={id:1,tier:2,owner:0,radius:25,x:0,z:-272,ore:40}

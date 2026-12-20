@@ -62,6 +62,7 @@ export function council(add){
  return offerTrade(c,o,{give:0,want:1,send:2,take:1,trips:5},islands,t,p.tradeIdentity)})
  diplomacy('cession','Cede outpost','Give an ally this outpost, including wharf and crane cargo. Boats keep loaded crates.',({c,a},o)=>{
  if(!c.treaties.includes(o.id)||a.owner!==c.id||!a.tier)return 'Requires a controlled outpost and treaty'
+ if(c.sites?.some(b=>b.outpost&&b.source===a.id))return 'Finish or cancel construction first'
  if(c.hulls?.some(b=>b.type===6&&b.island===a.id&&!b.atSea))return 'Bring the rover home before transferring the outpost'
  const crane=c.routes?.find(w=>w.target===a.id)?.crane
  const crates=(c.wharves?.[a.id]||0)+(crane?.hook||0)

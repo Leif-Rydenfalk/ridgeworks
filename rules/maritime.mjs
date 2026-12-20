@@ -156,7 +156,7 @@ export function labor(c,dt,t,islands,gatherAt,height,crews=[c]){
  continue}
  if(c.sites.length){
  let b=c.sites[i%c.sites.length]
- if(b.rig!==undefined&&c.gov.strike>t){w.task='On strike';continue}
+ if((b.rig!==undefined||b.outpost)&&c.gov.strike>t){w.task='On strike';continue}
  delete w.node
  if(!commute(w,b.source,dt,speed,islands))continue
  let owner=islands[b.source].owner
@@ -182,7 +182,7 @@ export function labor(c,dt,t,islands,gatherAt,height,crews=[c]){
  c.raftStatus=(q.total-q.left)+' of '+q.total+' launched'
  if(!q.left){delete c.raftOrder;c.raftRevision++}
  }
- c.sites.splice(c.sites.indexOf(b),1);delete b.progress;delete b.paid
+ c.sites.splice(c.sites.indexOf(b),1);delete b.progress;delete b.paid;delete b.outpost
  if(b.tech){if(!c.known.includes(b.tech))c.known.push(b.tech);c.tech=Math.max(c.tech,b.tech)}else c.built.push(b)
  if(islands[b.source].owner<0)islands[b.source].owner=c.id
  c.completed++}

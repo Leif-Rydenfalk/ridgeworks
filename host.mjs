@@ -1,4 +1,5 @@
 // Ridgeworks shared archipelago
+import {dispatchOutpost} from './rules/production.mjs'
 import {list,moveKit,runPlant,govern,equip,prepare,use,privateState} from './rules/index.mjs'
 import {programLine} from './rules/production.mjs'
 import {stages,fabricate,steelCost,projectPlan,chipPlan,yardSupply,setChipTarget} from './rules/chips.mjs'
@@ -484,6 +485,7 @@ function act(p,m){
  if(c.jobs.reduce((s,n)=>s+n,0))return tell(p,'Recruit more helpers at a shelter')
  if(!c.food)return tell(p,'Catch a fish or forage first')
  c.jobs[0]++;return tell(p,'A survivor joined your crew')}
+ if(m.op==='outpost')return tell(p,dispatchOutpost(c,p,islands[arg],m,list,crews,beachHeight)||(m.cancel?'Unused materials returned':'Crew assigned to island #'+arg))
  if(m.op==='charter')return tell(p,charter(c,islands[arg],islands)||'Cargo route opened')
  if(m.op==='crane'){
  const w=c.routes[arg]

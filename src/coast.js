@@ -1666,7 +1666,7 @@ const clouds=group(s),heavens=group(s)
  function openPanel(which,pendingRig){
  dockView=null
  if(which)placement=null
- release();if(which)document.exitPointerLock?.();freeLook=false;dialog=which;let el=$('menu');el.refreshLift=null;el.refreshTrade=null;el.refreshBuild=null;el.refreshHauling=null;el.refreshLines=null;el.refreshFerries=null;el.hidden=!which;el.dataset.page=which
+ release();if(which)document.exitPointerLock?.();freeLook=false;dialog=which;let el=$('menu');el.refreshOutpost=null;el.refreshLift=null;el.refreshTrade=null;el.refreshBuild=null;el.refreshHauling=null;el.refreshLines=null;el.refreshFerries=null;el.hidden=!which;el.dataset.page=which
  if(!which){focusGame();return}
  el.refreshVoyage=null
  el.innerHTML='<b>RIDGEWORKS  /  '+which.toUpperCase()+'</b>'
@@ -2033,13 +2033,91 @@ const clouds=group(s),heavens=group(s)
  el.refreshBuild()
  btn('Vehicles & research',()=>openPanel('craft'))
  btn('Cargo routes',()=>openPanel('routes'))
+ btn('Plan an outpost',()=>openPanel('outpost'))
  line('Production','h2')
  btn('Factory controls',()=>openPanel('lines'))
  btn('Rock to CPU',()=>{tab='Chip factory';openPanel('tools')})
  btn('Lift or place a machine · U',()=>{send('lift');openPanel('')})
  btn('Machines and marine generators',()=>{tab='Marine power';openPanel('tools')})
  return}
+ if(which==='outpost'){
+ line('Plan an outpost','h2')
+ btn('Cargo routes',()=>openPanel('routes'))
+ const add=tag=>el.appendChild(document.createElement(tag))
+ const ports=add('select')
+ ports.setAttribute('aria-label','Ore island')
+ const map=add('canvas');map.width=map.height=300
+ map.style.cssText='display:block;width:min(100%,240px);margin:12px auto;border-radius:20px;background:#12485b'
+ const g=map.getContext('2d')
+ let confirmCancel=false,mask=7,turn=0,target=snap.crew.owned.find(n=>!snap.crew.built.some(b=>b.source===n&&b.k===17)),key=''
+ const controls=add('div')
+ const names=outpostParts.map(([name])=>world.actions.find(v=>v.id===name))
+ names.forEach((v,i)=>{
+ const label=controls.appendChild(document.createElement('label'))
+ label.style.cssText='display:block;padding:5px;cursor:pointer'
+ const box=label.appendChild(document.createElement('input'))
+ box.type='checkbox';box.checked=!!(mask&(1<<i))
+ box.onchange=()=>{mask^=1<<i;refresh()}
+ label.append(' '+(i+1)+'  '+v.title);label.title=v.tip
+ })
+ const rotate=controls.appendChild(document.createElement('button'))
+ rotate.textContent='Rotate 30°';rotate.onclick=()=>{turn=(turn+1)%12;refresh()}
+ const status=add('p'),details=add('p')
+ let submit=add('button'),binding=''
+ ports.onchange=()=>{confirmCancel=false;target=Number(ports.value);refresh()}
+ function refresh(){
+ const c=snap.crew,owned=c.owned
+ if(key!==owned.join(',')||!ports.options.length){
+ key=owned.join(',');ports.replaceChildren()
+ for(const n of owned)ports.add(new Option(world.resources[world.islands[n].tier]+' · Island #'+n,n))
+ }
+ if(!owned.includes(target))target=owned[0]
+ ports.value=String(target)
+ const a=world.islands[target]
+ map.style.display=a?'block':'none'
+ ports.hidden=controls.hidden=submit.hidden=!a
+ if(!a){status.textContent='Build on an ore island to claim it. Your crew can then sail there to expand it.';details.textContent='';return}
+ const {sites,cost,generation,demand}=outpostPlan(a,mask,turn,world.actions)
+ const pending=c.sites.filter(b=>b.outpost&&b.source===target),busy=pending.length>0
+ controls.hidden=busy
+ const existing=[...c.built,...c.sites].filter(b=>!pending.includes(b))
+ const scale=125/(a.radius+9)
+ g.clearRect(0,0,300,300)
+ function dot(b,r,color,text){
+ const x=150+(b.x-a.x)*scale,y=150+(b.z-a.z)*scale
+ g.fillStyle=color;g.beginPath();g.arc(x,y,r,0,Math.PI*2);g.fill()
+ if(text){g.fillStyle='#092f3b';g.font='bold 15px sans-serif';g.textAlign='center';g.fillText(text,x,y+5)}
+ }
+ dot(a,a.radius*scale+6,'#eed093');dot(a,a.radius*scale,'#549982')
+ for(const b of existing)dot(b,6,'#163546')
+ let blocked=false
+ for(const b of busy?pending:sites){
+ const clash=existing.some(o=>Math.hypot(b.x-o.x,b.z-o.z)<(b.k>=23?3:2.1))
+ blocked||=clash
+ dot(b,12,clash?'#ff9183':'#fcf2be',1+outpostParts.findIndex(([,k])=>k===b.k))
+ }
+ const workers=c.robots+c.jobs[0]+c.jobs[2]
+ const issue=!mask?'Select machines':blocked?'Occupied · rotate the layout':!c.known.includes(1)?'Research sailing':!workers?'Recruit a helper':cost.some((v,i)=>v>c.stock[i])?'Gather more materials':c.built.length+c.sites.length+sites.length>100?'Settlement full':''
+ status.textContent=busy?pending.map(b=>names[outpostParts.findIndex(([,k])=>k===b.k)].title+' '+Math.floor(100*b.progress)+'%').join(' · '):cost.map((v,i)=>['Wood','Iron','Copper'][i]+' '+v+' of '+c.stock[i]).join(' · ')
+ details.textContent=busy?(c.gov.strike>snap.t?'On strike. ':!workers?'Assign builders. ':!c.food&&!c.robots?'Bring food. ':'')+'Cancel to recover materials for unfinished machines.':('Grid +'+generation+' · peak draw '+demand+' per turn. Dark dots mark existing work. '+((mask&8)&&!c.robots?'The dock needs a robot. ':'')+'Open a cargo route to collect ore.')
+ const admin=c.leader===id||c.gov.deputy===id
+ const next=[target,c.outpostRevision||0,busy].join('/')
+ if(binding!==next){
+ binding=next;confirmCancel=false
+ const old=submit;submit=add('button');old.remove()
+ }
+ submit.disabled=!admin||(!busy&&!!issue)
+ if(!busy)confirmCancel=false
+ submit.textContent=!admin?'Leader or deputy required':busy?(confirmCancel?'Confirm cancellation':'Cancel remaining work'):issue||'Send construction crew'
+ submit.onclick=()=>{
+ if(busy&&!confirmCancel){confirmCancel=true;refresh();return}
+ confirmCancel=false
+ send('outpost',{n:target,mask,turn,cancel:busy,revision:c.outpostRevision||0})
+ }
+ }
+ el.refreshOutpost=refresh;refresh();return}
  if(which==='routes'){
+ btn('Plan an outpost',()=>openPanel('outpost'))
  btn('Trade by sail',()=>openPanel('trade'))
  let c=snap.crew
  if(c.known.includes(1)){
@@ -2358,6 +2436,7 @@ const clouds=group(s),heavens=group(s)
  if(dialog==='blueprints'&&priorCrew!==snap.crew)$('menu').refreshPlans?.()
  if(dialog==='trade'&&priorCrew!==snap.crew)$('menu').refreshTrade?.()
  if(dialog==='build'&&priorCrew!==snap.crew)$('menu').refreshBuild?.()
+ if(dialog==='outpost'&&priorCrew!==snap.crew)$('menu').refreshOutpost?.()
  if(dialog==='routes'&&(priorCrew!==snap.crew||priorParked!==snap.parked||Math.floor(snap.t)!==Math.floor(priorTime)))$('menu').refreshFerries?.()
  if(dialog==='lines'&&priorCrew!==snap.crew)$('menu').refreshLines?.()
  if(before&&!me[7]){first=oldFirst;zoom=oldZoom;pitch=-.18;$('cross').hidden=!first}
@@ -2449,7 +2528,7 @@ const clouds=group(s),heavens=group(s)
  if(now>nextAction){nextAction=now+90
  if(keys.has('e')&&(me[7]===5||!me[7]&&!clickMine()))send('gather');if((me[7]<3||me[7]===6)&&keys.has(' '))send('shoot')}
  if(dialog==='deck'&&extra.deck?.anchored&&painted&&now<=lastUI)return
- const editor=dialog==='blueprints'||dialog==='trade'||dialog==='routes'||dialog==='lines'||dialog==='build'
+ const editor=dialog==='outpost'||dialog==='blueprints'||dialog==='trade'||dialog==='routes'||dialog==='lines'||dialog==='build'
  if(editor&&painted&&now<=lastUI)return
  const sample=historyBuffer.sample(now),people=snap.people.map(sample)
  const rider=sample(me)

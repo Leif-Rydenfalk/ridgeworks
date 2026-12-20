@@ -2,6 +2,52 @@ import {evaluateGate} from './rover.mjs'
 import {fabricate,stages,chipPlan} from './chips.mjs'
 import {carried} from './harbor.mjs'
 import {order,output} from './maritime.mjs'
+export const outpostParts=[['windmill',13],['tower',20],['quarry',17],['charger',22],['current',23],['wave',24]]
+export function outpostPlan(a,mask,turn,actions){
+ const sites=[],cost=[0,0,0]
+ let generation=0,demand=0
+ outpostParts.forEach(([key,k],i)=>{
+ if(!(mask&(1<<i)))return
+ const r=turn*Math.PI/6+(i<4?i*Math.PI/2:(i-4)*Math.PI)
+ const d=i<4?5:a.radius+9
+ const paid=actions.find(v=>v.id===key).cost
+ const b={x:a.x+d*Math.sin(r),z:a.z-d*Math.cos(r),r,k,source:a.id,charge:0,paid,outpost:true}
+ sites.push(b)
+ generation+=output(b)
+ demand+=k===20?1:k===17||k===22?2:0
+ paid.forEach((v,j)=>cost[j]+=v)
+ })
+ return {sites,cost,generation,demand}
+}
+export function dispatchOutpost(c,p,a,m,actions,crews,height){
+ if(c.leader!==p.id&&c.gov.deputy!==p.id)return 'Ask your leader or deputy'
+ if(!a?.tier||a.owner!==c.id)return 'Claim an ore island first'
+ if(m.revision!==(c.outpostRevision||0))return 'Orders changed · review the plan'
+ const pending=c.sites.filter(b=>b.outpost&&b.source===a.id)
+ if(m.cancel===true){
+ if(!pending.length)return 'No remaining work'
+ for(const b of pending)b.paid.forEach((v,j)=>c.stock[j]+=v)
+ c.sites=c.sites.filter(b=>!pending.includes(b))
+ }else{
+ if(pending.length)return 'Finish or cancel construction here first'
+ if(!c.known.includes(1))return 'Research sailing first'
+ if(!Number.isInteger(m.mask)||m.mask<1||m.mask>=64||!Number.isInteger(m.turn)||m.turn<0||m.turn>=12)return 'Invalid layout'
+ const {sites,cost}=outpostPlan(a,m.mask,m.turn,actions)
+ if(cost.some((v,j)=>v>c.stock[j]))return 'Insufficient materials'
+ const staged={...c,sites:c.sites.slice()}
+ for(const b of sites){
+ const y=height(a,b.x,b.z),sea=b.k>=23
+ if(sea?y>-.15:y<.35)return 'Rotate to suitable terrain'
+ b.y=sea?0:y
+ if(crews.some(o=>[...o.sites,...o.built,...o.hulls].some(q=>Math.hypot(b.x-q.x,b.z-q.z)<(sea?3:2.1))))return 'Site occupied · rotate the plan'
+ const error=order(staged,b,true)
+ if(error)return error
+ }
+ cost.forEach((v,j)=>c.stock[j]-=v)
+ c.sites=staged.sites
+ }
+ c.outpostRevision=m.revision+1
+}
 // One controller per machine type across a crew's islands. Read the same
 // inventory that the next batch can spend, after any earlier station ran.
 export const machineNames={9:'Orchard',11:'Charcoal kiln',12:'Blast furnace',15:'Irrigation pump',16:'Electronics bench',17:'Power drill',18:'Sawmill',19:'Clinic',20:'Defense tower',21:'Reclaimer',22:'Charging dock',...Object.fromEntries(stages.map(([name],i)=>[27+i,name]))}

@@ -4,6 +4,12 @@ Ridgeworks is a cooperative physics sandbox where children build a society with 
 
 Three.js and Cannon ES.
 
+### Send a crew to an ore island
+
+Build on an ore island to claim it. Once your tribe has a sailing raft, open **B → Plan an outpost**. The leader or deputy can rotate the layout and choose machines. The default wind generator, tower and drill cost 13 wood, 10 iron and 7 copper. Watch the power estimate as you rotate. Wind, tides and waves depend on location and feed the shared grid.
+
+Helpers, builders and robots sail from their current island and work through the queue. Keep people fed and resolve strikes. Cancel remaining work to reclaim materials for unfinished machines. Open **Cargo routes** to bring the ore home. A cargo sailboat costs another six wood.
+
 ![Ridgeworks pier](evidence/pier.jpg)
 
 ```sh
