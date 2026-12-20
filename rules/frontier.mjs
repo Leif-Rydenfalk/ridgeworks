@@ -24,8 +24,11 @@ export function frontier(add){
  if(![1,2].includes(p.mode))return 'Board a watercraft';p.kit.ballast=!p.kit.ballast})
  add('glide','Navigation','Flight trim','Level a plane at cruising altitude without holding climb.',[],({p})=>{
  if(p.mode!==3)return 'Board an aircraft';p.kit.glide=!p.kit.glide})
- add('parachute','Navigation','Bail out','Leave an airborne plane with a slow descent.',[],({p})=>{
- if(p.mode!==3||p.y<7)return 'Climb above seven metres';p.mode=0;p.chute=true;p.vy=0})
+ add('parachute','Navigation','Bail out','Leave an airborne plane with a slow descent.',[],({p,releaseHull})=>{
+ if(p.mode!==3||p.y<7)return 'Climb above seven metres'
+ // Transfer the flying hull before slowing the departing pilot.
+ if(p.hull)releaseHull(p)
+ p.mode=0;p.chute=true;p.vy=0})
  function special(id,title,tip,cost,fn){add(id,'Defense',title,tip,cost,q=>{
  if(q.p.ability>q.t)return 'Ability cooling down'
  let result=fn(q);if(!result)q.p.ability=q.t+4;return result})}

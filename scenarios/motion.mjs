@@ -25,6 +25,21 @@ import {aircraftContacts} from '../rules/motion.mjs'
 import assert from 'node:assert/strict'
 const plane=(x,y,z,vz,bearing=0)=>({mode:3,x,y,z,vx:0,vy:0,vz,bearing,pitch:0,roll:0,spin:0,omega:0,yawRate:0,throttle:1,keys:'',kit:{}})
 const resolve=(planes,hulls=[],built=[])=>aircraftContacts(planes,[{hulls,built}],()=>0)
+for(const hz of [60,120,240]){
+ const solo=plane(0,0,0,0),pair=plane(0,0,0,0)
+ pair.hull={passenger:4}
+ for(const air of [solo,pair]){
+ air.keys='wu'
+ for(let i=0;i<hz*5;i++)fly(air,1/hz,0)
+ }
+ assert.ok(pair.y>1&&pair.y<solo.y&&pair.z>solo.z,'rear passenger extends takeoff')
+ const loaded=plane(0,20,3.1,-22),light=plane(0,20,-3.1,22,Math.PI)
+ loaded.hull={passenger:3}
+ resolve([loaded,light])
+ assert.ok(loaded.impact&&light.impact&&loaded.impact.dv<light.impact.dv)
+ assert.ok(Math.abs(585*loaded.vz+520*light.vz+65*22)<1e-6)
+ console.log('PASS',hz,'Hz loaded takeoff and unequal aircraft collision momentum')
+}
 for(const hz of [120,240]){
  const a=plane(0,20,7,-45),b=plane(0,20,-7,40,Math.PI)
  for(let i=0;i<hz/6&&!a.impact;i++){

@@ -406,6 +406,11 @@ const clouds=group(s),heavens=group(s)
  // Open flight deck. The raised coaming leaves a sight line over the nose.
  box(o,dark,0,1.44,-.74,1.08,.23,1.55)
  box(o,0x885333,0,1.67,-.06,.58,.52,.16)
+ // Raised observation seat behind the pilot.
+ box(o,dark,0,1.64,.82,1.04,.35,1.22)
+ box(o,0x885333,0,1.85,.84,.7,.14,.72)
+ box(o,0x885333,0,2.09,1.18,.7,.58,.15)
+ for(const side of [-1,1])box(o,orange,.5*side,1.9,.82,.09,.24,1.22)
  box(o,iron,0,1.6,-1.55,1.05,.29,.14)
  box(o,dark,0,1.6,-1.46,1.01,.27,.07)
  for(const side of [-1,1]){
@@ -1322,27 +1327,42 @@ const clouds=group(s),heavens=group(s)
  row.textContent=r.planet+' · '+world.resources[r.kind]+' · '+state+' · '+r.bin+'/16 stored · '+r.inTransit+' in transit · '+r.delivered+' delivered'
  el.append(row)}
  }
+ function flightSeat(){
+ return snap?.crew.seats?.find(s=>s.plane&&(s.pilot===id||s.navigator===id))
+ }
  function crewSeat(){
  if(!me||!snap||dialog||!awake)return
  const seats=snap.crew.seats||[]
  if(me[7]){
+ const crew=flightSeat()
+ if(crew?.navigator===id)return crew.request?null:{label:'Request flight controls',op:'requestFlight',n:crew.pilot}
+ if(crew?.request)return {label:'Give controls to '+(snap.members.find(m=>m[0]===crew.navigator)?.[1]||'navigator'),op:'giveFlight',n:crew.navigator,request:crew.request}
  const seat=seats.find(q=>q.pilot===id)
  if(seat?.suggestion!=null)return {label:'Mark '+world.resources[world.islands[seat.suggestion].tier]+' #'+seat.suggestion,op:'adopt',n:seat.suggestion}
  return
  }
- let best,range=world.reach
+ let best,range=Infinity
  for(const seat of seats){
  if(seat.navigator)continue
  const pilot=snap.people.find(p=>p[0]===seat.pilot)
  if(!pilot||Math.abs(pilot[4]-me[4])>2.2)continue
  const d=Math.hypot(pilot[3]-me[3],pilot[5]-me[5])
- if(d<=range){best={label:'Ride with '+pilot[1],op:'ride',n:seat.pilot};range=d}
+ if(d<range&&d<=(seat.plane?5.5:world.reach)){best={label:(seat.plane?'Fly with ':'Ride with ')+pilot[1],op:'ride',n:seat.pilot};range=d}
  }
  return best
  }
- function rideAction(){
- const action=crewSeat()
- if(action){send(action.op,{n:action.n});focusGame()}
+ function rideAction(key,action=rideButton.seat){
+ const current=crewSeat()
+ if(!current||current.op!==action?.op||current.n!==action.n||current.request!==action.request)return
+ if(!action||key&&(key==='enter')!==(action.op==='giveFlight'))return
+ send(action.op,{n:action.n,request:action.request});focusGame()
+ }
+ function flightMates(){
+ if(me[7])return []
+ return (snap.crew.seats||[]).filter(s=>s.plane&&!s.navigator)
+ }
+ function vehicleListKey(){
+ return vehicleRoster().map(b=>b.id).join(',')+'|'+flightMates().map(s=>s.pilot).join(',')
  }
  function vehicleRoster(){
  return [...snap.parked,...snap.ships].filter(b=>b.crew===me[2]&&b.transfer==null&&!b.reserved)
@@ -1746,7 +1766,14 @@ const clouds=group(s),heavens=group(s)
  line('Board a vehicle','h2')
  line('Choose a seat to walk there. Move to cancel.')
  const range=b=>Math.hypot(me[3]-b.x,me[5]-b.z)
- el.roster=vehicleRoster().map(b=>b.id).join(',')
+ el.roster=vehicleListKey()
+ for(const seat of flightMates()){
+ const pilot=snap.people.find(q=>q[0]===seat.pilot)
+ const name=snap.members.find(q=>q[0]===seat.pilot)?.[1]||'pilot'
+ btn('Fly with '+name+(pilot?' · '+Math.ceil(range({x:pilot[3],z:pilot[5]}))+' m':''),()=>{
+ send('ride',{n:seat.pilot,walk:true});openPanel('')
+ })
+ }
  for(const b of vehicleRoster().sort((a,b)=>range(a)-range(b)))
  btn((b.id<0?'Cargo raft · '+b.load+' ore':hullName(b.type))+' · '+Math.ceil(range(b))+' m',()=>walkTo(b))
  const planes=snap.parked.filter(b=>b.type===4&&b.crew===me[2]&&(b.drone||b.cost))
@@ -2099,7 +2126,7 @@ const clouds=group(s),heavens=group(s)
  if(k==='escape'||k==='tab'){openPanel(dialog?'':k==='tab'?'tribe':'scenarios');return}
  if(dialog)return
  if('wasd'.includes(k)||k==='f')locator=0
- if(k==='k'){rideAction();return}
+ if(k==='k'||k==='enter'){rideAction(k);return}
  if(k==='y'){buoyRun();return}
  if(k==='v')switchCam()
  if(k==='z'&&me?.[7]){yaw=me[13];pitch=first?seatPitch(me[7]):-.27;return}
@@ -2156,8 +2183,11 @@ const clouds=group(s),heavens=group(s)
  if(dialog==='routes'&&(priorCrew!==snap.crew||priorParked!==snap.parked))$('menu').refreshFerries?.()
  if(dialog==='lines'&&priorCrew!==snap.crew)$('menu').refreshLines?.()
  if(before&&!me[7]){first=oldFirst;zoom=oldZoom;pitch=-.18;$('cross').hidden=!first}
+ if(before&&before!==me[7]&&[3,6].includes(before)&&[3,6].includes(me[7])){
+ keys.clear();yaw=lastBearing=me[13];pitch=first?seatPitch(me[7]):-.27;zoom=13
+ }
  if(me[7]&&!before){$('toast').hidden=true;oldFirst=first;oldZoom=zoom;placement=null;yaw=me[13];lastBearing=yaw;pitch=seatPitch(me[7]);locator=0
- if(me[7]>=3){first=false;zoom=me[7]===5?7:me[7]===6?6:me[7]===3?13:19;pitch=-.29;
+ if(me[7]>=3){first=false;zoom=me[7]===5?7:me[7]===6&&!flightSeat()?6:me[7]===3||me[7]===6?13:19;pitch=-.29;
  if(me[7]===5&&d.rovers?.find(q=>q.driver===id)?.design.bed){yaw-=.85;zoom=8;pitch=-.33}
  $('cross').hidden=true}}
  historyBuffer.push(d,snapshotAt)
@@ -2190,7 +2220,10 @@ const clouds=group(s),heavens=group(s)
  onresize=bounds;bounds();focusGame();conn()
  // A timed practice course offshore. These visual markers never block normal shipping.
  const rideButton=document.createElement('button')
- rideButton.id='ride';rideButton.onclick=rideAction
+ rideButton.id='ride'
+ let pressedSeat
+ rideButton.onpointerdown=()=>{pressedSeat=rideButton.seat}
+ rideButton.onclick=e=>rideAction(null,e.detail?pressedSeat:rideButton.seat)
  rideButton.style.cssText='display:none;position:fixed;left:20px;bottom:112px;background:#ffcb6d;color:#182c30;padding:11px 15px;max-width:45vw;z-index:2'
  document.body.append(rideButton)
  const trialButton=document.createElement('button')
@@ -2251,11 +2284,17 @@ const clouds=group(s),heavens=group(s)
  let f=v(X(yaw)*Z(pitch),X(pitch),-Z(yaw)*Z(pitch))
  let anchor=cameraPos.clone().add(v(0,!awake?.69:mode?2.12:1.59,0))
  if(mode===6)anchor.y-=1.17
- const onDeck=first&&(mode===1||mode===2||mode===6)
+ const observer=mode===6&&flightSeat()
+ const onDeck=first&&(mode===1||mode===2||mode===6&&!observer)
  if(onDeck)anchor.copy(helmEye(rider))
- const inset=onDeck||first&&mode===3
+ const inset=onDeck||first&&(mode===3||!!observer)
  if(document.body.classList.contains('onDeck')!==inset)document.body.classList.toggle('onDeck',inset)
- if(first&&mode===3)cockpit(cam,rider,yaw,pitch)
+ if(first&&observer){
+ cam.position.copy(helmEye(rider))
+ cam.quaternion.setFromEuler(new T.Euler(rider[11],-rider[13],rider[12],'YXZ'))
+ cam.rotateY(rider[13]-yaw);cam.rotateX(pitch)
+ }
+ else if(first&&mode===3)cockpit(cam,rider,yaw,pitch)
  else if(first){
  if(mode===4){anchor.y+=4.8;anchor.addScaledVector(f,1.45)}
  cam.position.copy(anchor);cam.lookAt(anchor.clone().add(f))}
@@ -2400,7 +2439,12 @@ const clouds=group(s),heavens=group(s)
  pilot.rotation.set(hullPitch,-heading,hullRoll,'YXZ')
  pilot.position.add((k===1?v(.54,.185,1.19):v(0,.31,.34)).applyQuaternion(pilot.quaternion))
  }
- if(k===3&&n===id)flightDials(g,hullPitch,hullRoll,extra.speed,extra.climb)
+ if(k===3){
+ const pilot=draw('pilot'+n,seatedPerson,px,py,pz,-heading,n!==id||!first)
+ pilot.rotation.set(hullPitch,-heading,-hullRoll,'YXZ')
+ pilot.position.add(v(0,.48,-.57).applyQuaternion(pilot.quaternion))
+ if(n===id||observer?.pilot===n)flightDials(g,hullPitch,hullRoll,extra.speed,extra.climb)
+ }
  if(k){g.rotation.order='YXZ';g.rotation.set(hullPitch,-heading,k===3?-hullRoll:hullRoll,'YXZ')}
  }
  for(let [n,mx,mz] of snap.mobs){
@@ -2453,9 +2497,10 @@ const clouds=group(s),heavens=group(s)
  canvas.style.cursor=hovered?'pointer':'default'
  lastUI=now+120;reportTools()
  const seat=crewSeat()
+ rideButton.seat=seat
  rideButton.style.display=seat?'block':'none'
- if(seat)rideButton.textContent='K · '+seat.label
- if(dialog==='vehicles'&&$('menu').roster!==vehicleRoster().map(b=>b.id).join(',')){
+ if(seat)rideButton.textContent=(seat.request?'Enter':'K')+' · '+seat.label
+ if(dialog==='vehicles'&&$('menu').roster!==vehicleListKey()){
  const scroll=$('menu').scrollTop;openPanel('vehicles');$('menu').scrollTop=scroll}
  if(dialog==='vehicles')$('menu').refreshFerries?.()
  if(dialog==='vehicles'){$('menu').refreshHauling?.();$('menu').refreshLift?.()}
@@ -2480,6 +2525,7 @@ if(!mode&&hovered)$('info').textContent=hovered.range>(extra.kit.lens?20:12)?'Ap
  if(mode&&extra.kit.anchor&&mode!==3)$('info').textContent='Anchored · J to sail · F to step out'
  else if(mode&&extra.kit.autopilot)$('info').textContent='Autopilot · P to take the helm'
  else if((mode===1||mode===2)&&extra.boat?.tied)$('info').textContent=world.tech[mode]+' · W throttle to cast off · A/D steer · F exit'
+ else if(observer)$('info').textContent='Flight navigator · '+Math.round(y)+' m · '+extra.speed+' m/s · '+(observer.request?'Awaiting pilot · ':'')+'T suggest island · V view · F exit after landing'
  else if(mode===6)$('info').textContent='Navigator · T suggest island · Q fish · V view · F exit'
  else if(mode===5){
  const rover=snap.rovers?.find(q=>q.driver===id)
@@ -2488,7 +2534,7 @@ if(!mode&&hovered)$('info').textContent=hovered.range>(extra.kit.lens?20:12)?'Ap
  const impact=extra.airHit,descent=extra.landingSpeed
  const notice=impact&&impact.part!=='Landing gear'?impact.part+' impact Δv '+impact.dv.toFixed(1)+' m/s · ':
  descent!=null?(descent>4?'Hard landing':'Touchdown')+' · '+descent.toFixed(1)+' m/s down · ':''
- $('info').textContent=notice+(extra.afloat?'Floats · ':'')+'Throttle '+(extra.throttle||0)+'% · '+extra.speed+' m/s · '+Math.round(y)+' m · '+(extra.climb<0?'↓ ':'↑ ')+Math.abs(extra.climb||0)+' m/s · W/S power · A/D bank · ↓/↑ pitch · Q/E rudder · Space brake · Z center · V view · F exit'
+ $('info').textContent=notice+(flightSeat()?.navigator?'Two aboard · '+extra.flightKg+' kg · ':'')+(extra.afloat?'Floats · ':'')+'Throttle '+(extra.throttle||0)+'% · '+extra.speed+' m/s · '+Math.round(y)+' m · '+(extra.climb<0?'↓ ':'↑ ')+Math.abs(extra.climb||0)+' m/s · W/S power · A/D bank · ↓/↑ pitch · Q/E rudder · Space brake · Z center · V view · F exit'
  }
  else if(mode)$('info').textContent=(mode===4?'Rocket · Space or O to launch':world.tech[mode]+' · W throttle · A/D steer')+' · V view · F exit'
  if(placement)$('info').textContent=placement.name+(placement.valid?' · Click to place':' · Site blocked')+' · R rotate · Esc cancel'

@@ -88,7 +88,7 @@ async function connect(legacy=!!process.env.RIDGE_LEGACY,fastOrbit=false,cookie,
  if(d.private.airHit&&!c.airHit){
  c.airHit=d.private.airHit;c.impactFrame=c.snap
  }
- c.inventory=(c.inventory||0)+1;c.kit=d.private.kit;c.deck=d.private.deck}
+ c.inventory=(c.inventory||0)+1;c.kg=d.private.flightKg;c.power=d.private.throttle;c.kit=d.private.kit;c.deck=d.private.deck}
  if(Number.isInteger(d.route))c.route=d.route
  if(d.correct)c.correction=d.correct
  if(Number.isInteger(d.payload)){c.load=d.payload;c.manifest=d.manifest}
@@ -304,6 +304,51 @@ try{
  const dock=await connect()
  await until(()=>dock.snap?.parked.some(b=>b.id===id&&b.rig===1),'refit survives restart')
  console.log('PASS shared rig, owner check, furl and persistent wing sail')
+ await stop()
+ }
+ {
+ await start('midgame','tandem')
+ const pilot=await connect(),mate=await connect(),third=await connect()
+ const row=c=>c.snap?.people.find(p=>p[0]===c.id)
+ const seat=()=>mate.snap?.crew.seats.find(s=>s.plane)
+ pilot.send('vehicle',{n:4,walk:true})
+ await until(()=>seat()?.pilot===pilot.id,'walk to plane')
+ mate.send('ride',{n:pilot.id})
+ await pause(180)
+ assert.equal(row(mate)[7],0,'no remote boarding')
+ mate.send('ride',{n:pilot.id,walk:true})
+ await until(()=>seat()?.navigator===mate.id&&mate.kg===585,'walk to rear cockpit')
+ third.send('ride',{n:pilot.id,walk:true})
+ mate.send('destination',{n:8})
+ await until(()=>seat()?.suggestion===8,'flight suggestion')
+ pilot.send('adopt',{n:8})
+ for(let i=0;i<36&&row(pilot)[4]<12;i++){
+ pilot.send('move',{keys:'wu'})
+ await pause(200)
+ }
+ assert.ok(row(pilot)[4]>10,'loaded climb')
+ mate.send('vehicle')
+ mate.send('requestFlight',{n:pilot.id})
+ await until(()=>seat()?.request,'control request')
+ const request=seat().request
+ third.send('giveFlight',{n:mate.id,request})
+ pilot.send('giveFlight',{n:mate.id,request:request-1})
+ await pause(120)
+ assert.equal(row(mate)[7],6,'no airborne exit or stale transfer')
+ assert.equal(row(third)[7],0)
+ assert.equal(seat().pilot,pilot.id)
+ pilot.send('giveFlight',{n:mate.id,request})
+ await until(()=>seat()?.pilot===mate.id&&seat().navigator===pilot.id&&mate.power===100,'powered seat swap')
+ assert.ok(row(mate)[4]>10)
+ assert.equal(mate.kg,585)
+ mate.send('move',{keys:'d'})
+ await until(()=>Math.abs(row(mate)[12])>.1,'new pilot banks')
+ const positions=mate.snap.people.filter(q=>q[0]===pilot.id||q[0]===mate.id)
+ assert.ok(Math.abs(positions[0][12]+positions[1][12])<.01,'passenger rotates with aircraft')
+ mate.ws.close()
+ await until(()=>row(pilot)?.[7]===3&&pilot.kg===520&&pilot.power===100,'flying pilot disconnect')
+ assert.ok(row(pilot)[4]>10)
+ console.log('PASS two-seat takeoff, rear navigation, consent, bank, airborne handover and pilot loss')
  await stop()
  }
  {

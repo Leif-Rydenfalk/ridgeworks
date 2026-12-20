@@ -1,4 +1,4 @@
-import {airframe,sinkage,cargoRoll} from './harbor.mjs'
+import {flightMass,airframe,sinkage,cargoRoll} from './harbor.mjs'
 // Assisted trim, dynamic pressure lift and coordinated turns. Metres and seconds.
 export function fly(p,dt,terrain,heightAt,t=0,current){
  const key=k=>+p.keys.includes(k),limit=(x,a,b)=>Math.min(b,Math.max(a,x))
@@ -25,10 +25,11 @@ export function fly(p,dt,terrain,heightAt,t=0,current){
  trimSea=Math.atan2(a+b-c-d,6.4)+.045*plane
  list=Math.atan2(b+d-a-c,4.36)
  }
+ const ratio=520/flightMass(p)
  const authority=Math.min(1,speed/18)
  p.spin+=((ground?list:bank*.98*authority)-p.roll)*18*dt-p.spin*6*dt
  p.roll+=p.spin*dt
- const trim=p.kit.glide&&speed>23?limit((9.81/(speed**2*Math.cos(p.roll))-.011)/.043,-.22,.16):limit((30-speed)*.009,-.21,.09)
+ const trim=p.kit.glide&&speed>23?limit((9.81/(ratio*speed**2*Math.cos(p.roll))-.011)/.043,-.22,.16):limit((30-speed)*.009,-.21,.09)
  p.omega+=((elevator*.32*authority+(ground?trimSea:trim)-p.pitch)*16-6*p.omega)*dt
  p.pitch+=p.omega*dt
  const turn=ground?(rudder||bank)*.82*authority:9.81*Math.tan(p.roll)/Math.max(speed,14)+rudder*.24*authority
@@ -36,8 +37,8 @@ export function fly(p,dt,terrain,heightAt,t=0,current){
  p.yawRate=yaw*Math.exp(-(ground?6:3)*dt)
  p.bearing=(p.bearing+(turn+yaw)*dt)%(Math.PI*2)
  const alpha=p.pitch-Math.atan2(p.vy,Math.max(6,speed))
- const lift=speed**2*limit(.011+.043*alpha,-.013,.022)*limit(2.4-3*Math.abs(alpha),.24,1)
- speed=Math.max(0,speed+dt*(15*p.throttle-speed**2*(.005+.012*alpha**2)-(ground?0:9.81*Math.sin(p.pitch))-(ground?brake?16:wet?Math.min(2.8,speed*.14):1:0)))
+ const lift=ratio*speed**2*limit(.011+.043*alpha,-.013,.022)*limit(2.4-3*Math.abs(alpha),.24,1)
+ speed=Math.max(0,speed+dt*(ratio*(15*p.throttle-speed**2*(.005+.012*alpha**2))-(ground?0:9.81*Math.sin(p.pitch))-(ground?brake?16:wet?Math.min(2.8,speed*.14):1:0)))
  speed+=Math.min(0,ahead)*Math.exp(-(ground?5*(1-free):1.4)*dt)
  p.vx=Math.sin(p.bearing)*speed+Math.cos(p.bearing)*slip
  p.vz=-Math.cos(p.bearing)*speed+Math.sin(p.bearing)*slip
@@ -118,10 +119,11 @@ function strike(p,q,a,b,n,depth,otherVelocity){
  const rate=body=>body.yawRate||0
  const velocity=q??otherVelocity
  const closing=(p.vx-(velocity?.vx||0))*n.x+(p.vy-(velocity?.vy||0))*n.y+(p.vz-(velocity?.vz||0))*n.z+l*rate(p)-(q?r*rate(q):0)
- // Equal mass aircraft, I/m = 6 m². Parked craft and foundations are fixed.
- const share=q ? .5 : 1
- const dv=Math.max(0,-1.12*closing)/(1/share+(l*l+r*r)/6)
- function apply(body,sign,arm,point){
+ // I/m = 6 m². The impulse is shared by inverse mass, including passengers.
+ const ia=1/flightMass(p),ib=q?1/flightMass(q):0
+ const impulse=Math.max(0,-1.12*closing)/(ia*(1+l*l/6)+ib*(1+r*r/6))
+ function apply(body,sign,arm,point,inverse){
+ const share=inverse/(ia+ib),dv=inverse*impulse
  body.x+=sign*n.x*depth*share
  body.y+=sign*n.y*depth*share
  body.z+=sign*n.z*depth*share
@@ -132,8 +134,8 @@ function strike(p,q,a,b,n,depth,otherVelocity){
  if(dv>5)body.throttle=0
  }
  }
- apply(p,1,l,a)
- if(q)apply(q,-1,r,b)
+ apply(p,1,l,a,ia)
+ if(q)apply(q,-1,r,b,ib)
 }
 function touch(p,q,points,other,otherVelocity){
  let nearest

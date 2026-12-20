@@ -31,7 +31,7 @@ async function main(){
  port=ready.port
  }
  const browser=await chromium.launch({executablePath:process.env.CHROME||'/usr/bin/google-chrome',args:['--enable-unsafe-swiftshader']})
- const page=await browser.newPage({deviceScaleFactor:process.env.RIDGE_CLASS||process.env.RIDGE_RESUME ? .65 : process.env.RIDGE_HARBOR ? .7 : process.env.RIDGE_AIR||process.env.RIDGE_LIFT||process.env.RIDGE_PATROL||process.env.RIDGE_SAMPLE||process.env.RIDGE_COPPER||process.env.RIDGE_WING||process.env.RIDGE_YARD||process.env.RIDGE_SORTIE ? .48 : process.env.RIDGE_CHASSIS||process.env.RIDGE_BELT||process.env.RIDGE_FREIGHT ? .55 : process.env.RIDGE_LINES||process.env.RIDGE_STOCK||process.env.RIDGE_TRADE||process.env.RIDGE_PASSENGER||process.env.RIDGE_RIG||process.env.RIDGE_DECK||process.env.RIDGE_HELM ? .6 : 1,viewport:{width:1152,height:720}})
+ const page=await browser.newPage({deviceScaleFactor:process.env.RIDGE_TANDEM||process.env.RIDGE_CLASS||process.env.RIDGE_RESUME ? .65 : process.env.RIDGE_HARBOR ? .7 : process.env.RIDGE_AIR||process.env.RIDGE_LIFT||process.env.RIDGE_PATROL||process.env.RIDGE_SAMPLE||process.env.RIDGE_COPPER||process.env.RIDGE_WING||process.env.RIDGE_YARD||process.env.RIDGE_SORTIE ? .48 : process.env.RIDGE_CHASSIS||process.env.RIDGE_BELT||process.env.RIDGE_FREIGHT ? .55 : process.env.RIDGE_LINES||process.env.RIDGE_STOCK||process.env.RIDGE_TRADE||process.env.RIDGE_PASSENGER||process.env.RIDGE_RIG||process.env.RIDGE_DECK||process.env.RIDGE_HELM ? .6 : 1,viewport:{width:1152,height:720}})
  const errors=[]
  page.on('pageerror',e=>{console.error(e);errors.push(e.message)})
  const shot=name=>page.screenshot({path:join(dir,name+'.jpg'),quality:80})
@@ -590,6 +590,60 @@ async function main(){
  await shot('twin-sail')
  assert.deepEqual(errors,[])
  console.log('PASS browser fit three raft parts, salvage centerboard, weigh anchor')
+ return
+ }
+ if(process.env.RIDGE_TANDEM){
+ page.setDefaultTimeout(90000)
+ const origin='http://127.0.0.1:'+port
+ await page.goto(origin)
+ await page.locator('#info').filter({hasText:'Board Motorboat'}).waitFor()
+ const pilot=new WebSocket(origin.replace('http','ws')+'/mp',{headers:{Origin:origin}})
+ const {unpackMotion}=await import('../rules/snapshot.mjs')
+ pilot.binaryType='arraybuffer'
+ let snap,answer=false
+ pilot.onmessage=({data})=>{
+ if(typeof data==='string')return
+ snap=unpackMotion(data,snap)
+ const seat=snap.crew?.seats?.find(s=>s.plane)
+ if(answer&&seat?.request){
+ answer=false
+ pilot.send(JSON.stringify({op:'giveFlight',n:seat.navigator,request:seat.request}))
+ }
+ }
+ await once(pilot,'open')
+ try{
+ for(const m of [{op:'name',name:'Finch'},{op:'vehicle',n:4,walk:true}])pilot.send(JSON.stringify(m))
+ await page.getByRole('button',{name:'Vehicles',exact:true}).click()
+ await page.locator('#menu button').filter({hasText:'Fly with Finch'}).click()
+ await page.locator('#info').filter({hasText:'Flight navigator'}).waitFor()
+ await shot('tandem')
+ await press('v');await press('z')
+ await page.locator('body.onDeck').waitFor()
+ await shot('observer')
+ answer=true
+ await press('k')
+ await page.locator('#info').filter({hasText:'Two aboard · 585 kg'}).waitFor()
+ await press('v')
+ await page.keyboard.down('w');await page.keyboard.down('ArrowDown')
+ await page.locator('#info').filter({hasText:/Throttle 100% · [0-9]+ m[/]s · [1-9][0-9] m/}).waitFor()
+ await page.keyboard.up('w');await page.keyboard.up('ArrowDown')
+ await shot('tandem-flight')
+ const seat=snap.crew.seats.find(s=>s.plane)
+ pilot.send(JSON.stringify({op:'destination',n:8}))
+ const button=page.locator('#ride')
+ await button.filter({hasText:'Mark iron'}).waitFor()
+ await button.dispatchEvent('pointerdown')
+ pilot.send(JSON.stringify({op:'requestFlight',n:seat.pilot}))
+ await button.filter({hasText:'Give controls to Finch'}).waitFor()
+ await button.dispatchEvent('click',{detail:1})
+ await page.waitForTimeout(500)
+ assert.equal(snap.crew.seats.find(s=>s.plane).pilot,seat.pilot,'old map click never transfers controls')
+ await button.filter({hasText:'Give controls to Finch'}).click()
+ await page.locator('#info').filter({hasText:'Flight navigator'}).waitFor()
+ }finally{pilot.close()}
+ await page.locator('#info').filter({hasText:/^Throttle|^Floats · Throttle/}).waitFor()
+ assert.deepEqual(errors,[])
+ console.log('PASS browser walk to rear cockpit, observer view, pilot approval and two-person takeoff, stale button and pilot disconnect')
  return
  }
  if(process.env.RIDGE_PASSENGER){

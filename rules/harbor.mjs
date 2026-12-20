@@ -62,7 +62,7 @@ export function landing(p,crews,ground){
  // Prefer the deck on either side over jumping into water. Also check bow and stern.
  const c=Math.cos(p.bearing),s=Math.sin(p.bearing)
  let best
- for(const [side,along] of [[-2.35,0],[2.35,0],[0,-3],[0,3.1]]){
+ for(const [side,along] of p.mode===3?[[-2,2],[2,2],[-2,-2],[2,-2]]:[[-2.35,0],[2.35,0],[0,-3],[0,3.1]]){
  const x=p.x+c*side+s*along,z=p.z+s*side-c*along
  if(Math.abs(x)>810||Math.abs(z)>810)continue
  const y=ground(x,z),floor=deckHeight(x,z,crews,y)
@@ -253,7 +253,7 @@ function marineHit(points,box,top,locked=false){
  }
  return best
 }
-const planeKg=520
+export const flightMass=p=>520+(p.hull?.passenger?65:0)
 function resolveSeaplane(p,moving,moored,piers){
  const flying=p.mode===3
  let points,changed=false
@@ -265,7 +265,7 @@ function resolveSeaplane(p,moving,moored,piers){
  const {point,depth,x,y,z}=hit
  // Buoyancy supports the boat vertically. Only the aircraft moves up.
  // The lever arm and inverse yaw inertia give point velocity at impact.
- const ia=flying?1/planeKg:0,ib=q?1/mass(q):0
+ const ia=flying?1/flightMass(p):0,ib=q?1/mass(q):0
  const ra=(point.x-p.x)*z-(point.z-p.z)*x
  const rb=q?(point.x-q.x)*z-(point.z-q.z)*x:0
  const ja=ia/6,jb=q?inverseInertia(boatBox,ib):0

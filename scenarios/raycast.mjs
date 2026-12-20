@@ -1,5 +1,6 @@
 // Exercise actual meshes and the campaign picker with Three.js, without a browser or display.
 import assert from 'node:assert/strict'
+import {followPilot} from '../rules/vehicles.mjs'
 import {T,mergeGeometries,coast,base,section,built} from './engine.mjs'
 if(built.includes('id="game-source"'))assert.ok(built.includes(coast),'stale campaign payload')
 const makeBudget=new Function(section(coast,'function frameBudget','function islandRun')+';return frameBudget')()
@@ -24,7 +25,7 @@ const setup=[
  section(coast,' function showRig',' function drawCrane'),
  section(coast,' const mineRay=',' let hints=false')
 ].join('\n')
-new Function('T','mergeGeometries','assert',`
+new Function('T','mergeGeometries','assert','followPilot',`
 const pi=Math.PI,V=T.Vector3,s=new T.Scene(),cam=new T.PerspectiveCamera(68,16/9,.06,3800)
 const me={},awake=true,dialog=false,models=new Map(),document={pointerLockElement:true},first=true
 const innerWidth=1600,innerHeight=900,world={islands:[]},cameraPos=new V(),extra={kit:{}}
@@ -122,6 +123,13 @@ console.log('PASS loaded raft and motorboat seat transforms, forward visibility,
  plane.position.set(row[3],row[4],row[5])
  plane.rotation.set(tilt,-row[13],-bank,'YXZ')
  plane.updateMatrixWorld(true)
+ const mate={}
+ followPilot(mate,{mode:3,x:row[3],y:row[4],z:row[5],bearing:row[13],pitch:tilt,roll:bank})
+ const observer=[4,'Observer',0,mate.x,mate.y,mate.z,0,6,100,0,true,mate.pitch,mate.roll,mate.bearing]
+ const eye=helmEye(observer)
+ assert.ok(plane.worldToLocal(eye.clone()).distanceTo(v(0,2.655,.84))<1e-6)
+ const ray=new T.Raycaster(eye,v(0,0,-1).applyQuaternion(plane.quaternion),.06,6)
+ assert.ok(!ray.intersectObject(plane).length,'rear seat clears airframe')
  flightDials(plane,tilt,bank,30,-6)
  assert.ok(Math.abs(plane.getObjectByName('groundSpeed').rotation.z)<1e-6)
  assert.ok(plane.getObjectByName('verticalSpeed').rotation.z>1)
@@ -158,5 +166,5 @@ for(let tier of [0,1]){
  assert.equal(mineTarget(800,450),null)
  models.clear();s.remove(wall);document.pointerLockElement=true
  }}
-`)(T,mergeGeometries,assert)
+`)(T,mergeGeometries,assert,followPilot)
 console.log('PASS Three.js island raycasts on wood, ore, coal, quartz, palms, delegated clicks and solid occlusion')

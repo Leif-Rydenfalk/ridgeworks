@@ -6,7 +6,7 @@ import {packFleet,packOrbit,flightBase,flightDelta,readControls,cruiseLimit,pack
 import {makePatrols,advancePatrols,patrolHit,reroute,contacts,freshYard,describe,commission,scheduleShips,startQueued,yardNeeds,advanceYards,aimTarget} from './rules/orbital.mjs'
 import {tradeOrder,tradeView} from './rules/trade.mjs'
 import {voyagePorts,deckStatus,handleDeck,flow,sailing,order,labor,installCrane,supplyProject,stopProject,charter,freight,helm,berth,shipment,restock} from './rules/maritime.mjs'
-import {carried,cutsPier,deckHeight,landing,harborContacts,payloadKg,sinkage,driftYaw,mass,refit,rudderGain} from './rules/harbor.mjs'
+import {flightMass,carried,cutsPier,deckHeight,landing,harborContacts,payloadKg,sinkage,driftYaw,mass,refit,rudderGain} from './rules/harbor.mjs'
 import {parking,bookFerry,recall} from './rules/ferry.mjs'
 import {reaperPlan,cutDeposit,haul,setHauling,loadRover,unloadRover,trailPlan,roverSpec,roverObstacles,driveRover,depot,loadSize} from './rules/rover.mjs'
 import {recoveryPower,requestLift,advanceLift,hullTypes,reach,launchHull,clearStarterLane,board,trackHull,park,embark,detach,followPilot,passHelm} from './rules/vehicles.mjs'
@@ -143,7 +143,7 @@ function releaseHull(p){
  seatsChanged=true
  const mate=players.get(p.hull.passenger)
  if(passHelm(p,mate)){
- tell(mate,'You have the helm · W throttle · A/D steer')
+ tell(mate,mate.mode===3?'You have flight controls · W/S power · A/D bank':'You have the helm · W throttle · A/D steer')
  return
  }
  park(p,p.mode===3?runwayHeight(p):beachHeight(nearby(p),p.x,p.z))
@@ -280,8 +280,28 @@ function act(p,m){
  p.privateAt=undefined
  return tell(p,notice)
  }
+ if(m.op==='requestFlight'){
+ const pilot=players.get(p.pilotId)
+ if(pilot?.mode!==3||pilot.id!==arg||pilot.hull?.passenger!==p.id)return
+ if(pilot.controlRequest>t)return
+ pilot.controlRequest=t+15;seatsChanged=true
+ return tell(pilot,p.name+' requests flight controls · Enter to swap')
+ }
+ if(m.op==='giveFlight'){
+ if(p.mode!==3||p.hull?.passenger!==arg||!(p.controlRequest>t)||m.request!==p.controlRequest)return
+ const mate=players.get(arg)
+ if(!passHelm(p,mate,true))return
+ seatsChanged=true
+ tell(mate,'You have flight controls · W/S power · A/D bank')
+ return tell(p,'You are navigating · T to suggest an island')
+ }
  if(m.op==='ride'){
  const pilot=players.get(arg)
+ if(pilot?.mode===3&&pilot.y>Math.max(0,runwayHeight(pilot))+.6)return tell(p,'Wait for the plane to land')
+ if(m.walk&&!p.mode&&!p.carry&&pilot?.mode===3&&pilot.crew===p.crew&&!pilot.hull?.passenger&&pilot.hull?.id>0&&Math.hypot(pilot.vx,pilot.vy,pilot.vz)<=3){
+ p.approach=pilot.hull;p.walkPilot=pilot.id;p.bestRange=Infinity;p.until=t+12
+ return tell(p,'Walking to the rear seat · WASD cancels')
+ }
  const problem=embark(p,pilot)
  if(problem)return tell(p,problem)
  seatsChanged=true
@@ -316,12 +336,12 @@ function act(p,m){
  return tell(p,'Suggested '+resources[tier]+' #'+arg)
  }
  p.kit.autopilot=false
- return tell(p,resources[tier]+' island · '+Math.round(distance(p,p.pin))+' m · P to navigate')
+ return tell(p,resources[tier]+' island · '+Math.round(distance(p,p.pin))+(p.mode===3?' m · follow the bearing':' m · P to navigate'))
  }
  if(m.op==='action'){
  if(p.mode>=3&&['autopilot','anchor','cruise','rudder','drift','sail'].includes(m.action))return tell(p,'Boat controls only')
  if((p.hull||p.pilotId)&&m.action==='embassy')return tell(p,'Step out before travelling')
- let fail=use(m.action,{p,c,t,a,delegate:!!m.delegate,dist:distance,crews,islands,monsters,shots,height:beachHeight(a,p.x,p.z),group:members(c.id)})
+ let fail=use(m.action,{p,c,t,a,releaseHull,delegate:!!m.delegate,dist:distance,crews,islands,monsters,shots,height:beachHeight(a,p.x,p.z),group:members(c.id)})
  if(p.hull&&!p.mode)releaseHull(p)
  if(!fail&&p.tied&&(p.kit.anchor||p.kit.autopilot||p.kit.drift||p.kit.cruise)){
  p.tied=false;p.privateAt=undefined
@@ -468,6 +488,7 @@ function act(p,m){
  }
  if(m.op==='forage'&&near&&p.y<6&&!(p.forage>t)){p.forage=t+10;c.food++;tell(p,'Gathered fruit');return}
  if(m.op==='fish'){
+ if(p.mode===3||players.get(p.pilotId)?.mode===3)return tell(p,'Leave the plane before fishing')
  if(beachHeight(a,p.x,p.z)>1.3)return tell(p,'Cast from the shoreline')
  if(p.catchAt>t)return tell(p,'Wait for another bite')
  p.catchAt=t+(p.kit.hook?3:6);let n=c.tools.includes(1)?3:1;c.food+=n;tell(p,'Caught '+n+' fish');return}
@@ -506,7 +527,7 @@ function act(p,m){
  if(p.carry)return tell(p,'Place the machine with U before boarding')
  if(p.hull||p.pilotId){
  const pilot=players.get(p.pilotId)||p
- if(p.mode===3&&p.y>Math.max(0,runwayHeight(p))+.6)return tell(p,'Land before leaving the plane')
+ if(pilot.mode===3&&pilot.y>Math.max(0,runwayHeight(pilot))+.6)return tell(p,'Land before leaving the plane')
  if(Math.hypot(pilot.vx,pilot.vz,pilot.vy)>3)return tell(p,'Slow down before stepping out')
  const foot=landing(pilot,crews,(x,z)=>beachHeight(a,x,z))
  if(!foot)return tell(p,'Find a clear place to step out')
@@ -518,7 +539,7 @@ function act(p,m){
  p.approach=null
  if(board(p,b,nearbyHull(b)))seatsChanged=true
  else{
- if(m.walk||m.id){p.approach=b;p.bestRange=Infinity;p.until=t+12;return tell(p,'Walking to '+(b.type===6?'Trail rover':tech[b.type])+' · WASD cancels')}
+ if(m.walk||m.id){p.walkPilot=null;p.approach=b;p.bestRange=Infinity;p.until=t+12;return tell(p,'Walking to '+(b.type===6?'Trail rover':tech[b.type])+' · WASD cancels')}
  return tell(p,'Walk closer to the '+(b.type===6?'Trail rover':tech[b.type])+' · '+Math.ceil(distance(b,p))+' m')}
  return}
  if(m.op==='eat'&&c.food>0&&p.hunger>0){c.food--;p.hunger=Math.max(0,p.hunger-40);p.hp=Math.min(100,p.hp+(p.kit.pouch?35:10));return}
@@ -654,6 +675,13 @@ function step(dt){
  if(range<p.bestRange-.5){p.bestRange=range;p.until=t+12}
  if(f||side||p.mode||!c.hulls.includes(b)&&!c.routes.includes(b))p.approach=null
  else if(b.liftFlight||b.transfer!=null||b.ferry||b.merchant){p.approach=null;tell(p,'Vehicle reserved for a crossing')}
+ else if(p.walkPilot){
+ const pilot=players.get(p.walkPilot)
+ if(t>p.until||pilot?.hull!==b||pilot.mode!==3||b.passenger||pilot.y>Math.max(0,runwayHeight(pilot))+.6||Math.hypot(pilot.vx,pilot.vy,pilot.vz)>3){
+ p.approach=null;tell(p,'Rear seat unavailable')
+ }else if(range<=5.5&&Math.abs(b.y-p.y)<=2.2){p.approach=null;act(p,{op:'ride',n:pilot.id})}
+ else{f=1;heading=Math.atan2(b.x-p.x,p.z-b.z)}
+ }
  else if(b.driver||t>p.until){tell(p,b.driver?'Seat taken':'Cannot catch this vehicle');p.approach=null}
  else if(board(p,b,nearbyHull(b))){seatsChanged=true;p.approach=null}
  else{f=1;heading=Math.atan2(b.x-p.x,p.z-b.z)}
@@ -1038,8 +1066,8 @@ function broadcast(){
  }
  const rigs=land.filter(p=>p.mode===1).map(p=>[p.id,p.hull?.rig||0,!!p.kit.sail&&!p.rowing,!!p.rowing])
  const seats=crews.map(()=>[])
- for(const p of land)if(p.hull?.id>0&&(p.mode===1||p.mode===2))
- seats[p.crew].push({pilot:p.id,navigator:p.hull.passenger,suggestion:p.suggestion})
+ for(const p of land)if(p.hull?.id>0&&[1,2,3].includes(p.mode))
+ seats[p.crew].push({pilot:p.id,navigator:p.hull.passenger,suggestion:p.suggestion,plane:p.mode===3||undefined,request:p.controlRequest>t?p.controlRequest:undefined})
  const orders=crews.map(c=>{
  if(c.tech<5)return
  const order=c.freight||{revision:0}
@@ -1220,7 +1248,7 @@ function broadcast(){
  const deck=skipper?.hull&&deckStatus(c,skipper,nearby(skipper))
  const boat=p.mode===1||p.mode===2?{kg:mass(p),tied:p.tied||undefined,rowing:p.rowing||undefined,id:p.hull?.id,rig:p.hull?.rig||0,impact:p.lastImpact?.until>t?p.lastImpact:undefined}:undefined
  // Separate WebSocket messages in a single write. Never memoize private inventory.
- const inventory={afloat:p.mode===3&&p.afloat||undefined,landingSpeed:p.mode===3?p.landingSpeed:undefined,airHit:p.mode===3&&p.lastImpact?.until>t?p.lastImpact:undefined,deck,...privateState(p,groundAt(p,nearby(p))),boat,flow:flow(p.x,p.z)}
+ const inventory={flightKg:skipper?.mode===3?flightMass(skipper):undefined,afloat:p.mode===3&&p.afloat||undefined,landingSpeed:p.mode===3?p.landingSpeed:undefined,airHit:p.mode===3&&p.lastImpact?.until>t?p.lastImpact:undefined,deck,...privateState(p,groundAt(p,nearby(p))),boat,flow:flow(p.x,p.z)}
  bytes=Buffer.concat([bytes,textFrame(serialize({private:inventory}))])
  }
  if(!sock.sendFrame(bytes,inventoryDue?2:1))continue
@@ -1323,6 +1351,16 @@ if(process.argv.includes('--test')){
  }
  check(p.mode===3&&p.y>10&&p.throttle===1&&!p.lastImpact&&plane.z===p.z,'loaded camp runway clears wave buoys and climbs')
  spawn(p)
+ Object.assign(p,{x:plane.x,y:plane.y,z:plane.z})
+ act(p,{op:'vehicle',id:plane.id})
+ const relief=player(0);Object.assign(relief,{x:p.x,y:p.y,z:p.z})
+ act(relief,{op:'ride',n:p.id})
+ check(relief.pilotId===p.id,'rear seat boarded before bailout')
+ Object.assign(p,{y:25,vy:4,vz:-37,throttle:.84,airborne:true})
+ trackHull(p)
+ act(p,{op:'action',action:'parachute'})
+ check(!p.mode&&p.chute&&!p.hull&&!p.vy&&relief.mode===3&&relief.hull===plane&&plane.driver===relief.id&&relief.vy===4&&relief.vz===-37&&relief.throttle===.84,'parachute leaves navigator flying with the original climb and power')
+ leave(relief);spawn(p);p.chute=false
  p.x=-12;p.z=-144;p.y=1.5;p.face=-Math.PI/2
  let forge=c.built.find(b=>b.k===12)
  act(p,{op:'lift'});check(p.carry===forge&&forge.off,'lift whole furnace')

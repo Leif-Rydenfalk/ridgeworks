@@ -233,6 +233,14 @@ Other pilots see the orientation and layout of a ship with up to 384 welded bloc
 
 ![Island navigation](evidence/iron-island.jpg)
 
+### Fly together
+
+Wait for a teammate to take the front seat. Open **Vehicles → Fly with** to walk to the rear seat, or press K beside the plane. A moving plane must land and slow below 3 m/s. A second person adds 65 kg to the 520 kg plane. Allow more runway before climbing.
+
+As navigator, press V to look over the pilot’s shoulder and T to suggest a landing island. The pilot can mark your suggestion with K. Press K in the rear seat to request flight controls. The pilot has 15 seconds to press Enter or click **Give controls**. You swap seats with the same airspeed, throttle and bank. If the pilot disconnects the navigator takes over. F lets either player step out after landing.
+
+Run `RIDGE_TANDEM=1 npm run test:boarding` for the browser flight scenario. The network suite also checks airborne control transfer and recovery after losing the pilot.
+
 ### Seaplane cockpit
 
 Board a plane for the orbit camera. V switches to the pilot seat. Drag to look over either wing while flying and press Z to face forward. On the left, each tick is 5 m/s of horizontal ground speed. The middle bar shows the horizon relative to the wings. On the right, straight up means level flight. Each tick clockwise means 2 m/s of climb and each tick counterclockwise means 2 m/s of descent.
