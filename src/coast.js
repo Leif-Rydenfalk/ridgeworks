@@ -266,6 +266,24 @@ const clouds=group(s),heavens=group(s)
  box(o,white,0,.87,1.45,1.96,.25,.58);box(o,0x16758a,0,1.02,1.74,1.96,.54,.15)
  }else if(k===3){
  cyl(o,orange,0,1,0,.71,6.4,.28).rotation.x=pi/2;box(o,white,0,1,0,9.1,.25,1.74);box(o,dark,0,1.51,-.77,1,.7,1.67)
+ box(o,0x65c8db,0,1.58,-.77,1.04,.47,1.46)
+ box(o,white,0,1.83,-.77,1.1,.11,1.65)
+ for(const side of [-1,1]){
+ box(o,orange,side*4.19,1,0,.74,.28,1.75)
+ box(o,0x087c91,side*3.43,1,0,.27,.27,1.75)
+ box(o,side<0?red:0x34df97,side*4.51,1,-.62,.16,.23,.35)
+ box(o,dark,side*.96,.62,.34,.12,.86,.15).rotation.z=side*.34
+ cyl(o,black,side*1.08,.28,.34,.28,.21).rotation.z=pi/2
+ cyl(o,white,side*1.08,.28,.34,.13,.25).rotation.z=pi/2
+ }
+ for(const side of [-1,1]){
+ box(o,0x087c91,side*1.09,.23,0,.47,.31,3.35)
+ box(o,orange,side*1.09,.39,0,.49,.07,3.36)
+ box(o,0x087c91,side*1.09,.34,-1.91,.47,.3,.67).rotation.x=.44
+ }
+ cyl(o,dark,0,.36,-2.32,.068,.47)
+ cyl(o,black,0,.21,-2.32,.21,.18).rotation.z=pi/2
+ box(o,0x087c91,0,2.21,2.75,.22,.27,1.02)
  box(o,orange,0,1.46,2.75,.2,1.86,1);box(o,white,0,1,2.61,3.6,.21,.82)
  }else{
  mesh(o,rock,0x733963,0,1.1,0,1.36,1.44,1.1)
@@ -1864,7 +1882,13 @@ if(!mode&&hovered)$('info').textContent=hovered.range>(extra.kit.lens?20:12)?'Ap
  else if(mode===5){
  const rover=snap.rovers?.find(q=>q.driver===id)
  $('info').textContent=(rover?.design.auxiliary&&rover.design.bed&&rover.design.drum?'Combine · ':rover?.design.bed?'Tipper · ':'Trail rover · ')+(rover?loadSize(rover):0)+'/'+(rover?.design.capacity||24)+(rover?.design.circuit?' · '+(rover.powered??0)+' powered'+(rover.design.switchable?' · Q switch '+(rover.switchOn?'ON':'OFF'):''):'')+(rover?.design.auxiliary?' · J Aux '+(rover.auxOn?'ON':'OFF'):'')+(rover?.design.drums?.length>1?' · Cutters '+rover.design.drums.map((_,i)=>{const d=i?rover.tools?.[i-1]:rover;return !d?.drumOn?'OFF':d.cut?Math.floor(d.cut/1.3*100)+'%':'ON'}).join(' / '):rover?.design.drum?' · Drum '+(rover.drumOn?(rover.cut?'cutting '+Math.floor(rover.cut/1.3*100)+'%':'ON · touch timber or ore'):'OFF'):'')+(rover?.design.bed?' · Bed '+Math.round((rover.tilt||0)*180/pi)+'° · '+(rover.stalled?'Hoist stalled':rover.design.bed.wired?'Wired hoist':rover.lifting?'Q lower':'Q tip at camp')+' · E load · F exit':' · WASD drive · E load · Slow at camp to unload · F exit')}
- else if(mode)$('info').textContent=(mode===4?'Rocket · Space or O to launch':mode===3?'Throttle '+(extra.throttle||0)+'% · '+extra.speed+' m/s · '+Math.round(y)+' m · W/S power · A/D bank · ↓/↑ pitch · Q/E rudder · Space brake · Z center':world.tech[mode]+' · W throttle · A/D steer')+' · V view · F exit'
+ else if(mode===3){
+ const impact=extra.airHit,descent=extra.landingSpeed
+ const notice=impact&&impact.part!=='Landing gear'?impact.part+' impact Δv '+impact.dv.toFixed(1)+' m/s · ':
+ descent!=null?(descent>4?'Hard landing':'Touchdown')+' · '+descent.toFixed(1)+' m/s down · ':''
+ $('info').textContent=notice+'Throttle '+(extra.throttle||0)+'% · '+extra.speed+' m/s · '+Math.round(y)+' m · '+(extra.climb<0?'↓ ':'↑ ')+Math.abs(extra.climb||0)+' m/s · W/S power · A/D bank · ↓/↑ pitch · Q/E rudder · Space brake · Z center · V view · F exit'
+ }
+ else if(mode)$('info').textContent=(mode===4?'Rocket · Space or O to launch':world.tech[mode]+' · W throttle · A/D steer')+' · V view · F exit'
  if(placement)$('info').textContent=placement.name+(placement.valid?' · Click to place':' · Site blocked')+' · R rotate · Esc cancel'
  nav.children[2].dataset.ready=ready?'yes':''
  nav.children[2].querySelector('i').textContent=mode||ready?'F':'Fleet'

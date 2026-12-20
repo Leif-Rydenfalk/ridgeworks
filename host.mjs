@@ -9,9 +9,9 @@ import {deckStatus,handleDeck,flow,sailing,order,labor,installCrane,supplyProjec
 import {carried,cutsPier,deckHeight,landing,harborContacts,payloadKg,sinkage,driftYaw,mass,refit,rudderGain} from './rules/harbor.mjs'
 import {parking,bookFerry,recall} from './rules/ferry.mjs'
 import {reaperPlan,cutDeposit,haul,setHauling,loadRover,unloadRover,trailPlan,roverSpec,roverObstacles,driveRover,depot,loadSize} from './rules/rover.mjs'
-import {hullTypes,reach,launchHull,board,trackHull,park,embark,detach,followPilot,passHelm} from './rules/vehicles.mjs'
+import {hullTypes,reach,launchHull,clearStarterLane,board,trackHull,park,embark,detach,followPilot,passHelm} from './rules/vehicles.mjs'
 import {systemLayout,surfaceSites,advanceSites,extract} from './rules/surface.mjs'
-import {integrate,fly} from './rules/motion.mjs'
+import {integrate,fly,aircraftContacts} from './rules/motion.mjs'
 import {checkpointSource,manifest,stow,settleCargo,minerals} from './rules/surface.mjs'
 import http from 'node:http'
 import {randomBytes,createHash} from 'node:crypto'
@@ -134,6 +134,7 @@ for(const c of crews){
  for(const b of c.hulls){if(b.type===6)b.design=roverSpec(b.design.cells,{},true)??b.design
  delete b.passenger;b.driver=0;b.y=Math.max(b.type>=4?0:.34,beachHeight(nearbyHull(b),b.x,b.z))}
 }
+if(personal)clearStarterLane(crews,islands[0],beachHeight)
 function nearbyHull(b){return islands.reduce((a,q)=>distance(q,b)-q.radius<distance(a,b)-a.radius?q:a)}
 function releaseHull(p){
  if(p.pilotId){detach(p,players.get(p.pilotId));seatsChanged=true}
@@ -570,10 +571,12 @@ function survival(p,dt,land=false){
  p.hunger=Math.min(100,p.hunger+(p.kit.coat&&land?.12:.24)*dt);if(p.hunger>=100)p.hp-=dt*2
  if(p.hp<=0){spawn(p);if(p.bed?.crew===p.crew)Object.assign(p,p.bed);tell(p,'Rescued by your tribe')}
 }
+function runwayHeight(p){return groundAt(p,nearby(p))}
 function step(dt){
  let old=t;t+=dt;advanceSites(sitesOnPlanets,worlds,t);spaceBattle(dt);for(let c of crews){if(c.routes.length||c.exchange&&!c.exchange.closed)freight(c,dt,islands,beachHeight,crews,t);if(c.hands.length||c.jobs[0]+c.jobs[2]+c.robots)labor(c,dt,t,islands,gatherAt,beachHeight,crews)
  if(c.autoBuild&&Math.floor(t)!==Math.floor(old))dispatch(c)
  }if(Math.floor(t/6)!==Math.floor(old/6))economy()
+ const aircraft=[]
  for(let p of players.values()){
  if(!p.awake||p.space)continue
  if(p.pilotId){
@@ -603,7 +606,7 @@ function step(dt){
  const unloaded=unloadRover(p,c,islands[b.island])
  if(unloaded)tell(p,a.tier?'Stored '+unloaded+' at the wharf · Cargo routes in Build':'Unloaded '+unloaded+' resources at camp')
  }
- else if(p.mode===3)fly(p,dt,groundAt(p,a))
+ else if(p.mode===3){fly(p,dt,groundAt(p,a),runwayHeight);aircraft.push(p)}
  else if(p.mode!==4){
  if(p.hull&&(f||side)&&p.kit.autopilot){
  p.kit.autopilot=false;p.course=null;p.kit.cruise=false;tell(p,'Manual steering')}
@@ -667,6 +670,11 @@ function step(dt){
  survival(p,dt,land)
  }
  for(const c of crews)for(const b of c.hulls)if(b.hauling)haul(b,c,islands[b.island],t,dt,beachHeight,gatherAt,crews)
+ if(aircraft.length){
+ const flying=aircraft.filter(p=>p.mode===3)
+ aircraftContacts(flying,crews,runwayHeight)
+ for(const p of flying)trackHull(p)
+ }
  harborContacts(crews,players,nearby,beachHeight)
  for(const p of players.values())if(p.pilotId){
  const pilot=players.get(p.pilotId)
@@ -1065,7 +1073,7 @@ function broadcast(){
  const deck=skipper?.hull&&deckStatus(c,skipper,nearby(skipper))
  const boat=p.mode===1||p.mode===2?{kg:mass(p),id:p.hull?.id,rig:p.hull?.rig||0,impact:p.lastImpact?.until>t?p.lastImpact:undefined}:undefined
  // Separate WebSocket messages in a single write. Never memoize private inventory.
- const inventory={deck,...privateState(p,groundAt(p,nearby(p))),boat,flow:flow(p.x,p.z)}
+ const inventory={landingSpeed:p.mode===3?p.landingSpeed:undefined,airHit:p.mode===3&&p.lastImpact?.until>t?p.lastImpact:undefined,deck,...privateState(p,groundAt(p,nearby(p))),boat,flow:flow(p.x,p.z)}
  bytes=Buffer.concat([bytes,textFrame(serialize({private:inventory}))])
  }
  if(!sock.sendFrame(bytes,inventoryDue?2:1))continue
@@ -1132,10 +1140,27 @@ if(process.argv.includes('--test')){
  act(p,{op:'vehicle'})
  act(p,{op:'vehicle',n:4});check(!p.mode,'no remote plane')
  const plane=c.hulls.find(b=>b.type===4)
+ check(plane.x===20,'fresh plane on clear runway')
+ const old={...plane,x:17},obstacle={k:14,x:20,z:-140}
+ const legacy=[{hulls:[old],built:[...c.built,obstacle]}]
+ clearStarterLane(legacy,islands[0],beachHeight)
+ check(old.x===17,'never move old plane into a new structure')
+ legacy[0].built.pop();clearStarterLane(legacy,islands[0],beachHeight)
+ check(old.x===20&&old.y===plane.y,'old starter clears wave buoy')
+ old.x=17;old.r=.4;clearStarterLane(legacy,islands[0],beachHeight)
+ check(old.x===17,'preserve flown plane')
  Object.assign(p,{x:plane.x,y:plane.y,z:plane.z})
  act(p,{op:'vehicle'});check(p.mode===3,'enter parked aircraft')
  p.y+=10;act(p,{op:'vehicle'});check(p.mode===3,'no midair exit')
  p.y=plane.y;act(p,{op:'vehicle'});check(!p.mode,'land and exit')
+ Object.assign(p,{x:plane.x,y:plane.y,z:plane.z})
+ act(p,{op:'vehicle',id:plane.id})
+ for(let i=0;i<1440;i++){
+ if(i%24===0)act(p,{op:'move',keys:'wu',yaw:0})
+ step(1/240)
+ }
+ check(p.mode===3&&p.y>10&&p.throttle===1&&!p.lastImpact&&plane.z===p.z,'loaded camp runway clears wave buoys and climbs')
+ spawn(p)
  p.x=-12;p.z=-144;p.y=1.5;p.face=-Math.PI/2
  let forge=c.built.find(b=>b.k===12)
  act(p,{op:'lift'});check(p.carry===forge&&forge.off,'lift whole furnace')

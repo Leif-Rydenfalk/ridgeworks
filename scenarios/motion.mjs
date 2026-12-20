@@ -21,3 +21,76 @@ p.keys='b';flight(4);if(Math.hypot(p.vx,p.vz)>.1)throw Error('brakes');console.l
 p.y=40;p.chute=true;p.mode=0;run(2,0)
 if(p.y<35.9)throw Error('chute')
 console.log('PASS chute')
+import {aircraftContacts} from '../rules/motion.mjs'
+import assert from 'node:assert/strict'
+const plane=(x,y,z,vz,bearing=0)=>({mode:3,x,y,z,vx:0,vy:0,vz,bearing,pitch:0,roll:0,spin:0,omega:0,yawRate:0,throttle:1,keys:'',kit:{}})
+const resolve=(planes,hulls=[],built=[])=>aircraftContacts(planes,[{hulls,built}],()=>0)
+for(const hz of [120,240]){
+ const a=plane(0,20,7,-45),b=plane(0,20,-7,40,Math.PI)
+ for(let i=0;i<hz/6&&!a.impact;i++){
+ for(const q of [a,b])q.z+=q.vz/hz
+ resolve([a,b])
+ }
+ assert.equal(a.impact.part,'Fuselage')
+ assert.equal(b.impact.part,'Fuselage')
+ assert.ok(a.z-b.z>6&&a.vz>b.vz)
+ assert.ok(Math.abs(a.vz+b.vz+5)<1e-7)
+ assert.ok(a.vz*a.vz+b.vz*b.vz<45*45+40*40)
+ assert.equal(a.throttle,0)
+ fly(a,1/hz,0)
+ assert.ok(a.vz>0,'rebound remains backward')
+ console.log('PASS',hz,'Hz head-on intersection, momentum, energy loss and throttle release')
+}
+for(const side of [-1,1]){
+ const p=plane(0,3,1.15,-18)
+ const tower={type:5,x:side*4.2,y:0,z:-.6}
+ resolve([p],[tower])
+ assert.equal(p.impact.part,'Wing')
+ assert.ok(p.yawRate*side>0&&p.vz> -18)
+ fly(p,1/120,0)
+ assert.ok(p.bearing*side>0)
+ assert.equal(tower.z,-.6)
+ const above=plane(0,12,1,-28)
+ resolve([above],[tower])
+ assert.equal(above.impact,undefined)
+}
+const banked=plane(0,4,1,-18)
+banked.roll=.78
+resolve([banked],[],[{k:10,x:3.6,y:0,z:0}])
+assert.equal(banked.impact.part,'Wing')
+const level=plane(0,4,1,-18)
+resolve([level],[],[{k:10,x:3.6,y:0,z:0}])
+assert.equal(level.impact,undefined)
+const parked={type:4,x:0,y:0,z:0,r:0}
+const taxi=plane(0,0,6.2,-5)
+resolve([taxi],[parked])
+assert.ok(taxi.z>6.4&&taxi.vz>0&&parked.z===0)
+const landing=plane(0,.01,0,-12)
+landing.vy=-7
+fly(landing,1/120,0)
+assert.equal(landing.impact.part,'Landing gear')
+assert.ok(landing.y===0&&landing.vy===0&&landing.throttle===0)
+console.log('PASS mirrored wing yaw, bank clearance, overflight, parked airframe and hard touchdown')
+const slope=plane(0,.18,0,-24)
+slope.vy=-8
+fly(slope,1/120,0,q=>-q.z)
+assert.ok(slope.z<-.19&&slope.y===-slope.z)
+assert.ok(slope.vy===0&&slope.throttle===0&&slope.impact.part==='Landing gear')
+const drop=plane(0,1,0,-24)
+drop.vy=-8
+fly(drop,1/120,1,()=>0)
+assert.ok(drop.y<1&&drop.vy<0&&!drop.impact)
+console.log('PASS terrain at wheel touchdown and clear descent off a ledge')
+const practice=plane(0,45,0,-51)
+practice.keys='sc'
+for(let i=0;i<120*30;i++)fly(practice,1/120,0)
+assert.ok(practice.landingSpeed>4&&practice.throttle===0&&practice.y===0)
+assert.ok(Math.abs(practice.vz)<.1,'nose down cannot accelerate while parked')
+practice.keys='wu'
+for(let i=0;i<120*7;i++)fly(practice,1/120,0)
+assert.ok(practice.airborne&&practice.landingSpeed===undefined)
+const soft=plane(0,.01,0,-15)
+soft.airborne=true;soft.vy=-2
+fly(soft,1/120,0)
+assert.ok(soft.landingSpeed<4&&soft.throttle===1&&!soft.impact)
+console.log('PASS hard and soft touchdown readings, idle rollout and takeoff reset')

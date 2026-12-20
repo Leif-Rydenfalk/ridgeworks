@@ -9,7 +9,7 @@ const host=fork(resolve('host.mjs'),[],{cwd:dir,env:{...process.env,RIDGE_SCENAR
 async function main(){
  const [{port}]=await once(host,'message')
  const browser=await chromium.launch({executablePath:process.env.CHROME||'/usr/bin/google-chrome',args:['--enable-unsafe-swiftshader']})
- const page=await browser.newPage({deviceScaleFactor:process.env.RIDGE_PATROL||process.env.RIDGE_SAMPLE||process.env.RIDGE_SORTIE ? .48 : process.env.RIDGE_CHASSIS||process.env.RIDGE_BELT||process.env.RIDGE_FREIGHT ? .55 : process.env.RIDGE_LINES||process.env.RIDGE_STOCK||process.env.RIDGE_TRADE||process.env.RIDGE_PASSENGER||process.env.RIDGE_RIG||process.env.RIDGE_DECK||process.env.RIDGE_HELM ? .6 : 1,viewport:{width:1152,height:720}})
+ const page=await browser.newPage({deviceScaleFactor:process.env.RIDGE_AIR||process.env.RIDGE_PATROL||process.env.RIDGE_SAMPLE||process.env.RIDGE_SORTIE ? .48 : process.env.RIDGE_CHASSIS||process.env.RIDGE_BELT||process.env.RIDGE_FREIGHT ? .55 : process.env.RIDGE_LINES||process.env.RIDGE_STOCK||process.env.RIDGE_TRADE||process.env.RIDGE_PASSENGER||process.env.RIDGE_RIG||process.env.RIDGE_DECK||process.env.RIDGE_HELM ? .6 : 1,viewport:{width:1152,height:720}})
  const errors=[]
  page.on('pageerror',e=>{console.error(e);errors.push(e.message)})
  const shot=name=>page.screenshot({path:join(dir,name+'.jpg'),quality:80})
@@ -17,6 +17,30 @@ async function main(){
  const press=k=>page.keyboard.press(k)
  try{
  console.log('Evidence',dir)
+ if(process.env.RIDGE_AIR){
+ page.setDefaultTimeout(70000)
+ await page.goto('http://127.0.0.1:'+port)
+ await page.locator('#info').filter({hasText:'Board Motorboat'}).waitFor()
+ await page.getByRole('button',{name:'Vehicles',exact:true}).click()
+ await page.locator('#menu button').filter({hasText:'Plane'}).click()
+ const panel=page.locator('#info')
+ await panel.filter({hasText:'Throttle'}).waitFor()
+ await shot('runway')
+ await page.keyboard.down('w');await page.keyboard.down('ArrowDown')
+ await panel.filter({hasText:/Throttle 100% · [0-9]+ m\/s · [1-6][0-9] m/}).waitFor()
+ await page.keyboard.up('w');await page.keyboard.up('ArrowDown')
+ await shot('climb')
+ await page.keyboard.down('s');await page.keyboard.down('ArrowUp')
+ await panel.filter({hasText:/Hard landing · [0-9]+[.][0-9] m\/s down/}).waitFor()
+ console.log('Runway result',await panel.textContent())
+ await page.keyboard.up('s');await page.keyboard.up('ArrowUp')
+ await page.keyboard.down('Space');await shot('landing')
+ await panel.filter({hasText:'Throttle 0% · 0 m/s'}).waitFor()
+ await page.keyboard.up('Space');await press('f');await info('Board')
+ assert.deepEqual(errors,[])
+ console.log('PASS browser aircraft takeoff, gear impact, rollout and exit')
+ return
+ }
  if(process.env.RIDGE_WORKERS){
  page.setDefaultTimeout(65000)
  await page.goto('http://127.0.0.1:'+port)

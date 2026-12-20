@@ -5,7 +5,7 @@ export const hullTypes=[1,2,4,5]
 export const reach=3.8
 export function launchHull(c,type,home,height,crews=[c]){
  const plane=type>=4
- const x0=type===5?-17:plane?17:type===1?-5.5:3
+ const x0=type===5?-17:plane?20:type===1?-5.5:3
  const z0=plane?-10:-home.radius-3.5
  for(let i=0;i<24;i++){
  const angle=i*.32,x=home.x+x0*Math.cos(angle)-z0*Math.sin(angle),z=home.z+z0*Math.cos(angle)+x0*Math.sin(angle)
@@ -19,12 +19,23 @@ export function launchHull(c,type,home,height,crews=[c]){
  return hull
  }
 }
+// Only the exact original private starter position is eligible. Never
+// relocate a flown plane or put it into a player-built structure.
+export function clearStarterLane(crews,home,height){
+ const c=crews[0],x=home.x+20,z=home.z-10
+ const b=c.hulls.find(q=>q.type===4&&q.x===home.x+17&&q.z===z&&q.r===0)
+ if(!b||!c.built.some(q=>q.k===24&&q.x===home.x+13&&q.z===home.z-38))return
+ const y=height(home,x,z)
+ if(y<.45||crews.some(w=>w.hulls.some(q=>q!==b&&!q.atSea&&Math.hypot(x-q.x,z-q.z)<10)||
+ w.built.some(q=>Math.hypot(x-q.x,z-q.z)<6)))return
+ Object.assign(b,{x,y})
+}
 export function board(p,b){
  if(b.merchant||b.transfer!=null||b.ferry||p.mode||b.driver||Math.hypot(b.x-p.x,b.z-p.z)>(b.type===4?5.5:reach)||Math.abs(b.y-p.y)>2.2)return false
  if(b.hauling){b.hauling=false;b.job='Parked'}
  if(b.id<0){b.partialRun=true;delete b.loading;delete b.dockTime}
  b.driver=p.id
- Object.assign(p,{ride:null,pilotId:null,hull:b,throttle:0,steer:0,mode:b.type>=4?b.type-1:b.type,x:b.x,y:b.y,z:b.z,bearing:b.r,heading:null,vx:0,vy:0,vz:0,spin:0,omega:0,pitch:0,roll:0})
+ Object.assign(p,{ride:null,pilotId:null,hull:b,airborne:false,landingSpeed:undefined,throttle:0,steer:0,mode:b.type>=4?b.type-1:b.type,x:b.x,y:b.y,z:b.z,bearing:b.r,heading:null,vx:0,vy:0,vz:0,spin:0,omega:0,pitch:0,roll:0})
  if(b.id<0)Object.assign(p,{vx:b.vx||0,vz:b.vz||0,yawRate:b.yawRate||0})
  else p.yawRate=0
  Object.assign(p.kit,{anchor:false,autopilot:false,cruise:false,rudder:false,drift:false,sail:b.type===1})

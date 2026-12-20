@@ -81,7 +81,7 @@ async function connect(legacy=!!process.env.RIDGE_LEGACY,fastOrbit=false,cookie,
  assert.equal(d.yard.delivered,40+c.team%8)
  }
  }
- if(d.private){c.inventory=(c.inventory||0)+1;c.kit=d.private.kit;c.deck=d.private.deck}
+ if(d.private){if(d.private.airHit)c.airHit=d.private.airHit;c.inventory=(c.inventory||0)+1;c.kit=d.private.kit;c.deck=d.private.deck}
  if(Number.isInteger(d.route))c.route=d.route
  if(d.correct)c.correction=d.correct
  if(Number.isInteger(d.payload)){c.load=d.payload;c.manifest=d.manifest}
@@ -110,6 +110,34 @@ async function connect(legacy=!!process.env.RIDGE_LEGACY,fastOrbit=false,cookie,
 try{
  if(!parentPort&&!formation&&!process.argv.includes('--load')){
  {
+ // Two people take opposing runways on the water. All movement after
+ // loading the fixture goes through the live host and normal controls.
+ await start('midgame','runway-seed')
+ await stop()
+ const fixture=JSON.parse(readFileSync(join(dir,'runway-seed.json'),'utf8'))
+ const team=fixture.crews[0]
+ const first=team.hulls.find(q=>q.type===4)
+ Object.assign(first,{x:-1,z:-162,r:0})
+ const other={...first,id:team.hulls.length+1,z:-179,r:Math.PI}
+ team.hulls.push(other)
+ writeFileSync(join(dir,'runway.json'),JSON.stringify(fixture),{flag:'wx'})
+ await start('midgame','runway')
+ const north=await connect(),south=await connect(false,false,null,3),witness=await connect()
+ const seat=(c,id)=>c.snap?.people.find(row=>row[0]===id)
+ north.send('vehicle',{id:first.id});south.send('vehicle',{id:other.id})
+ await until(()=>[north,south,witness].every(c=>seat(c,north.id)?.[7]===3&&seat(c,south.id)?.[7]===3),'both aircraft occupied')
+ for(let i=0;i<30&&!(north.airHit&&south.airHit);i++){
+ north.send('move',{keys:'w'});south.send('move',{keys:'w'})
+ await pause(100)
+ }
+ for(const c of [north,south,witness]){
+ assert.ok(seat(c,north.id)[5]-seat(c,south.id)[5]>6.3,'airframes stay apart')
+ if(c!==witness)assert.equal(c.airHit?.part,'Fuselage')
+ }
+ assert.equal(witness.airHit,undefined)
+ assert.ok(Math.abs(north.airHit.dv-south.airHit.dv)<.001,'matching collision impulses')
+ console.log('PASS two opposing aircraft, matched pilot impacts and private telemetry')
+ await stop()
  await start('midgame','manifest')
  const helm=await connect(),loader=await connect(),bystander=await connect()
  helm.send('vehicle',{n:2})
