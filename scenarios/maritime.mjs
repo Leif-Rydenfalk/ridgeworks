@@ -37,7 +37,7 @@ import {deckStatus,handleDeck} from '../rules/maritime.mjs'
  assert.equal(mineReports(crew,ports)[0].mined,4)
  const before=crew.stock[2]
  ctx.t=crew.gov.peace
- assert.equal(programLine(crew,p,20,{gate:18,inputs:[['mine alarms','>=',1],['ashore','<',32]]},0),undefined)
+ assert.equal(programLine(crew,p,20,{gate:18,inputs:[['mine alarms','>=',1],['ashore','<',32]]},0),'')
  tick()
  assert.equal(guardian.hp,8);assert.equal(crew.mill.used,1)
  assert.equal(crew.wharves[1],4)
@@ -62,17 +62,20 @@ import {deckStatus,handleDeck} from '../rules/maritime.mjs'
  boat.reserve=29
  assert.equal(handleDeck(crew,p,mine,load),undefined)
  assert.equal(crew.wharves[1],31)
- crew.hulls.length=0
+ p.x=home.x;p.z=home.z+home.radius+2
+ assert.equal(handleDeck(crew,p,home,{task:'unload',island:home.id,id:1,revision:1}),undefined)
+ assert.equal(crew.stock[2],before+1)
+ p.hull=null;crew.hulls.length=0
  Object.assign(boat,boat.end);delete boat.out
  for(let i=0;i<20000&&!boat.deliveries;i++){
  freight(crew,1/120,ports)
- assert.equal(mine.ore+crew.wharves[1]+boat.load+crew.stock[2]-before+1,40)
+ assert.equal(mine.ore+crew.wharves[1]+boat.load+crew.stock[2]-before,40)
  }
- assert.equal(boat.deliveries,1);assert.equal(crew.stock[2],before+2)
+ assert.equal(boat.deliveries,1);assert.equal(crew.stock[2],before+3)
  assert.equal(crew.wharves[1],29)
  tick();assert.equal(crew.wharves[1],32);assert.equal(charger.mined,2)
  const ally={id:1,wharves:{1:2}}
- p.partner=1;crew.treaties.push(1);ctx.crews=[crew,ally]
+ p.x=mine.x;p.z=mine.z;p.partner=1;crew.treaties.push(1);ctx.crews=[crew,ally]
  boat.crane={hook:3,phase:.3,rate:.9};crew.wharves[1]-=3
  crew.hulls.push({type:6,island:mine.id})
  assert.match(use('cession',ctx),/rover home/)
