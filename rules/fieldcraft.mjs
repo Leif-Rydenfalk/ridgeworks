@@ -38,14 +38,14 @@ export function fieldcraft(add){
  toggle('drift','Drift mode','Cut propulsion and coast on momentum and current.')
  toggle('sail','Raise or lower sail','Use the prevailing wind to push the raft or boat.')
 }
+const vehicleSpeeds=[0,12,23,49]
 export function moveKit(p,land,t,dt){
- let kit=p.kit,wet=!land&&!p.mode
+ let kit=p.kit
  if(kit.rudder&&p.mode)p.heading??=p.face;else p.heading=null
- let speed=[land?7*(kit.sandals?1.35:1):4.5*(kit.fins?2:1),12,23,49][p.mode]
+ let speed=p.mode?vehicleSpeeds[p.mode]:land?7*(kit.sandals?1.35:1):4.5*(kit.fins?2:1)
  if(p.keys.includes('u')&&!p.mode&&p.energy>1){speed*=1.65;p.energy=Math.max(0,p.energy-16*dt)}
  else p.energy=Math.min(100,p.energy+5*dt)
  if(p.rest){if(t<p.rest)speed=0;else{p.rest=0;p.hp=Math.min(100,p.hp+35);p.energy=100}}
- if(wet&&kit.fins)speed*=1
  let floating=p.mode>0&&p.mode<3&&!land
  if(floating&&kit.anchor){p.vx=p.vz=0;return {speed:0,wind:0,heading:p.face}}
  let wind=floating?(kit.sail?5:1):0

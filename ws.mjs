@@ -129,3 +129,142 @@ export function attachWebSocket(server, { path = '/mp', onConnection, maxPayload
     onConnection(new WSConn(socket, req, { maxPayload }), req);
   });
 }
+
+// A shared world may put the HTTP listener and socket writes on their own
+// event loop. Only the simulation owns players, physics and save files.
+import http from 'node:http'
+import {randomBytes} from 'node:crypto'
+import {readFileSync} from 'node:fs'
+import {Worker,workerData,parentPort} from 'node:worker_threads'
+
+function serve({host,port,personal,cookieName,days30},ready,connect){
+ const page=readFileSync(new URL('./play/index.html',import.meta.url))
+ function profileKey(req){
+ if(personal)return
+ const token=(req.headers.cookie||'').split(';').map(s=>s.trim()).find(s=>s.startsWith(cookieName+'='))?.slice(cookieName.length+1)
+ if(token&&/^[a-f0-9]{64}$/.test(token))return createHash('sha256').update(token).digest('hex')
+ }
+ const server=http.createServer((req,res)=>{
+ if(req.method!=='GET'||req.url!=='/'){res.writeHead(404);res.end();return}
+ if(!personal&&!profileKey(req)){
+ const secure=process.env.RIDGE_ORIGIN?.startsWith('https://')?'; Secure':''
+ res.setHeader('Set-Cookie',cookieName+'='+randomBytes(32).toString('hex')+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+days30+secure)
+ }
+ res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});res.end(page)
+ })
+ attachWebSocket(server,{maxPayload:12288,onConnection(sock,req){
+ if(req.headers.origin!==(process.env.RIDGE_ORIGIN||'http://'+host+':'+port)&&!(host==='127.0.0.1'&&!process.env.RIDGE_ORIGIN&&req.headers.origin==='http://localhost:'+port)){sock.close(1008);return}
+ connect(sock,req.url,profileKey(req))
+ }})
+ server.listen(port,host,()=>{port=server.address().port;ready(port)})
+}
+
+// Credit queued frames when the socket accepts them. If the socket
+// asks us to wait, a drain must release credit even if the host has
+// stopped sending to this player because it hit the backpressure limit.
+export function relayWrites(batch,live,credit){
+ const ack=[]
+ for(let i=0;i<batch.length;i+=2){
+ const id=batch[i],value=batch[i+1],sock=live.get(id)
+ if(!sock)continue
+ if(value.code){sock.close(value.code,value.reason);continue}
+ const bytes=value.bytes??value
+ if(!sock.sendFrame(bytes,value.count))continue
+ if(sock.deferred)sock.deferred+=bytes.length
+ else if(sock.socket.writableNeedDrain){
+ sock.deferred=bytes.length
+ sock.socket.once('drain',()=>{
+ const n=sock.deferred
+ sock.deferred=0
+ if(live.get(id)===sock)credit([id,n])
+ })
+ }else ack.push(id,bytes.length)
+ }
+ if(ack.length)credit(ack)
+}
+
+function serveSockets(options){
+ const live=new Map()
+ let serial=0,events=[]
+ function enqueue(id,value){
+ if(!events.length)setTimeout(()=>{
+ parentPort.postMessage({events})
+ events=[]
+ },1)
+ events.push(id,value)
+ }
+ serve(options,port=>parentPort.postMessage({port}),(sock,url,profile)=>{
+ if(live.size>=512){sock.close(1008);return}
+ const id=++serial
+ live.set(id,sock)
+ enqueue(id,{url,profile})
+ let count=0,start=performance.now()
+ sock.on('message',(data,binary)=>{
+ if(!sock.open)return
+ const now=performance.now()
+ if(now-start>=1000){count=0;start=now}
+ if(++count>96)return
+ if(!binary)enqueue(id,data)
+ else if(data.length===4)enqueue(id,data[0]|data[1]<<8|data[2]<<16|data[3]<<24)
+ })
+ sock.on('close',()=>{live.delete(id);enqueue(id,null)})
+ })
+ const credit=ack=>parentPort.postMessage({ack})
+ parentPort.on('message',batch=>relayWrites(batch,live,credit))
+}
+
+export function listenWorld(options,ready,connect,onFailure){
+ if(!options.threaded)return serve(options,ready,connect)
+ const worker=new Worker(new URL(import.meta.url),{workerData:{ridgeSockets:options}})
+ const live=new Map()
+ let batch=[]
+ function queue(id,value){
+ // Structured cloning preserves shared frame references within this batch.
+ if(!batch.length)queueMicrotask(()=>{worker.postMessage(batch);batch=[]})
+ batch.push(id,value)
+ }
+ class Channel extends EventEmitter{
+ constructor(id){super();this.id=id;this.open=true;this.pending=0}
+ get bufferedAmount(){return this.pending}
+ sendFrame(bytes,count=1){
+ if(!this.open)return false
+ this.pending+=bytes.length
+ queue(this.id,count===1?bytes:{bytes,count})
+ return true
+ }
+ send(text){return this.sendFrame(textFrame(text))}
+ close(code,reason){
+ if(!this.open)return
+ this.open=false;live.delete(this.id)
+ if(code)queue(this.id,{code,reason})
+ this.emit('close')
+ }
+ }
+ const controls=new Uint8Array(4)
+ worker.on('message',({port,events,ack})=>{
+ if(port)return ready(port)
+ if(ack){
+ for(let i=0;i<ack.length;i+=2){
+ const sock=live.get(ack[i])
+ if(sock)sock.pending-=ack[i+1]
+ }
+ return
+ }
+ for(let i=0;i<events.length;i+=2){
+ const id=events[i],value=events[i+1],sock=live.get(id)
+ if(value===null){sock?.close();continue}
+ if(typeof value==='object'){
+ const channel=new Channel(id)
+ live.set(id,channel)
+ connect(channel,value.url,value.profile)
+ }else if(sock&&typeof value==='number'){
+ // readControls consumes all four bytes synchronously.
+ controls[0]=value;controls[1]=value>>8;controls[2]=value>>16;controls[3]=value>>24
+ sock.emit('message',controls,true)
+ }else if(sock)sock.emit('message',value,false)
+ }
+ })
+ worker.on('error',err=>{onFailure();throw err})
+ worker.on('exit',code=>{onFailure();throw Error('Socket thread stopped with code '+code)})
+}
+if(workerData?.ridgeSockets)serveSockets(workerData.ridgeSockets)

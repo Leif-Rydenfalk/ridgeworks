@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {packFleet,isOrbitFrame,packOrbit,unpackOrbit,readControls,packControls,controlStream,withDistant,motionPatch,packMotion,unpackMotion} from '../rules/snapshot.mjs'
-import {WSConn,textFrame,binaryFrame} from '../ws.mjs'
+import {WSConn,textFrame,binaryFrame,relayWrites} from '../ws.mjs'
 import {EventEmitter} from 'node:events'
 {
  const writes=[]
@@ -15,6 +15,32 @@ import {EventEmitter} from 'node:events'
  assert.deepEqual(writes[0].subarray(movement.length),inventory)
  assert.deepEqual(writes[1],movement)
  console.log('PASS movement and private inventory maintain separate frame boundaries and counters')
+}
+{
+ const create=()=>{
+ const wire=Object.assign(new EventEmitter(),{setNoDelay(){},write(){}})
+ return new WSConn(wire,{headers:{},socket:wire})
+ }
+ const slow=create(),fast=create(),live=new Map([[7,slow],[8,fast]])
+ const frame=binaryFrame(new Uint8Array(65536))
+ const credits=[],credit=batch=>credits.push(batch)
+ slow.socket.writableNeedDrain=true
+ const combined=Buffer.concat([frame,textFrame('{"private":{}}')])
+ relayWrites([7,frame,8,{bytes:combined,count:2}],live,credit)
+ assert.equal(fast.msgsOut,2)
+ relayWrites([7,frame],live,credit)
+ assert.deepEqual(credits,[[8,combined.length]])
+ assert.equal(slow.socket.listenerCount('drain'),1)
+ slow.socket.writableNeedDrain=false
+ slow.socket.emit('drain')
+ assert.deepEqual(credits[1],[7,2*frame.length])
+ relayWrites([7,frame],live,credit)
+ assert.deepEqual(credits[2],[7,frame.length])
+ slow.socket.writableNeedDrain=true
+ relayWrites([7,frame],live,credit)
+ live.delete(7);slow.socket.emit('drain')
+ assert.equal(credits.length,3)
+ console.log('PASS socket thread releases only drained player bytes and ignores departed sockets')
 }
 for(let bits=0;bits<512;bits++){
  const keys=[...'wasdcuqeb'].filter((_,i)=>bits&(1<<i)).join('')

@@ -13,15 +13,16 @@ import {recoveryPower,requestLift,advanceLift,hullTypes,reach,launchHull,clearSt
 import {systemLayout,surfaceSites,advanceSites,extract} from './rules/surface.mjs'
 import {integrate,fly,aircraftContacts} from './rules/motion.mjs'
 import {checkpointSource,manifest,stow,settleCargo,minerals} from './rules/surface.mjs'
-import http from 'node:http'
-import {randomBytes,createHash} from 'node:crypto'
+import {randomBytes} from 'node:crypto'
 import {readFileSync,writeFileSync,renameSync,existsSync} from 'node:fs'
-import {attachWebSocket,binaryFrame,textFrame} from './ws.mjs'
+import {listenWorld,binaryFrame,textFrame} from './ws.mjs'
 import {networkInterfaces} from 'node:os'
 function beachHeight(a,x,z){
- let dx=x-a.x,dz=z-a.z,r=Math.hypot(dx,dz),q=Math.atan2(dz,dx),u=r/a.radius
+ let dx=x-a.x,dz=z-a.z,r=Math.sqrt(dx*dx+dz*dz),q=Math.atan2(dz,dx),u=r/a.radius
  let b=a.radius-r+Math.sin(q*3+a.id)*1.45+Math.cos(q*7)*.74+Math.sin(x*.87+z*.24)*.25
- return Math.min(1.7,b*.19)+Math.max(0,1-u*1.52)**1.6*(4.2+2*Math.sin(dx*.3)+2*Math.cos(dz*.35))
+ const coast=Math.min(1.7,b*.19)
+ if(u*1.52>=1)return coast
+ return coast+(1-u*1.52)**1.6*(4.2+2*Math.sin(dx*.3)+2*Math.cos(dz*.35))
 }
 // Physics samples the end of one step and starts the next at that same
 // point. Store the terrain alone, never the changing deck or water level.
@@ -64,11 +65,6 @@ let save=process.env.RIDGE_SAVE||(personal?'midgame-world.json':'shore-world.jso
 // Browser saves are local to this campaign. Keep bearer values out of the save and network snapshots.
 const profiles=new Map(),activeProfiles=new Map(),profileLimit=4096,days30=30*86400
 const cookieName='ridgeIsland'+Number(process.env.RIDGE_PORT||8945)
-function profileKey(req){
- if(personal)return
- const token=(req.headers.cookie||'').split(';').map(s=>s.trim()).find(s=>s.startsWith(cookieName+'='))?.slice(cookieName.length+1)
- if(token&&/^[a-f0-9]{64}$/.test(token))return createHash('sha256').update(token).digest('hex')
-}
 function expireProfiles(){
  const cutoff=Date.now()-days30*1000
  for(const [key,record] of profiles)if(!activeProfiles.has(key)&&record.updated<cutoff)profiles.delete(key)
@@ -175,16 +171,15 @@ function checkpoint(){
  writeFileSync(save+'.new',JSON.stringify({profiles:[...profiles],t,crews,islands,personalKit,rocks:rocks.map(checkpointSource),yards,patrols:patrols.map(({id,hp,ready})=>({id,hp,ready})),surface:sitesOnPlanets.map(checkpointSource)}))
  renameSync(save+'.new',save)
 }
-const nearestCache=new WeakMap()
 function nearby(p){
- let cached=nearestCache.get(p)
+ const cached=p.nearest
  if(cached&&(p.x-cached.x)**2+(p.z-cached.z)**2<cached.safe2)return cached.node
  let first=Infinity,next=Infinity,node
  for(let a of islands){
  let d=Math.sqrt((p.x-a.x)**2+(p.z-a.z)**2)-a.radius
  if(d<first){next=first;first=d;node=a}else if(d<next)next=d
  }
- nearestCache.set(p,{node,x:p.x,z:p.z,safe2:(next-first)**2/4})
+ p.nearest={node,x:p.x,z:p.z,safe2:(next-first)**2/4}
  return node
 }
 function tell(p,text){if(peers.get(p.id)?.open)peers.get(p.id).send(JSON.stringify({notice:text}))}
@@ -202,8 +197,8 @@ function player(crew){
  x:0,y:0,z:0,vx:0,vy:0,vz:0,face:0,bearing:null,omega:0,spin:0,pitch:0,roll:0,
  kit:null,mode:0,keys:'',last:-Infinity,next:0,hp:100,hunger:0,energy:100,
  water:0,rations:0,shielding:0,heading:null,chute:false,rest:0,pin:null,partner:-1,goal:-1,
- soilX:0,soilZ:0,soilIsland:-1,soilHeight:0,heel:0,hull:null,approach:null,space:false,hiddenUntil:0,patches:false,sent:null,previous:null,
- region:null,zone:null,farSent:null,farAt:undefined,privateAt:undefined}
+ nearest:null,soilX:0,soilZ:0,soilIsland:-1,soilHeight:0,heel:0,hull:null,approach:null,space:false,hiddenUntil:0,patches:false,sent:null,previous:null,
+ pilotId:null,sparse:false,roster:false,short:false,region:null,zone:null,farSent:null,farAt:undefined,privateAt:undefined}
  equip(p);players.set(id,p);spawn(p);if(personal&&crew===0){p.awake=true;p.x=-.45;p.z=islands[0].z-31.3;p.y=1.34;p.face=1.8;if(personalKit)Object.assign(p,personalKit)}elect(crews[crew]);return p
 }
 function lower(p){
@@ -596,7 +591,7 @@ function step(dt){
  continue
  }
  if(t-p.last>=.6)p.keys=''
- let c=crews[p.crew],a=nearby(p),land=groundAt(p,a)>.08,keys=t-p.last<.6?p.keys:''
+ let c=crews[p.crew],a=nearby(p),land=groundAt(p,a)>.08,keys=p.keys
  let f=+keys.includes('w')-keys.includes('s'),side=+keys.includes('d')-keys.includes('a'),motion=moveKit(p,land,t,dt),speed=motion.speed,heading=motion.heading
  if(p.approach){
  const b=p.approach
@@ -700,8 +695,8 @@ function step(dt){
  p.lastImpact={...p.impact,until:t+4};delete p.impact
  p.privateAt=undefined
  }
- const buckets=new Map()
- for(let q of players.values())if(q.awake&&!q.space&&q.y<9&&!(q.hiddenUntil>t)&&!(crews[q.crew].gov.peace>t)){
+ const buckets=new Map(),peace=crews.map(c=>c.gov.peace>t)
+ for(let q of players.values())if(q.awake&&!q.space&&q.y<9&&!(q.hiddenUntil>t)&&!peace[q.crew]){
  let zone=Math.floor(q.x/72)*128+Math.floor(q.z/72)
  if(!buckets.has(zone))buckets.set(zone,[])
  buckets.get(zone).push(q)
@@ -996,10 +991,12 @@ function broadcast(){
  let area=regional.get(cell)
  if(!area){
  const near=[],far=[]
- for(const row of landRows){
- const d=(row[3]-region.x)**2+(row[5]-region.z)**2
- if(d<130**2)near.push(row)
- else if(d<255**2)far.push(row)
+ for(let i=0;i<land.length;i++){
+ const actor=land[i],dx=actor.x-region.x
+ if(dx<=-255||dx>=255)continue
+ const dz=actor.z-region.z,d=dx*dx+dz*dz
+ if(d<130**2)near.push(landRows[i])
+ else if(d<255**2)far.push(landRows[i])
  }
  const shared={
  racks:serialize(decksInUse.filter(([id])=>distance(players.get(id),region)<255)),rigs:serialize(rigs.filter(([id])=>distance(players.get(id),region)<255)),
@@ -1369,27 +1366,19 @@ if(process.argv.includes('--test')){
  console.log(players.size,'simulated players, 200 ticks',Date.now()-begin,'ms')
  process.exit(0)
 }
-const page=readFileSync(new URL('./play/index.html',import.meta.url))
 let host=process.env.RIDGE_BIND||'127.0.0.1',port=Number(process.env.RIDGE_PORT||(personal?8946:8945))
 if(personal)host='127.0.0.1'
 if(host==='lan')host=Object.values(networkInterfaces()).flat().find(a=>a.family==='IPv4'&&a.address.startsWith('192.168.'))?.address||'127.0.0.1'
-const server=http.createServer((req,res)=>{
- if(req.method!=='GET'||req.url!=='/'){res.writeHead(404);res.end();return}
- if(!personal&&!profileKey(req)){
- const secure=process.env.RIDGE_ORIGIN?.startsWith('https://')?'; Secure':''
- res.setHeader('Set-Cookie',cookieName+'='+randomBytes(32).toString('hex')+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+days30+secure)
- }
- res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});res.end(page)
-})
-attachWebSocket(server,{maxPayload:12288,onConnection(sock,req){
- if((req.headers.origin!==(process.env.RIDGE_ORIGIN||'http://'+host+':'+port)&&!(host==='127.0.0.1'&&!process.env.RIDGE_ORIGIN&&req.headers.origin==='http://localhost:'+port))||players.size>=512){sock.close(1008);return}
- const p=resume(profileKey(req))
- const options=new URL(req.url,'http://x').searchParams
+const threaded=process.env.RIDGE_SOCKET_THREAD===undefined?!personal:process.env.RIDGE_SOCKET_THREAD==='1'
+function connect(sock,url,profile){
+ if(players.size>=512){sock.close(1008);return}
+ const p=resume(profile)
+ const options=new URL(url,'http://x').searchParams
  p.sparse=options.get('patch')==='4';p.roster=p.sparse||options.get('patch')==='3';p.short=p.roster||options.get('patch')==='2';p.patches=options.has('patch');p.fastOrbit=options.has('orbit');p.compactOrbit=options.get('orbit')==='2';peers.set(p.id,sock)
  sock.send(JSON.stringify({id:p.id,resumed:!!p.resumed,awake:p.awake,saved:!!p.profile,yaw:p.face,islands,resources,tech,recipes,rocks,personal,motionHz,orbitHz:60,controls:1,reach,prereq,stages,actions:list}))
  let n=0
  sock.on('message',(data,binary)=>{
- if(!sock.open||players.get(p.id)!==p||++n>96)return
+ if(!sock.open||players.get(p.id)!==p||(!threaded&&++n>96))return
  if(binary){
  if(!p.space){const m=readControls(data);if(m)act(p,m)}
  return
@@ -1397,8 +1386,12 @@ attachWebSocket(server,{maxPayload:12288,onConnection(sock,req){
  try{let m=JSON.parse(data);if(m.op==='flight'||p.space){if(!p.space)remember(p);orbitCommand(p,m)}else if(m.op==='orbit'&&p.mode===4&&crews[p.crew].tech>=5){sock.send('{"launch":true}')}else act(p,m)}catch{}
  })
  sock.on('close',()=>{leave(p);if(!players.size)checkpoint()})
- let timer=setInterval(()=>{n=0;if(!sock.open)clearInterval(timer)},1000)
-}})
+ // The socket worker applies the input limit before forwarding messages.
+ if(!threaded){
+ const timer=setInterval(()=>{n=0},1000)
+ sock.once('close',()=>clearInterval(timer))
+ }
+}
 // Monotonic deadlines avoid rounding 16.67 ms to 16 ms. Coalesce overdue packets.
 const period=1000/tickHz
 let deadline=performance.now()+period
@@ -1427,11 +1420,15 @@ function pulse(){
  }
  if(saveDue)checkpoint()
  }
- setTimeout(pulse,Math.max(1,Math.ceil(deadline-performance.now())))
+ // A late tick still yields to socket I/O without an extra timer delay.
+ const wait=deadline-performance.now()
+ if(wait<=0)setImmediate(pulse)
+ else setTimeout(pulse,Math.ceil(wait))
 }
 pulse()
 process.on('SIGTERM',()=>{
  if(timings)console.log('Server ms',JSON.stringify({...timings,elapsed:performance.now()-profileStart,cpu:process.cpuUsage()}))
  checkpoint();process.exit(0)})
-server.listen(port,host,()=>{port=server.address().port;process.send?.({port});console.log('Ridgeworks on http://'+host+':'+port+'/')})
-
+listenWorld({host,port,personal,cookieName,days30,threaded},port=>{
+ process.send?.({port});console.log('Ridgeworks on http://'+host+':'+port+'/')
+},connect,()=>{if(players.size)checkpoint()})

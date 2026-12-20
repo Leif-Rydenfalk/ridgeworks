@@ -788,7 +788,7 @@ async function crowd(count,offset){
  }
  const self=c=>c.snap.people.find(p=>p[0]===c.id)
  if(!formation)for(let c of clients){
- c.frames=c.bytes=c.deltas=c.inventory=0;c.gaps=[];c.time=0;c.start=self(c);c.travel2=0;c.lastYaw=c.start[6];c.rotation=0
+ c.frames=c.bytes=c.deltas=c.inventory=0;c.gaps=[];c.time=0;c.start=self(c);c.startTime=c.snap.t;c.travel2=0;c.lastYaw=c.start[6];c.rotation=0
  }
  const begin=startTime??performance.now(),iterations=Number(process.env.RIDGE_STEPS||30)
  assert.ok(Number.isInteger(iterations)&&iterations>=30)
@@ -831,7 +831,8 @@ async function crowd(count,offset){
  }
  }
  assert.ok(slowest/elapsed>=10&&clients.every(c=>c.ws.readyState===1),'sustained at least ten updates/s per client')
- return {formation,elapsed,commands,rate,slowest,gaps,frames:clients.reduce((n,c)=>n+c.frames,0),target:formation?60:clients[0].motionHz,bytes:clients.reduce((n,c)=>n+c.bytes,0)}
+ const simulated=formation?null:Math.min(...clients.map(c=>c.snap.t-c.startTime))
+ return {formation,elapsed,commands,rate,slowest,gaps,simulated,frames:clients.reduce((n,c)=>n+c.frames,0),target:formation?60:clients[0].motionHz,bytes:clients.reduce((n,c)=>n+c.bytes,0)}
 }
 function flightPose(index,seconds){
  const angle=seconds*.6,s=Math.sin(angle),c=Math.cos(angle)
@@ -850,6 +851,8 @@ function report(results,count){
  console.log(formation?'Orbital formation':'Island crowd','· client threads',results.length)
  console.log('Mean snapshot bytes',Math.round(results.reduce((sum,r)=>sum+r.bytes,0)/results.reduce((sum,r)=>sum+r.frames,0)))
  console.log('Minimum movement commands per client per second',sent.toFixed(1),'requested',rate)
+ if(!formation)console.log('Minimum world seconds received per real second',Math.min(...results.map(r=>r.simulated/r.elapsed)).toFixed(3))
+ if(sent<rate*.8)console.log('Underdriven test, observed minimum updates/s',hz.toFixed(1),'p99 gap',Math.round(gaps[Math.floor(gaps.length*.99)]),'ms')
  assert.ok(sent>=rate*.8,'load driver fell below 80% of requested command rate')
  console.log('PASS',count,'loopback sockets,',elapsed.toFixed(2),'s, minimum snapshots',slowest,'minimum updates/s',hz.toFixed(1),'target',target,'p95 gap',Math.round(gaps[Math.floor(gaps.length*.95)]),'ms, p99',Math.round(gaps[Math.floor(gaps.length*.99)]),'ms, total snapshot KiB/s',Math.round(bandwidth/1024))
 }

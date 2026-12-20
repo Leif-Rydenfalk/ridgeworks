@@ -215,16 +215,17 @@ function readPatch(view,count,previous,far){
  }
  const row=previous.people[cursor++]
  if(!mask){people[i]=row;continue}
- // Build the new pose directly, keeping previous rows immutable for interpolation.
- const b=people[i]=[row[0],row[1],row[2],row[3],row[4],row[5],row[6],row[7],row[8],row[9],row[10],row[11],row[12],row[13]]
+ // A walking step is the common case. Construct only the final row
+ // and keep previous poses immutable for the interpolation buffer.
  if((mask&24)===24){
- b[3]=(Math.round(row[3]*1000)+view.getInt8(pos++))/1000
- b[5]=(Math.round(row[5]*1000)+view.getInt8(pos++))/1000
- if(mask&2)b[4]=((Math.round(row[4]*500)+view.getInt8(pos++))<<16>>16)/500
- if(mask&4)b[6]=((Math.round(row[6]*4000)+view.getInt8(pos++))<<16>>16)/4000
- b[13]=b[6]
+ const x=(Math.round(row[3]*1000)+view.getInt8(pos++))/1000
+ const z=(Math.round(row[5]*1000)+view.getInt8(pos++))/1000
+ const y=mask&2?((Math.round(row[4]*500)+view.getInt8(pos++))<<16>>16)/500:row[4]
+ const yaw=mask&4?((Math.round(row[6]*4000)+view.getInt8(pos++))<<16>>16)/4000:row[6]
+ people[i]=[row[0],row[1],row[2],x,y,z,yaw,row[7],row[8],row[9],row[10],row[11],row[12],yaw]
  continue
  }
+ const b=people[i]=row.slice()
  if(mask&1){
  b[3]=(Math.round(row[3]*1000)+view.getInt16(pos,true))/1000
  b[5]=(Math.round(row[5]*1000)+view.getInt16(pos+2,true))/1000;pos+=4}
@@ -263,7 +264,7 @@ function appendDistant(d,previous,far){
  if(d.far?.length){
  if(d.far!==previous?.far||d.names!==previous?.names||!d.visibleFar)
  d.visibleFar=d.far.filter(row=>!Object.hasOwn(d.names,row[0]))
- d.people.push(...d.visibleFar)
+ if(d.visibleFar.length)d.people=d.people.concat(d.visibleFar)
  }
  return d
 }
