@@ -728,6 +728,7 @@ async function main(){
  await press('Tab');await page.getByRole('button',{name:'Trade by sail',exact:true}).click()
  await page.locator('#trips').selectOption('3')
  await page.getByRole('button',{name:'Offer treaty',exact:true}).click()
+ await page.locator('#terms').filter({hasText:'four-float raft drawing'}).waitFor({timeout:180000})
  await page.getByRole('button',{name:'Send offer',exact:true}).click()
  const receipt=page.locator('#agreements article')
  await receipt.filter({hasText:'Exports sailing'}).waitFor()
@@ -737,7 +738,10 @@ async function main(){
  await receipt.getByRole('button',{name:/Recall raft|Stop repeats/}).click()
  await receipt.filter({hasText:/Returning unsold|Cancelled|Stopped|final trip/}).waitFor()
  assert.deepEqual(errors,[])
- console.log('PASS browser treaty, three-voyage terms, physical payment and stop')
+ await receipt.getByRole('button',{name:'View in crew blueprints'}).click()
+ await page.locator('#raftPlans h3').filter({hasText:'12 crates · 16 wood each'}).waitFor()
+ assert.deepEqual(errors,[])
+ console.log('PASS browser treaty, physical payment, four-float blueprint and stop')
  return
  }
  if(process.env.RIDGE_HELM){

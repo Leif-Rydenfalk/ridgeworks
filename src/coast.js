@@ -1498,7 +1498,7 @@ const clouds=group(s),heavens=group(s)
  el.refreshLines=update
  load()
  }
- function tradePanel(el){
+ function tradePanel(el,preselect){
  const c=snap.crew
  const panel=document.createElement('section')
  panel.id='barter'
@@ -1508,6 +1508,25 @@ const clouds=group(s),heavens=group(s)
  for(const [i,[name]] of snap.ranking.entries())if(i!==c.id)partner.add(new Option(name,i))
  if(c.trade.woodCamp!=null&&c.id!==c.trade.woodCamp)partner.value=c.trade.woodCamp
  else if(c.treaties.length)partner.value=c.treaties[0]
+ const describe=rig=>{
+ const parts=[...rigParts,...floats].filter(r=>rig&r.bit).map(r=>r.label)
+ return (parts.join(', ')||'Standard rig')+' · '+(8+floatLayout(rig).parts.length)+' crates · '+raftWood(rig)+' wood to build'
+ }
+ const replies=new Map()
+ function drawing(parent,title,initial,key){
+ const label=document.createElement('label'),select=document.createElement('select'),note=document.createElement('p')
+ label.textContent=title
+ select.add(new Option('No drawing',''))
+ for(const [i,rig] of (snap.crew.raftPlans||[]).entries())select.add(new Option('Raft '+(i+1),rig,false,initial===rig))
+ label.append(select);parent.append(label,note)
+ const detail=()=>note.textContent=select.value===''?'':describe(Number(select.value))
+ select.onchange=()=>{detail();if(key)replies.set(key,select.value===''?undefined:Number(select.value))};detail()
+ label.hidden=select.length===1
+ return ()=>select.value===''?undefined:Number(select.value)
+ }
+ const parcel=document.createElement('div')
+ form.insertBefore(parcel,$('tradeHelp'))
+ let library='',attachment
  const [give,want]=['Send','Receive'].map((text,i)=>{
  const label=document.createElement('label')
  label.textContent=text
@@ -1518,20 +1537,25 @@ const clouds=group(s),heavens=group(s)
  label.append(select,qty);panel.querySelector('.goods').append(label)
  return {select,qty}
  })
- const values=()=>({n:+partner.value,give:+give.select.value,want:+want.select.value,send:give.qty.valueAsNumber,take:want.qty.valueAsNumber,trips:+$('trips').value})
+ const values=()=>({n:+partner.value,plan:attachment(),give:+give.select.value,want:+want.select.value,send:give.qty.valueAsNumber,take:want.qty.valueAsNumber,trips:+$('trips').value})
  let prior
  function update(){
  const crew=snap.crew,trade=crew.trade,leader=crew.leader===id
+ const version=JSON.stringify(crew.raftPlans||[])
+ if(library!==version){
+ const rig=attachment?attachment():preselect
+ library=version;parcel.replaceChildren();attachment=drawing(parcel,'Send a copy',rig)
+ }
  const m=values(),ally=crew.treaties.includes(m.n),camp=trade.woodCamp===m.n
  give.qty.max=want.qty.max=trade.slots||8
  const outgoing=trade.deals.some(d=>d.from===crew.id&&!d.closed)
  form.hidden=outgoing
  const help=!leader?'Only the elected leader can make offers.':!ally?crew.offers.includes(m.n)?'They offered a treaty. Accept it to trade.':'Agree on a treaty first.':trade.blocked.includes(m.n)?'Embargo active.':outgoing?'Finish or withdraw your current offer.':!trade.ready?'Unload a sailing raft and park it near home. Craft one first if needed.':!form.checkValidity()?'Choose 1–'+trade.slots+' units each way. Fit floats for more space.':m.give===m.want?'Choose two different goods.':crew.stock[m.give]<m.send?'Gather the first shipment.':camp&&(m.want!==0||m.send*3<m.take*2)?'Tide pays up to 3 wood for every 2 ore.':''
- $('terms').textContent=(trade.ready?'Largest raft at home · '+trade.slots+' slots. ':'')+(camp?'Tide’s woodcutters offer up to 3 wood for 2 ore. They can accept while you play alone.':'Both leaders must agree. Each voyage reserves stock on both shores.')
+ $('terms').textContent=(trade.ready?'Largest raft at home · '+trade.slots+' slots. ':'')+(camp?'Tide trades up to 3 wood for 2 ore. '+(trade.campReady?'A four-float raft drawing will travel back with the first payment.':'Their crew is building a four-float raft. Trade after launch to learn the design.'):'Both leaders must agree. Each voyage reserves stock on both shores.')
  $('tradeHelp').textContent=help||'Total for '+m.trips+(m.trips===1?' voyage':' voyages')+' · Send '+m.send*m.trips+' '+world.resources[m.give]+' for '+m.take*m.trips+' '+world.resources[m.want]
  submit.textContent=!ally?(crew.offers.includes(m.n)?'Accept treaty':'Offer treaty'):'Send offer'
  submit.disabled=!leader||ally&&!!help
- const key=JSON.stringify([leader,trade.deals.map(({meters,...d})=>d)])
+ const key=JSON.stringify([leader,library,trade.deals.map(({meters,...d})=>d)])
  const list=$('agreements')
  if(prior!==key){
  prior=key;list.replaceChildren()
@@ -1544,9 +1568,22 @@ const clouds=group(s),heavens=group(s)
  const progress=document.createElement('progress')
  progress.max=d.trips;progress.value=d.done;progress.setAttribute('aria-label','Voyages completed')
  card.append(title,detail,progress,state);list.append(card)
+ for(const [rig,outbound] of [[d.outPlan,true],[d.backPlan,false]]){
+ if(rig===undefined)continue
+ const received=d.done>0||outbound&&d.phase==='returning'
+ const note=document.createElement('p')
+ note.textContent=(ours===outbound?'Sending':'Receiving')+' · '+describe(rig)+' · '+(received?'Delivered':d.closed||d.phase==='recalled'?'Cancelled':'Awaiting delivery')
+ card.append(note)
+ if(received&&ours!==outbound){
+ const open=document.createElement('button')
+ open.textContent='View in crew blueprints';open.onclick=()=>openPanel('blueprints',rig);card.append(open)
+ }
+ }
  if(d.closed||!leader)continue
+ const offerKey=d.from+'-'+d.id
+ const reply=!ours&&d.phase==='offered'?drawing(card,'Return a copy',replies.get(offerKey),offerKey):null
  function action(label,action){
- const b=document.createElement('button');b.textContent=label;b.onclick=()=>send('trade',{action,n:d.from,id:d.id});card.append(b)
+ const b=document.createElement('button');b.textContent=label;b.onclick=()=>send('trade',{action,n:d.from,id:d.id,plan:action==='accept'?reply():undefined});card.append(b)
  }
  if(!ours&&d.phase==='offered')action('Accept offer','accept')
  if(!d.stop&&d.phase!=='recalled'&&(d.phase!=='returning'||d.done+1<d.trips))
@@ -1734,6 +1771,7 @@ const clouds=group(s),heavens=group(s)
  }
  if(which==='blueprints'){
  line('Crew raft blueprints','h2')
+ btn('Trade by sail',()=>openPanel('trade'))
  btn(me[7]===1?'Raft workshop':'Vehicles',()=>openPanel(me[7]===1?'rig':'vehicles'))
  const status=document.createElement('p'),plans=document.createElement('section')
  plans.id='raftPlans';el.append(status,plans)
@@ -1775,6 +1813,7 @@ const clouds=group(s),heavens=group(s)
  grid.append(tile)
  }
  add('p','● Fitted float   ○ Empty mount · Copies launch empty at the home shore.')
+ if(leader)add('button','Trade this design',()=>openPanel('trade',chosen))
  const revision=c.raftRevision||0
  if(q){
  add('h3',(q.total-q.left)+' of '+q.total+' launched · '+q.left+' left')
@@ -1863,7 +1902,7 @@ const clouds=group(s),heavens=group(s)
  el.refreshRig();return
  }
  if(which==='lines'){lineEditor(el);return}
- if(which==='trade'){tradePanel(el);return}
+ if(which==='trade'){tradePanel(el,pendingRig);return}
  if(which==='tools'){toolMenu(btn,line,el);return}
  function ferryPanel(){
  const panel=document.createElement('section');el.append(panel)

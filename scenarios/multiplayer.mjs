@@ -505,11 +505,13 @@ try{
  await until(()=>maker.snap.crew.treaties.includes(1)&&other.snap.crew.stock[0]>=3,'ally has wood')
  const order={action:'offer',n:1,give:2,send:2,want:0,take:3,trips:3}
  const reply={action:'accept',n:0,id:1}
+ maker.send('trade',{...order,plan:121})
  helper.send('trade',order)
  await pause(220)
  assert.equal(other.snap.crew.trade.deals.length,0)
  maker.send('trade',order)
  await until(()=>other.snap.crew.trade.deals[0]?.phase==='offered','trade proposed')
+ other.send('trade',{...reply,plan:121})
  assert.ok(!('proposer' in other.snap.crew.trade.deals[0]))
  helper.send('trade',reply)
  await pause(180)

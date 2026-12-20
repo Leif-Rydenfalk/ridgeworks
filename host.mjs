@@ -684,6 +684,9 @@ function runwayHeight(p){
 function step(dt){
  let old=t;t+=dt;advanceSites(sitesOnPlanets,worlds,t);spaceBattle(dt);for(let c of crews){if(c.routes.length||c.exchange&&!c.exchange.closed)freight(c,dt,islands,beachHeight,crews,t);if(c.hands.length||c.jobs[0]+c.jobs[2]+c.robots)labor(c,dt,t,islands,gatherAt,beachHeight,crews)
  if(Math.floor(t)!==Math.floor(old)){
+ // Tide's woodcutters keep twelve timber for barter. Their first
+ // design becomes available only after the workers actually launch it.
+ if(personal&&c.woodCamp&&!c.campRaftBuilt&&!c.sites.length&&c.stock[0]>=raftWood(120)+12&&!(c.gov.strike>t))queueTech(c,1,120)
  if(c.autoBuild)dispatch(c)
  else if(c.raftOrder)dispatchRaft(c)
  else{
@@ -1435,6 +1438,7 @@ if(process.argv.includes('--test')){
  act(p,{op:'lift'});check(!p.carry&&forge.x< -14&&!forge.off,'place and resume furnace')
  for(let i=0;i<4800;i++)step(.05)
  check(c.routes.every(w=>w.deliveries>0),'all three trade routes returned cargo')
+ check(crews[1].hulls.some(b=>b.type===1&&b.rig===120)&&tradeView(c,crews,islands).campReady,'Tide workers launch the four-float design before sharing it')
  check(c.hands.length===8&&c.stock[0]>84,'crew harvested and delivered timber')
  const cargo=c.routes[0]
  Object.assign(p,{x:cargo.x,y:cargo.y,z:cargo.z})

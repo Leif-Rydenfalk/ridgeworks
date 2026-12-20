@@ -176,7 +176,13 @@ To keep six iron available for boats, select Blast furnace. Set A to steel below
 
 OR allows either signal. XOR requires exactly one. Latch starts on A and stops on B, with B taking priority. Try A below four steel and B at least twelve steel. The furnace stays on between these limits until it reaches twelve. The latch survives restarts and resets when you edit the rule. The battery sensor reads stored power before the production turn. Ashore, aboard and on hook sum cargo across the crew's sailing routes.
 
-### Trade between tribes
+### Send raft drawings with cargo
+
+Open **Vehicles → Crew blueprints → Trade this design** or choose a saved design under **Send a copy** in Trade by sail. The receiving leader can attach one of their own drawings when accepting. Both tribes keep the original. A copy arrives with the first shipment in its direction. A recall before the exchange returns both drawings to their owners. Breaking the treaty after the exchange leaves the return cargo and its drawing on the way home.
+
+In the private midgame, Tide’s woodcutters gather 28 wood, reserve 12 and build a four-float raft with the other 16. After launch, offer ore for wood to receive a copy of their 12-crate raft design with the first payment. Your own builders need sailing knowledge, timber and a berth to launch a copy.
+
+### Barter by sea
 
 Open **Tab → Trade by sail** or **Build → Cargo routes → Trade by sail**. Agree on a treaty and leave a sailing raft near your home beach. The elected leader offers one, three or five voyages of up to eight goods each way on a standard raft or twelve with all four floats. A single empty raft at home must fit both legs. The crew checks capacity again before reserving any goods on every departure. Choose wood, iron, copper, titanium or crystal. Another player leads the receiving crew and can accept or decline. In private midgame an untouched Tide beach starts with woodcutters and a farmer. They can trade up to three wood for two ore from their actual harvest. Joining Tide transfers control to the player.
 

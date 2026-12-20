@@ -176,6 +176,11 @@ export function labor(c,dt,t,islands,gatherAt,height,crews=[c]){
  w.task='Launch blocked · materials returned'
  if(b.rig!==undefined){delete c.raftOrder;c.raftStatus=w.task;c.raftRevision++}
  continue}
+ if(c.woodCamp&&b.tech===1&&b.rig===120){
+ c.campRaftBuilt=true
+ c.raftPlans??=[]
+ if(!c.raftPlans.includes(b.rig))c.raftPlans.push(b.rig)
+ }
  if(b.rig!==undefined&&c.raftOrder){
  const q=c.raftOrder
  q.left--
