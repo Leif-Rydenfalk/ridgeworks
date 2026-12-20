@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {packFleet,isOrbitFrame,packOrbit,unpackOrbit,readControls,packControls,controlStream,withDistant,motionPatch,packMotion,unpackMotion} from '../rules/snapshot.mjs'
+import {flightBase,flightDelta,packFleet,isOrbitFrame,packOrbit,unpackOrbit,readControls,packControls,controlStream,withDistant,motionPatch,packMotion,unpackMotion} from '../rules/snapshot.mjs'
 import {WSConn,textFrame,binaryFrame,relayWrites} from '../ws.mjs'
 import {EventEmitter} from 'node:events'
 {
@@ -83,6 +83,27 @@ const fullOrbit=packFleet(shared).buffer
 assert.ok(isOrbitFrame(fullOrbit))
 assert.deepEqual(unpackOrbit(fullOrbit),shared)
 console.log('PASS 512 orbital poses, mixed jetpacks, haulers and patrol beams')
+// Compare the new wire format against a complete independently encoded
+// v2 pose at every precision boundary, including a skipped sample.
+{
+ const fleet=formation.map(([id,x,y,z,v,q],i)=>[id,i%8,x/100,y/100,z/100,.123456,90,v?q:null,v])
+ const server=flightBase(80,fleet)
+ const client=unpackOrbit(packFleet({t:80,fleet}).buffer)
+ const moved=formation.map(([id,x,y,z,v,q],i)=>[id,x+(i%2?1400000:0),y-i*2,z-64,v,
+ v?[Math.sin(i),-q[1],Math.cos(i),-q[3]]:q+i*.0003])
+ for(const rows of [formation,moved,[moved[511],moved[7],moved[0],freighter],[freighter]]){
+ const bytes=flightDelta(81,rows,[beam],server)
+ assert.ok(isOrbitFrame(bytes.buffer))
+ assert.deepEqual(unpackOrbit(bytes.buffer,client),unpackOrbit(packOrbit(81,rows,[beam]).buffer))
+ assert.throws(()=>unpackOrbit(bytes.buffer,{...client,t:79}),/baseline/)
+ }
+ const pose=[...formation[0]]
+ pose[4]++
+ assert.equal(flightDelta(82,[pose],[],server),null,'refit needs independent sample')
+ assert.equal(flightDelta(82,[[999,0,0,0,0,0]],[],server),null,'late join needs independent sample')
+ assert.deepEqual(client,unpackOrbit(packFleet({t:80,fleet}).buffer),'baseline remains immutable')
+ console.log('PASS 512 matching orbital patches across sector changes, skipped samples, hull refits and late joins')
+}
 const rows=Array.from({length:512},(_,i)=>[65536+i,'Crew '+i,i%8,810-i*3,i%64,-810+i*3,Math.sin(i)*6.28,i%4,99.4,5,!!(i%2),-.3,.65,-5.23])
 const names=Object.fromEntries(rows.map(a=>[a[0],a[1]]))
 const receive=(a,state,prior)=>unpackMotion(packMotion(a,JSON.stringify(state)).buffer,prior)

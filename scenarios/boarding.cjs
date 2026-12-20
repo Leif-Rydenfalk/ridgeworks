@@ -27,7 +27,7 @@ async function main(){
  port=ready.port
  }
  const browser=await chromium.launch({executablePath:process.env.CHROME||'/usr/bin/google-chrome',args:['--enable-unsafe-swiftshader']})
- const page=await browser.newPage({deviceScaleFactor:process.env.RIDGE_HARBOR ? .7 : process.env.RIDGE_AIR||process.env.RIDGE_LIFT||process.env.RIDGE_PATROL||process.env.RIDGE_SAMPLE||process.env.RIDGE_COPPER||process.env.RIDGE_SORTIE ? .48 : process.env.RIDGE_CHASSIS||process.env.RIDGE_BELT||process.env.RIDGE_FREIGHT ? .55 : process.env.RIDGE_LINES||process.env.RIDGE_STOCK||process.env.RIDGE_TRADE||process.env.RIDGE_PASSENGER||process.env.RIDGE_RIG||process.env.RIDGE_DECK||process.env.RIDGE_HELM ? .6 : 1,viewport:{width:1152,height:720}})
+ const page=await browser.newPage({deviceScaleFactor:process.env.RIDGE_HARBOR ? .7 : process.env.RIDGE_AIR||process.env.RIDGE_LIFT||process.env.RIDGE_PATROL||process.env.RIDGE_SAMPLE||process.env.RIDGE_COPPER||process.env.RIDGE_WING||process.env.RIDGE_SORTIE ? .48 : process.env.RIDGE_CHASSIS||process.env.RIDGE_BELT||process.env.RIDGE_FREIGHT ? .55 : process.env.RIDGE_LINES||process.env.RIDGE_STOCK||process.env.RIDGE_TRADE||process.env.RIDGE_PASSENGER||process.env.RIDGE_RIG||process.env.RIDGE_DECK||process.env.RIDGE_HELM ? .6 : 1,viewport:{width:1152,height:720}})
  const errors=[]
  page.on('pageerror',e=>{console.error(e);errors.push(e.message)})
  const shot=name=>page.screenshot({path:join(dir,name+'.jpg'),quality:80})
@@ -247,18 +247,86 @@ async function main(){
  console.log('PASS browser '+ore+' EVA, reboard, 18 kg shipment and Juniper unloading')
  return
  }
+ if(process.env.RIDGE_WING){
+ page.setDefaultTimeout(75000)
+ let patches=0
+ page.on('websocket',socket=>socket.on('framereceived',({payload})=>{
+ if(typeof payload!=='string'&&payload.length>=20&&payload.readUInt16LE(0)===0x6003)patches++
+ }))
+ await page.goto('http://127.0.0.1:'+port+'/#launch')
+ await page.locator('#panel').filter({hasText:'crew ships'}).waitFor()
+ const leader=new WebSocket('ws://127.0.0.1:'+port+'/mp?orbit=2',{headers:{Origin:'http://127.0.0.1:'+port}})
+ const {isOrbitFrame,unpackOrbit}=await import('../rules/snapshot.mjs')
+ let position,leaderID
+ leader.binaryType='arraybuffer'
+ leader.onmessage=({data})=>{
+ if(typeof data==='string'){leaderID??=JSON.parse(data).id;return}
+ if(!isOrbitFrame(data))return
+ const packet=unpackOrbit(data)
+ if(packet.fleet)position=packet.fleet.find(q=>q[0]>0&&q[0]!==leaderID)
+ }
+ const send=m=>leader.send(JSON.stringify(m))
+ const place=x=>send({op:'pose',x,y:22,z:-34,face:0,q:[0,0,0,1],pilot:true,velocity:[0,0,0]})
+ const join=async()=>{
+ await page.locator('#atlasbtn').click()
+ await page.locator('#atlas button').filter({hasText:'Form up · Pilot'}).click()
+ await page.locator('#goal').filter({hasText:'Formation · Pilot'}).waitFor()
+ }
+ const settled=async()=>{
+ await page.locator('#desc').filter({hasText:/· [0-4] m off station/}).waitFor()
+ assert.ok(position&&position[3]>20,'formation actually climbed')
+ }
+ try{
+ await once(leader,'open')
+ send({op:'flight'})
+ send({op:'hull',cells:[[0,0,0,1,0],[0,0,1,2,2],[0,1,0,9,0]]})
+ place(0)
+ await page.locator('#panel').filter({hasText:'1 other pilots'}).waitFor()
+ await join()
+ await settled()
+ const first=position[2]
+ for(let i=1;i<=40;i++){place(i);await page.waitForTimeout(100)}
+ await page.waitForTimeout(500)
+ await settled()
+ assert.ok(position[2]-first>30,'followed the leader using thrust')
+ assert.ok(patches>30,'browser received delta frames')
+ await page.locator('#wing-guide').filter({hasText:'shield'}).waitFor()
+ await shot('formation')
+ await page.keyboard.down('w')
+ try{await page.locator('#goal').filter({hasText:'Flight assist'}).waitFor()}finally{await page.keyboard.up('w')}
+ await join()
+ leader.close()
+ await page.locator('#goal').filter({hasText:'Flight assist'}).waitFor()
+ await page.locator('#panel').filter({hasText:'0 other pilots'}).waitFor()
+ await page.locator('#wing-guide').waitFor({state:'hidden'})
+ await press('k')
+ await page.getByRole('button',{name:'Build hauler'}).click()
+ await page.locator('#sharedResources').filter({hasText:'1/8 ships'}).waitFor()
+ await press('k')
+ await page.locator('#atlasbtn').click()
+ await page.locator('#atlas button').filter({hasText:'Form up · Hauler'}).click()
+ await page.locator('#goal').filter({hasText:'Formation · Hauler'}).waitFor()
+ await page.locator('#wing-guide').filter({hasText:'ore'}).waitFor()
+ await shot('escort')
+ console.log('PASS browser shipyard launch, live chart and hauler escort')
+ assert.deepEqual(errors,[])
+ console.log('PASS browser wing station, 40 m transfer, manual takeover, leader departure and v2 peer, delta frames',patches)
+ }finally{leader.close()}
+ return
+ }
  if(process.env.RIDGE_SORTIE){
  page.setDefaultTimeout(90000)
  const {isOrbitFrame,unpackOrbit}=await import('../rules/snapshot.mjs')
  const cargo=[]
- let pilotID,hullReady,belt
+ let pilotID,hullReady,belt,baseline
  const waitForFlight=async (test,timeout=90000)=>{
  const until=Date.now()+timeout
  while(!test()){assert.ok(Date.now()<until,'flight data timed out');await page.waitForTimeout(80)}
  }
  page.on('websocket',socket=>socket.on('framereceived',({payload})=>{
  const data=typeof payload==='string'?payload:payload.buffer.slice(payload.byteOffset,payload.byteOffset+payload.byteLength)
- const d=typeof data==='string'?JSON.parse(data):isOrbitFrame(data)?unpackOrbit(data):{}
+ const d=typeof data==='string'?JSON.parse(data):isOrbitFrame(data)?unpackOrbit(data,baseline):{}
+ if(d.fleet)baseline=d
  if(Number.isInteger(d.payload))cargo.push(d.payload)
  if(d.id)pilotID=d.id
  if(d.fleet)hullReady=!!d.fleet.find(row=>row[0]===pilotID)?.[8]

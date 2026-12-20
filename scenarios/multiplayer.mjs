@@ -46,14 +46,15 @@ async function until(fn,label){
  throw Error('Timed out waiting for '+label)
 }
 async function connect(legacy=!!process.env.RIDGE_LEGACY,fastOrbit=false,cookie,format){
- let ws=new WebSocket(origin.replace('http','ws')+(fastOrbit?(fastOrbit==='text'?'/mp?patch&orbit':'/mp?patch&orbit=2'):legacy?'/mp':format?'/mp?patch='+format:process.env.RIDGE_WIDE?'/mp?patch':process.env.RIDGE_V2?'/mp?patch=2':process.env.RIDGE_V3?'/mp?patch=3':'/mp?patch=4'),{headers:{Origin:origin,...(cookie?{Cookie:cookie}:{})}})
+ let ws=new WebSocket(origin.replace('http','ws')+(fastOrbit?(fastOrbit==='text'?'/mp?patch&orbit':process.env.RIDGE_ORBIT_V2?'/mp?patch&orbit=2':'/mp?patch&orbit=3'):legacy?'/mp':format?'/mp?patch='+format:process.env.RIDGE_WIDE?'/mp?patch':process.env.RIDGE_V2?'/mp?patch=2':process.env.RIDGE_V3?'/mp?patch=3':'/mp?patch=4'),{headers:{Origin:origin,...(cookie?{Cookie:cookie}:{})}})
  let c={ws,deltas:0,frames:0,bytes:0,gaps:[],send:(op,data={})=>ws.send(JSON.stringify({op,...data}))}
  ws.binaryType='arraybuffer';clients.push(c)
  ws.onmessage=({data})=>{
  const packed=typeof data!=='string'&&isOrbitFrame(data)
- const d=typeof data==='string'?JSON.parse(data):packed?unpackOrbit(data):unpackMotion(data,c.snap)
+ const d=typeof data==='string'?JSON.parse(data):packed?unpackOrbit(data,c.snap):unpackMotion(data,c.snap)
  if(d.id){c.resumed=d.resumed;c.awake=d.awake;c.saved=d.saved;c.id=d.id;c.rocks=d.rocks;c.motionHz=d.motionHz;c.controls=d.controls}
  if(d.orbitMotion!==undefined){
+ if(packed&&new DataView(data).getUint16(0,true)===0x6003)c.flightPatches=(c.flightPatches||0)+1
  assert.ok(fastOrbit&&c.snap?.fleet,'fast poses require a subscribed pilot and an initial fleet')
  assert.ok(!d.surface&&!d.yard&&!d.remaining)
  assert.equal(packed,fastOrbit!=='text')
@@ -847,7 +848,7 @@ async function crowd(count,offset){
  const ids=pilots
  for(const c of clients){
  c.follow=ids[(ids.indexOf(c.id)+1)%ids.length]
- c.frames=c.bytes=c.time=c.fastCount=0;c.gaps=[];c.measuring=true
+ c.frames=c.bytes=c.time=c.fastCount=c.flightPatches=0;c.gaps=[];c.measuring=true
  }
  }
  const self=c=>c.snap.people.find(p=>p[0]===c.id)
@@ -879,6 +880,8 @@ async function crowd(count,offset){
  if(formation){
  for(const c of clients){
  assert.ok(c.snap.fleet.length===pilots.length&&c.designs?.has(c.follow),'complete formation and remote hull')
+ if(!process.env.RIDGE_ORBIT_V2&&!process.env.RIDGE_ORBIT_TEXT)assert.ok(c.flightPatches>elapsed*10,'sector patches active')
+ else assert.ok(!c.flightPatches,'legacy peers never receive patches')
  assert.ok(c.fastCount>elapsed*10&&c.moved&&c.turned&&!c.correction,'moving and rotating remote pilot')
  }
  }else{

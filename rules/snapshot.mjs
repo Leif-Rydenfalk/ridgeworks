@@ -33,10 +33,10 @@ export function controlStream(){
 const stride=26, writer=new TextEncoder(),reader=new TextDecoder()
 // Orbit uses centimetres and a signed quaternion. Non-pilot rows keep
 // their variable-length construction, targeting and beam fields in the tail.
-const orbitTag=0x6001,fleetTag=0x6002,orbitStride=28
+const orbitTag=0x6001,fleetTag=0x6002,deltaTag=0x6003,orbitStride=28
 export function isOrbitFrame(buffer){
  const tag=buffer.byteLength>=12&&new DataView(buffer).getUint16(0,true)
- return tag===orbitTag||tag===fleetTag
+ return tag===orbitTag||tag===fleetTag||tag===deltaTag
 }
 export function packFleet({t,fleet,...state}){
  const ships=fleet.map(row=>{
@@ -70,8 +70,85 @@ export function packOrbit(orbitMotion,ships,guards,state){
  if(tail)out.set(tail,at)
  return out
 }
-export function unpackOrbit(buffer){
+// Each motion packet refers directly to the last full fleet. Losing a
+// motion sample never invalidates later samples, even across sector moves.
+export function flightBase(t,fleet){
+ const index=new Map()
+ for(let i=0;i<fleet.length;i++)if(fleet[i][0]>0)index.set(fleet[i][0],i)
+ return {t,fleet,index}
+}
+export function flightDelta(time,ships,guards,base){
+ const bots=ships.filter(q=>q[0]<0),count=ships.length-bots.length
+ const tail=bots.length||guards.length?writer.encode(JSON.stringify([bots,guards])):null
+ // 9 bits of fleet index, 7 changed components. Signed differences
+ // use 1–4 bytes, with the same cm and quaternion precision as v2.
+ const bytes=new Uint8Array(20+count*orbitStride+(tail?.length||0))
+ const view=new DataView(bytes.buffer)
+ view.setUint16(0,deltaTag,true);view.setUint16(2,count,true)
+ view.setFloat64(4,time,true);view.setFloat64(12,base.t,true)
+ let at=20
+ function write(n){
+ let u=(n<<1)^(n>>31)
+ while(u>=128){bytes[at++]=u|128;u>>>=7}
+ bytes[at++]=u
+ }
+ for(const row of ships){
+ if(row[0]<0)continue
+ const i=base.index.get(row[0]),prior=base.fleet[i]
+ if(!prior||i>=512||prior[8]!==row[4])return null
+ const start=at
+ at+=2
+ let flags=i
+ for(let j=0;j<3;j++){
+ const diff=row[j+1]-Math.round(prior[j+2]*100)
+ if(diff){flags|=512<<j;write(diff)}
+ }
+ if(row[4]){
+ for(let j=0;j<4;j++){
+ const diff=Math.round(row[5][j]*32000)-Math.round(prior[7][j]*32000)
+ if(diff){flags|=4096<<j;write(diff)}
+ }
+ }else{
+ // Full fleets use float32 headings, motion uses float64.
+ flags|=4096;view.setFloat64(at,row[5],true);at+=8
+ }
+ view.setUint16(start,flags,true)
+ }
+ if(tail){bytes.set(tail,at);at+=tail.length}
+ return bytes.slice(0,at)
+}
+function readFlightDelta(view,count,base){
+ if(!base||base.t!==view.getFloat64(12,true))throw Error('Missing fleet baseline')
+ let at=20,guards=[]
+ const ships=new Array(count)
+ function read(){
+ let u=0
+ for(let shift=0;shift<=21;shift+=7){
+ const b=view.getUint8(at++)
+ u|=(b&127)<<shift
+ if(b<128)return (u>>>1)^-(u&1)
+ }
+ throw Error('Invalid motion difference')
+ }
+ for(let i=0;i<count;i++){
+ const flags=view.getUint16(at,true),prior=base.fleet[flags&511]
+ at+=2
+ const row=ships[i]=[prior[0],0,0,0,prior[8],null]
+ for(let j=0;j<3;j++)row[1+j]=Math.round(prior[2+j]*100)+((flags&(512<<j))?read():0)
+ if(prior[8]){
+ const q=row[5]=new Array(4)
+ for(let j=0;j<4;j++)q[j]=(Math.round(prior[7][j]*32000)+((flags&(4096<<j))?read():0))/32000
+ }else{row[5]=view.getFloat64(at,true);at+=8}
+ }
+ if(at<view.byteLength){
+ const [bots,patrols]=JSON.parse(reader.decode(new Uint8Array(view.buffer,at)))
+ ships.push(...bots);guards=patrols
+ }
+ return {orbitMotion:view.getFloat64(4,true),ships,guards}
+}
+export function unpackOrbit(buffer,base){
  const view=new DataView(buffer),count=view.getUint16(2,true),ships=new Array(count)
+ if(view.getUint16(0,true)===deltaTag)return readFlightDelta(view,count,base)
  const full=view.getUint16(0,true)===fleetTag
  let at=12,guards=[]
  for(let i=0;i<count;i++,at+=orbitStride){

@@ -2,7 +2,7 @@
 import {list,moveKit,runPlant,govern,equip,prepare,use,privateState} from './rules/index.mjs'
 import {programLine} from './rules/production.mjs'
 import {stages,fabricate,steelCost,projectPlan} from './rules/chips.mjs'
-import {packFleet,packOrbit,readControls,cruiseLimit,packMotion,motionPatch,withDistant} from './rules/snapshot.mjs'
+import {packFleet,packOrbit,flightBase,flightDelta,readControls,cruiseLimit,packMotion,motionPatch,withDistant} from './rules/snapshot.mjs'
 import {makePatrols,advancePatrols,patrolHit,reroute,contacts,freshYard,describe,commission,advanceYards,aimTarget} from './rules/orbital.mjs'
 import {tradeOrder,tradeView} from './rules/trade.mjs'
 import {voyagePorts,deckStatus,handleDeck,flow,sailing,order,labor,installCrane,supplyProject,stopProject,charter,freight,helm,berth,shipment,restock} from './rules/maritime.mjs'
@@ -871,6 +871,7 @@ function actorSample(region){
 }
 // Full orbital state owns membership, construction and cargo. Between those
 // updates share only nearby poses, aiming and beams within a flight sector.
+let orbitBase
 function orbitMotion(){
  const groups=new Map()
  for(const [id,sock] of peers){
@@ -879,8 +880,9 @@ function orbitMotion(){
  const x=Math.round(p.x/240)*240,y=Math.round(p.y/240)*240,z=Math.round(p.z/240)*240
  const key=x+','+y+','+z
  let sector=groups.get(key)
- if(!sector){sector={x,y,z,sockets:[],compact:[],ships:[],guards:[]};groups.set(key,sector)}
- if(p.compactOrbit)sector.compact.push(sock)
+ if(!sector){sector={x,y,z,sockets:[],compact:[],delta:[],ships:[],guards:[]};groups.set(key,sector)}
+ if(p.deltaOrbit&&orbitBase&&p.fleetTime===orbitBase.t)sector.delta.push(sock)
+ else if(p.compactOrbit)sector.compact.push(sock)
  else sector.sockets.push(sock)
  }
  if(!groups.size)return
@@ -899,8 +901,15 @@ function orbitMotion(){
  for(const yard of yards)for(const q of yard.ships)emit(q,'ships',haulerRow)
  const patrolRow=q=>[q.hp,q.lock?.id||0,q.beam?[q.beam.x,q.beam.y,q.beam.z]:null]
  for(const q of patrols)if(q.center&&q.hp>0)emit(q,'guards',patrolRow)
- for(const {sockets,compact,ships,guards} of groups.values()){
+ for(const {sockets,compact,delta,ships,guards} of groups.values()){
  if(ships.length<=1&&!guards.length)continue
+ if(delta.length){
+ const patch=flightDelta(t,ships,guards,orbitBase)
+ if(patch){
+ const bytes=binaryFrame(patch)
+ for(const sock of delta)sock.sendFrame(bytes)
+ }else compact.push(...delta)
+ }
  if(compact.length){
  const bytes=binaryFrame(packOrbit(t,ships,guards))
  for(const sock of compact)sock.sendFrame(bytes)
@@ -1016,6 +1025,7 @@ function broadcast(){
  const patrolView=pilots.length?patrols.filter(q=>q.hp>0&&q.center&&pilots.some(p=>spaceD2(q,p)<450**2)).map(q=>
  [q.id,q.x,q.y,q.z,q.hp,q.lock?.id||0,q.beam?[q.beam.x,q.beam.y,q.beam.z]:null,q.world]):[]
  const fleet=pilots.map(q=>[q.id,q.crew,q.x,q.y,q.z,q.face,q.shield,q.piloting?q.rotation:null,q.piloting?q.version:0])
+ orbitBase=pilots.some(p=>p.deltaOrbit)?flightBase(t,fleet):null
  for(let q of vessels)fleet.push([q.id,q.crew,q.x,q.y,q.z,Math.atan2(q.vx,-q.vz),q.hp,null,1,q.role,q.load,1-q.build/q.plan.duration,q.fire||0,Math.atan2(q.vy,Math.hypot(q.vx,q.vz))])
  const designs=new Map()
  for(let q of [...pilots,...vessels])if(q.plan&&(q.id<0||q.piloting))designs.set(q.id,[q.version||1,q.plan.cells])
@@ -1080,7 +1090,7 @@ function broadcast(){
  if(p.space){
  const format=p.compactOrbit?'compact':'text'
  packet[format]??=p.compactOrbit?binaryFrame(packFleet(packet.state)):textFrame(serialize(packet.state))
- if(sock.sendFrame(packet[format]))p.orbitReady=true
+ if(sock.sendFrame(packet[format])){p.orbitReady=true;p.fleetTime=t}
  }
  else{
  // Legacy names belong to the exact delivered baseline, including
@@ -1596,7 +1606,7 @@ function connect(sock,url,profile){
  if(players.size>=512){sock.close(1008);return}
  const p=resume(profile)
  const options=new URL(url,'http://x').searchParams
- p.sparse=options.get('patch')==='4';p.roster=p.sparse||options.get('patch')==='3';p.short=p.roster||options.get('patch')==='2';p.patches=options.has('patch');p.fastOrbit=options.has('orbit');p.compactOrbit=options.get('orbit')==='2';peers.set(p.id,sock)
+ p.sparse=options.get('patch')==='4';p.roster=p.sparse||options.get('patch')==='3';p.short=p.roster||options.get('patch')==='2';p.patches=options.has('patch');p.fastOrbit=options.has('orbit');p.deltaOrbit=options.get('orbit')==='3';p.compactOrbit=p.deltaOrbit||options.get('orbit')==='2';peers.set(p.id,sock)
  sock.send(JSON.stringify({id:p.id,resumed:!!p.resumed,awake:p.awake,saved:!!p.profile,yaw:p.face,islands,resources,tech,recipes,rocks,personal,motionHz,orbitHz:60,controls:1,reach,prereq,stages,actions:list}))
  let n=0
  sock.on('message',(data,binary)=>{

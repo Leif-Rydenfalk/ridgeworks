@@ -30,10 +30,23 @@ function remoteModel(n,version){
  }else{
  box(m,iron,0,0,0,.68,1,.55);box(m,orange,0,.75,0,.58,.55,.56);box(m,cyan,0,.75,-.3,.47,.2,.09)
  for(let j of [-1,1])box(m,dark,j*.18,-.65,0,.22,.65,.28)}
+ m.radius=version&&blueprint?1+Math.max(...blueprint.cells.map(([x,y,z])=>Math.hypot(x,y,z))):2
  m.version=version;m.to=vec();m.orientation=new T.Quaternion()
  m.beam=new T.Line(new T.BufferGeometry(),new T.LineBasicMaterial({color:0xff8359}))
  m.beam.frustumCulled=false;s.add(m.beam)
  return m
+}
+// Estimate velocity from server times, so batched socket deliveries
+// cannot produce a false acceleration from two frames arriving together.
+function flightSample(m,x,y,z,time){
+ m.to.set(x,y,z)
+ m.received=performance.now()
+ if(!m.sample){m.sample=m.to.clone();m.sampleTime=time;m.speed=vec();return}
+ const dt=time-m.sampleTime
+ if(dt<.08)return
+ if(dt>.5)m.speed.set(0,0,0)
+ else m.speed.lerp(m.to.clone().sub(m.sample).multiplyScalar(1/dt).clampLength(0,cruiseLimit),.55)
+ m.sample.copy(m.to);m.sampleTime=time
 }
 function forget(n,m){
  if(m===tracked)releaseCamera()
@@ -73,11 +86,13 @@ function correctPosition(at){
 }
 function connectedSpace(){
  if(!location.host)return
- orbitalWS=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/mp?orbit=2')
+ orbitalWS=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/mp?orbit=3')
+ let baseline
  orbitalWS.binaryType='arraybuffer'
  orbitalWS.onmessage=e=>{
  if(typeof e.data!=='string'&&!isOrbitFrame(e.data))return
- let d=typeof e.data==='string'?JSON.parse(e.data):unpackOrbit(e.data)
+ let d=typeof e.data==='string'?JSON.parse(e.data):unpackOrbit(e.data,baseline)
+ if(d.fleet)baseline=d
  if(Number.isInteger(d.payload)){capacity=d.capacity
  contents=(d.manifest||[0,0,0,0,d.payload]).map((n,i)=>n?n+' '+minerals[i]:'').filter(Boolean).join(' · ')
  setLoad(d.payload);return}
@@ -107,7 +122,7 @@ function connectedSpace(){
  for(const [id,x,y,z,version,rotation,pitch,fire] of d.ships){
  const m=remoteShips.get(id)
  if(!m||m.version!==version)continue
- m.to.set(x/100,y/100,z/100);m.firing=fire
+ flightSample(m,x/100,y/100,z/100,d.orbitMotion);m.firing=fire
  if(Array.isArray(rotation))m.orientation.fromArray(rotation).normalize()
  else m.orientation.setFromEuler(new T.Euler(pitch||0,-rotation,0,'YXZ'))
  }
@@ -149,17 +164,20 @@ function connectedSpace(){
  let m=remoteShips.get(n)
  if(m&&m.version!==version){forget(n,m);m=null}
  if(!m){m=remoteModel(n,version);m.position.set(x,y,z);remoteShips.set(n,m)}
- m.to.set(x,y,z);m.firing=fire
+ m.crew=c;m.role=role;m.load=load;m.hp=hp;m.ready=role?built>=1:!!version
+ flightSample(m,x,y,z,d.t);m.firing=fire
  if(q)m.orientation.fromArray(q).normalize()
  else m.orientation.setFromEuler(new T.Euler(pitch||0,-heading,0,'YXZ'))
  if(role)for(let [i,b] of m.children.entries())b.visible=i<=built*m.children.length
  }
  if((restored||refresh)&&!$('colony').hidden)colonyPanel()
  for(let [n,m] of remoteShips)if(!active.has(n)){forget(n,m);designs.delete(n)}
+ if(!$('atlas').hidden)$('atlas').updateWing?.()
  }
  orbitalWS.onclose=e=>{
  for(let [n,m] of remoteShips)forget(n,m)
- if(trip?.sortie||trip?.delivery)trip=null
+ $('atlas').updateWing?.()
+ if(trip?.sortie||trip?.delivery||trip?.wing)trip=null
  contents='';setLoad(0)
  designs.clear();published=null;publication=confirmedHull=0;spaceID=0;orbitActive=false;clockTarget=null;sharedYard=null
  for(let a of oreBodies){a.g.visible=false;a.b.collisionFilterMask=0}
@@ -953,7 +971,37 @@ const xyz=p=>vec(p.x,p.y+.5,p.z),axis=p=>axes[p.d],neighbor=(p,v)=>map.get([p.x+
  if(!overhead)changeView()
  toast('Heading to '+body.name+' · steer to cancel')
  }
+ function formUp(id,m,name){
+ const r=tv(ship.position)
+ if(remoteShips.get(id)!==m||!m.ready||m.crew!==myCrew||m.to.distanceTo(r)>260)return toast('Ship out of formation range')
+ const own=1+Math.max(0,...[...map.values()].filter(p=>p.b===ship).map(p=>Math.hypot(p.x-core.x,p.y-core.y,p.z-core.z)))
+ const spacing=Math.max(24,own+m.radius+10)
+ const offset=r.sub(m.to)
+ offset.y=0
+ if(offset.lengthSq()<1)offset.x=1
+ offset.setLength(spacing);offset.y=9
+ releaseCamera();flightSetting('assist');keys.clear()
+ trip={body:{name},wing:m,id,offset}
+ if(!overhead)changeView()
+ }
  function guidance(r,limit){
+ if(trip.wing){
+ const {wing,id,offset}=trip
+ if(remoteShips.get(id)!==wing||!wing.ready||wing.crew!==myCrew||performance.now()-wing.received>1200||r.distanceTo(wing.to)>340){
+ trip=null;toast('Formation lost · manual control');return vec()
+ }
+ const correction=wing.to.clone().add(offset).sub(r)
+ const cap=Math.min(54,Math.sqrt(Math.max(0,limit)*correction.length()))
+ const desired=correction.clampLength(0,cap).add(wing.speed)
+ // Keep a clearance above the curved ground, including on descent.
+ const [near,height]=nearest(r)
+ if(height<18){
+ const axis=r.clone().sub(tv(near.b.position)).normalize()
+ const inward=desired.clone().sub(tv(near.b.velocity)).dot(axis)
+ desired.addScaledVector(axis,Math.max(0,8-height-inward))
+ }
+ return desired.clampLength(0,cruiseLimit)
+ }
  const {body,stage,sortie}=trip
  if(sortie&&(!confirmedHull||confirmedHull!==publication||published!==ship)){trip=null;toast('Hull changed · mining trip stopped');return vec()}
  if(sortie&&body.deposit&&(payload>=capacity||!body.deposit.left)){
@@ -990,6 +1038,32 @@ const xyz=p=>vec(p.x,p.y+.5,p.z),axis=p=>axes[p.d],neighbor=(p,v)=>map.get([p.x+
  const receipt=document.createElement('p')
  receipt.textContent='Cargo · '+contents+' · '+payload*6+' kg · '+(piloting?'Choose Juniper to unload':'Board with F to carry this home')
  el.append(receipt)}
+ el.updateWing=null
+ if(piloting&&orbitActive){
+ const list=document.createElement('div'),line=document.createElement('p'),buttons=new Map()
+ line.textContent='Fly in formation · match speed and hold a side position. Steer to leave.'
+ list.append(line);el.append(list)
+ // A newly launched hauler may fly through the chart while it is open.
+ // Keep each button in place while the distance changes.
+ el.updateWing=()=>{
+ const here=piloting?tv(ship.position):eye
+ for(const [id,m] of remoteShips){
+ if(!piloting||!m.ready||m.crew!==myCrew||m.to.distanceToSquared(here)>260**2)continue
+ const name=(m.role==='cargo'?'Hauler':m.role==='guard'?'Escort':'Pilot')+' '+Math.abs(id)
+ let b=buttons.get(m)
+ if(!b){
+ b=document.createElement('button')
+ b.onclick=()=>{el.hidden=true;if(piloting)formUp(id,m,name)}
+ buttons.set(m,b);list.append(b)
+ }
+ const label='Form up · '+name+' · '+Math.round(m.to.distanceTo(here))+' m'
+ if(b.textContent!==label)b.textContent=label
+ }
+ for(const [m,b] of buttons)if(!piloting||!m.parent||!m.ready||m.crew!==myCrew||m.to.distanceToSquared(here)>260**2){b.remove();buttons.delete(m)}
+ list.hidden=!buttons.size
+ }
+ el.updateWing()
+ }
  const deposits=oreBodies.filter(a=>a.g.visible).map(crystalTarget)
  deposits.sort((a,b)=>origin.distanceTo(a.b.position)-a.r-origin.distanceTo(b.b.position)+b.r)
  const options=[...planets,...deposits]
@@ -1454,7 +1528,7 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  let previous=performance.now(),lag=0,hudTime=0
  if(scenario==='trail'){changeView();zoom=9;start()}
  if(scenario==='defense'){example(0);pilot();raid=true;raidDelay=1}
- if(scenario==='launch'){document.body.insertAdjacentHTML('beforeend','<div class="beacon" id="ore-guide">◆ Crystal</div><div hidden class="beacon" style="background:#592942e8;color:#fff2ca;padding:4px 9px;border-radius:6px" id="patrol-guide"></div>');connectedSpace();pilot();if(piloting)changeView()}
+ if(scenario==='launch'){document.body.insertAdjacentHTML('beforeend','<div hidden class="beacon" style="background:#123a3ce8;color:#96ffe4;padding:4px 9px;border-radius:6px" id="wing-guide"></div><div class="beacon" id="ore-guide">◆ Crystal</div><div hidden class="beacon" style="background:#592942e8;color:#fff2ca;padding:4px 9px;border-radius:6px" id="patrol-guide"></div>');connectedSpace();pilot();if(piloting)changeView()}
  if(location.hash==='#diagnostics'){
  let report=document.createElement('output');report.id='report';document.body.append(report)
  let original=stamp()
@@ -1535,7 +1609,11 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  return '<div class="joint"><span>'+label+angle+'</span><b>'+(running&&p.stall>.4?'STALLED':['N','E','S','W','Up','Down'][p.d])+'</b></div>'
  }).join('')
  }}
- if(trip){$('goal').textContent=trip.body.name+' · '+['Climbing','Cruising','Approach','Mining','Unloading'][trip.stage]
+ if(trip?.wing){
+ const gap=center.distanceTo(trip.wing.to),error=trip.wing.to.clone().add(trip.offset).distanceTo(center)
+ $('goal').textContent='Formation · '+trip.body.name
+ $('desc').textContent=Math.round(gap)+' m apart · '+Math.round(error)+' m off station · WASD cancels'
+ }else if(trip){$('goal').textContent=trip.body.name+' · '+['Climbing','Cruising','Approach','Mining','Unloading'][trip.stage]
  $('desc').textContent=trip.stage===3?'Loading '+payload+'/'+capacity+' · automatic return · WASD cancels':(trip.sortie?'Mine & return · ':'')+Math.round(center.distanceTo(trip.body.b.position)-trip.body.r)+' m to surface · WASD cancels'}
  if(scenario==='launch'&&payload){
  $('panel').innerHTML+='<br>'+contents+' · '+payload*6+' kg cargo'
@@ -1556,6 +1634,16 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  if(locked){$('goal').textContent='Dodge the beam!';$('desc').textContent='Move 5 m away from the amber line.'}
  }
  if(scenario==='launch'){
+ const tag=$('wing-guide')
+ tag.hidden=!trip?.wing
+ if(trip?.wing){
+ const m=trip.wing,pt=m.position.clone().project(cam)
+ const off=pt.z>1||Math.abs(pt.x)>.78||Math.abs(pt.y)>.68
+ const right=pt.x*(pt.z>1?-1:1)>0
+ tag.textContent=(off?(right?'→ ':'← '):'')+trip.body.name+' · '+Math.ceil(m.hp)+(m.role?' HP':' shield')+(m.role==='cargo'?' · '+m.load+' ore':'')
+ tag.style.left=(off?(right?84:16):50+pt.x*50)+'%'
+ tag.style.top=(off?63:Math.max(16,50-pt.y*50-6))+'%'
+ }
  const marker=$('patrol-guide'),foe=orbitActive&&running&&closePatrol(center)
  marker.hidden=!foe
  if(foe){
