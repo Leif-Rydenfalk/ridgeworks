@@ -209,7 +209,18 @@ async function main(){
  const panel=async()=>{
  await press('b');await page.getByRole('button',{name:'Cargo routes',exact:true}).click()
  }
- await panel()
+ await press('b')
+ const stock=page.locator('#menu p').filter({hasText:'wood in storage'})
+ const before=await stock.textContent()
+ const mate=new WebSocket('ws://127.0.0.1:'+port+'/mp',{headers:{Origin:'http://127.0.0.1:'+port}})
+ await once(mate,'open')
+ mate.send(JSON.stringify({op:'crane',n:1}))
+ try{
+ await page.waitForFunction(text=>document.querySelector('#menu p')?.textContent!==text,before)
+ assert.notEqual(await stock.textContent(),before)
+ }finally{mate.close()}
+ await page.getByRole('button',{name:'Cargo routes',exact:true}).click()
+ await page.locator('.voyage[data-target="24"] small').filter({hasText:'Wind crane'}).waitFor()
  const card=page.locator('.voyage[data-target="8"]')
  const submit=card.getByText('Set limits',{exact:true})
  await card.getByLabel('Home target').fill('32')

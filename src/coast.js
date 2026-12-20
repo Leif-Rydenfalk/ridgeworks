@@ -895,7 +895,7 @@ const clouds=group(s),heavens=group(s)
  function openPanel(which){
  dockView=null
  if(which)placement=null
- release();if(which)document.exitPointerLock?.();freeLook=false;dialog=which;let el=$('menu');el.refreshHauling=null;el.refreshLines=null;el.refreshFerries=null;el.hidden=!which;el.dataset.page=which
+ release();if(which)document.exitPointerLock?.();freeLook=false;dialog=which;let el=$('menu');el.refreshBuild=null;el.refreshHauling=null;el.refreshLines=null;el.refreshFerries=null;el.hidden=!which;el.dataset.page=which
  if(!which){focusGame();return}
  el.innerHTML='<b>RIDGEWORKS  /  '+which.toUpperCase()+'</b>'
  function btn(name,fn){let b=document.createElement('button');b.textContent=name;b.onclick=fn;el.append(b)}
@@ -1014,17 +1014,28 @@ const clouds=group(s),heavens=group(s)
  btn('Construction',()=>openPanel('build'));return}
  if(which==='build'){
  if(me[7])return line('Step out to build on land.')
- const wood=snap.crew.stock[0]
  line('Coastal structures','h2')
- line(wood+' wood in storage   ·   '+snap.crew.sites.length+' jobs queued')
+ const stockReport=document.createElement('p');el.append(stockReport)
  const grid=document.createElement('div');grid.className='plans';el.append(grid)
  for(const [n,[name,cost,detail,path]] of plans.entries()){
- const card=document.createElement('button');card.disabled=wood<cost
+ const card=document.createElement('button')
  card.innerHTML='<svg viewBox="0 0 40 40"><path d="'+path+'"/></svg><strong>'+name+'</strong><small>'+detail+'</small><b>'+cost+' wood</b>'
  card.onclick=()=>{placement={n,name,turn:0};openPanel('')}
  grid.append(card)}
- if(!snap.crew.jobs[0]&&!snap.crew.jobs[2]&&!snap.crew.robots)btn('Wake a helper · bring food',()=>{send('helper');openPanel('')})
- else btn(delegate?'Crew building · switch to hand':'Hand building · assign to crew',()=>{delegate=!delegate;openPanel('build')})
+ const assign=document.createElement('button');el.append(assign)
+ const staffed=()=>snap.crew.jobs[0]||snap.crew.jobs[2]||snap.crew.robots
+ assign.onclick=()=>{
+ if(!staffed()){send('helper');openPanel('');return}
+ delegate=!delegate;el.refreshBuild()
+ }
+ el.refreshBuild=()=>{
+ const c=snap.crew,wood=c.stock[0]
+ stockReport.textContent=wood+' wood in storage   ·   '+c.sites.length+' jobs queued'
+ for(const [i,plan] of plans.entries())grid.children[i].disabled=wood<plan[1]
+ if(!staffed())delegate=false
+ assign.textContent=!staffed()?'Wake a helper · bring food':delegate?'Crew building · switch to hand':'Hand building · assign to crew'
+ }
+ el.refreshBuild()
  btn('Vehicles & research',()=>openPanel('craft'))
  btn('Cargo routes',()=>openPanel('routes'))
  line('Production','h2')
@@ -1039,8 +1050,20 @@ const clouds=group(s),heavens=group(s)
  line('Sailing routes','h2')
  line('Claim an ore island by building there. A cargo boat costs six wood. Smaller loads sail faster. Full boats carry more per crossing.')
  if(me?.[7]===1)btn(extra.kit.sail?'Lower sail':'Raise sail',()=>{send('action',{action:'sail'});openPanel('')})
- for(let a of world.islands.filter(a=>c.owned.includes(a.id)&&!c.routes.some(r=>r.target===a.id))){
- btn('Send sailboat · '+world.resources[a.tier]+' #'+a.id,()=>{send('charter',{n:a.id});openPanel('')})}
+ const offers=document.createElement('div');el.append(offers)
+ let offered
+ function charters(crew){
+ const targets=crew.owned.filter(n=>!crew.routes.some(r=>r.target===n))
+ const key=targets.join(',')
+ if(key===offered)return
+ offered=key;offers.replaceChildren()
+ for(const n of targets){
+ const b=document.createElement('button')
+ b.textContent='Send sailboat · '+world.resources[world.islands[n].tier]+' #'+n
+ b.onclick=()=>{send('charter',{n});openPanel('')}
+ offers.append(b)
+ }
+ }
  const designs=[{name:'Standard crane',plan:cranePlan()}]
  try{
  const slots=JSON.parse(localStorage.getItem('rw-plans'))||[]
@@ -1054,6 +1077,7 @@ const clouds=group(s),heavens=group(s)
  let prior=''
  el.refreshFerries=()=>{
  refresh()
+ charters(snap.crew)
  const key=JSON.stringify([snap.crew.routes,snap.crew.wharves,snap.crew.known.includes(3),snap.crew.stock,snap.crew.leader])
  if(prior===key)return
  prior=key
@@ -1243,6 +1267,7 @@ const clouds=group(s),heavens=group(s)
  if(d.notice)return toast(d.notice)
  if(d.launch){goScenario('launch');return}
  const before=me?.[7],priorCrew=snap?.crew,priorParked=snap?.parked;snap=d;snapshotAt=performance.now();me=d.people.find(p=>p[0]===id);if(!me)return
+ if(dialog==='build'&&priorCrew!==snap.crew)$('menu').refreshBuild?.()
  if(dialog==='routes'&&(priorCrew!==snap.crew||priorParked!==snap.parked))$('menu').refreshFerries?.()
  if(dialog==='lines'&&priorCrew!==snap.crew)$('menu').refreshLines?.()
  if(before&&!me[7]){first=oldFirst;zoom=oldZoom;pitch=-.18;$('cross').hidden=!first}
