@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
-import {driftYaw,harborContacts,deckHeight,landing,cutsPier} from '../rules/harbor.mjs'
+import {payloadKg,sinkage,driftYaw,harborContacts,deckHeight,landing,cutsPier} from '../rules/harbor.mjs'
 import {helm} from '../rules/maritime.mjs'
-import {park,board,trackHull,launchHull} from '../rules/vehicles.mjs'
+import {embark,passHelm,park,board,trackHull,launchHull} from '../rules/vehicles.mjs'
 import {freight} from '../rules/maritime.mjs'
 const sea={x:0,z:80,radius:20},deep=()=>-5
 const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-6,a+' != '+b)
@@ -10,6 +10,24 @@ function pilot(id,type,x,z,r=0){
  const p={id,x,z,y:.5,kit:{}}
  assert.ok(board(p,hull))
  return p
+}
+{
+ const captain=pilot(1,1,0,0),raft=captain.hull
+ captain.crew=1;raft.id=10
+ const mate={id:2,x:0,y:.4,z:0,crew:2,kit:{}}
+ assert.ok(embark(mate,captain))
+ mate.crew=1;mate.y=10
+ assert.ok(embark(mate,captain))
+ mate.y=.4;captain.vz=4
+ assert.ok(embark(mate,captain))
+ captain.vz=2
+ assert.equal(embark(mate,captain),undefined)
+ assert.equal(payloadKg(raft),65)
+ assert.ok(sinkage(raft)>0)
+ assert.equal(passHelm(captain,mate),true)
+ assert.equal(raft.driver,mate.id)
+ assert.equal(mate.vz,2)
+ assert.equal(payloadKg(raft),0)
 }
 function tick(ps,parked=[],built=[],land=sea,height=deep){
  const crews=[{built:[],hulls:ps.map(p=>p.hull)},{built,hulls:parked}]

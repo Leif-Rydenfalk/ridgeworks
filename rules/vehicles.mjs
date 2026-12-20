@@ -24,10 +24,53 @@ export function board(p,b){
  if(b.hauling){b.hauling=false;b.job='Parked'}
  if(b.id<0){b.partialRun=true;delete b.loading;delete b.dockTime}
  b.driver=p.id
- Object.assign(p,{ride:null,hull:b,throttle:0,steer:0,mode:b.type>=4?b.type-1:b.type,x:b.x,y:b.y,z:b.z,bearing:b.r,heading:null,vx:0,vy:0,vz:0,spin:0,omega:0,pitch:0,roll:0})
+ Object.assign(p,{ride:null,pilotId:null,hull:b,throttle:0,steer:0,mode:b.type>=4?b.type-1:b.type,x:b.x,y:b.y,z:b.z,bearing:b.r,heading:null,vx:0,vy:0,vz:0,spin:0,omega:0,pitch:0,roll:0})
  if(b.id<0)Object.assign(p,{vx:b.vx||0,vz:b.vz||0,yawRate:b.yawRate||0})
  else p.yawRate=0
  Object.assign(p.kit,{anchor:false,autopilot:false,cruise:false,rudder:false,drift:false,sail:b.type===1})
+ return true
+}
+// The pilot owns the only simulated hull. The second player's position is
+// reconstructed after resolving contacts so both clients see the same deck.
+export function followPilot(p,driver){
+ const motor=driver.mode===2
+ const x=motor?.46:-.58,z=motor?1.36:1.19,y=motor?.99:.47
+ const c=Math.cos(driver.bearing),s=Math.sin(driver.bearing)
+ const roll=driver.roll,pitch=driver.pitch
+ const right=x*Math.cos(roll)-y*Math.sin(roll),up=x*Math.sin(roll)+y*Math.cos(roll)
+ const back=z*Math.cos(pitch)+up*Math.sin(pitch)
+ p.x=driver.x+c*right-s*back;p.z=driver.z+s*right+c*back
+ p.y=driver.y+up*Math.cos(pitch)-z*Math.sin(pitch)
+ p.bearing=driver.bearing;p.pitch=pitch;p.roll=roll
+ p.vx=driver.vx;p.vy=driver.vy;p.vz=driver.vz
+}
+export function embark(p,driver){
+ const b=driver?.hull
+ if(p.mode||p.carry||!b||driver.crew!==p.crew||b.id<1||b.driver!==driver.id||![1,2].includes(driver.mode))return 'Find a crew member piloting a raft or motorboat'
+ if(b.passenger)return 'Passenger seat taken'
+ if(Math.hypot(b.x-p.x,b.z-p.z)>reach||Math.abs(b.y-p.y)>2.2)return 'Move closer to the boat'
+ if(Math.hypot(driver.vx,driver.vy,driver.vz)>3)return 'Wait for the pilot to slow down'
+ p.approach=null;p.pilotId=driver.id;p.mode=6;p.keys=''
+ b.passenger=p.id
+ followPilot(p,driver)
+}
+export function detach(p,driver){
+ if(driver?.hull?.passenger===p.id){
+ delete driver.hull.passenger;delete driver.suggestion
+ }
+ p.pilotId=null;p.mode=0;p.vx=p.vy=p.vz=p.pitch=p.roll=0
+}
+export function passHelm(driver,mate){
+ const b=driver.hull
+ if(!b||!mate||mate.pilotId!==driver.id||mate.id!==b.passenger)return false
+ detach(mate,driver)
+ for(const key of ['mode','x','y','z','bearing','vx','vy','vz','pitch','roll','spin','omega','yawRate','steer','turbo'])mate[key]=driver[key]
+ for(const k of ['anchor','ballast','sail','drift'])mate.kit[k]=!!driver.kit[k]
+ mate.kit.cruise=mate.kit.autopilot=mate.kit.rudder=false
+ mate.course=mate.heading=null;mate.keys='';mate.hull=b;b.driver=mate.id
+ driver.hull=null;driver.course=null;driver.kit.autopilot=driver.kit.anchor=driver.kit.cruise=false
+ driver.mode=0;driver.vx=driver.vy=driver.vz=driver.pitch=driver.roll=driver.spin=driver.omega=driver.yawRate=driver.helmRate=0
+ delete driver.lastImpact;delete driver.impact;delete driver.turbo
  return true
 }
 export function trackHull(p){

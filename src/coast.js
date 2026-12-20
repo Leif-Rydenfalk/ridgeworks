@@ -164,7 +164,7 @@ const clouds=group(s),heavens=group(s)
  }
 
  const templates=[]
- function actor(k){
+ function actor(k,seated=false){
  let o=new T.Group()
  if(k===0||k===5){
  if(k===5){
@@ -188,8 +188,16 @@ const clouds=group(s),heavens=group(s)
  cyl(o,0x405c50,0,.86,0,.29,.4,.8,8)
  for(let j of [-1,1]){
  cyl(o,skin,j*.255,1.1,0,.073,.59,1.17,7).rotation.z=j*.09
+ if(seated){
+ cyl(o,skin,j*.13,.77,-.18,.086,.4,1,7).rotation.x=pi/2
+ cyl(o,skin,j*.13,.57,-.39,.08,.39,1,7)
+ mesh(o,rock,0x734428,j*.13,.35,-.43,.096,.079,.15)
+ box(o,orange,j*.115,1.19,-.18,.18,.39,.13)
+ box(o,orange,j*.115,1.19,.18,.18,.39,.13)
+ box(o,white,j*.115,1.22,.25,.17,.07,.015)
+ }else{
  cyl(o,skin,j*.124,.42,0,.083,.71,1.19,7)
- mesh(o,rock,0x734428,j*.128,.082,-.068,.096,.079,.163)}
+ mesh(o,rock,0x734428,j*.128,.082,-.068,.096,.079,.163)}}
  }
  }else if(k===1){
  for(let j=-2;j<=2;j++)cyl(o,0xc07b39,j*.53,.13,0,.29,4.1).rotation.x=pi/2
@@ -305,6 +313,7 @@ const clouds=group(s),heavens=group(s)
  if(i>=4){box(g,black,0,1.69,0,1.16,.51,1.16)
  for(let j=-2;j<=2;j++)box(g,yellow,j*.2,1.56,0,.086,.09,1.49)}
  batch(g);templates.push(g)}
+ const seatedPerson=templates.push(actor(0,true))-1
  const models=new Map(),visible=new Set()
  function draw(id,k,x,y,z,angle,show=true){
  visible.add(id)
@@ -630,6 +639,8 @@ const clouds=group(s),heavens=group(s)
  }
  if(sailing){
  lines.push('T chart · P autopilot · J '+(k.anchor?'weigh':'drop')+' anchor')
+ const mate=c.seats?.find(q=>q.pilot===id)?.navigator
+ if(mate)lines.push('Navigator · '+(snap.members.find(q=>q[0]===mate)?.[1]||'Aboard'))
  }
  if(c.built.some(b=>b.lifted===id))lines.push('Carrying a machine · U to place')
  if(c.trade?.deals.some(d=>d.to===c.id&&d.phase==='offered'))lines.push('Trade offer · Tab → Trade by sail')
@@ -817,6 +828,28 @@ const clouds=group(s),heavens=group(s)
  const state=!r.ships?'Needs hauler':r.bin>=16?'Storage full':!r.left?'Regrowing':r.ships+' haulers'
  row.textContent=r.planet+' · '+world.resources[r.kind]+' · '+state+' · '+r.bin+'/16 stored · '+r.inTransit+' in transit · '+r.delivered+' delivered'
  el.append(row)}
+ }
+ function crewSeat(){
+ if(!me||!snap||dialog||!awake)return
+ const seats=snap.crew.seats||[]
+ if(me[7]){
+ const seat=seats.find(q=>q.pilot===id)
+ if(seat?.suggestion!=null)return {label:'Mark '+world.resources[world.islands[seat.suggestion].tier]+' #'+seat.suggestion,op:'adopt',n:seat.suggestion}
+ return
+ }
+ let best,range=world.reach
+ for(const seat of seats){
+ if(seat.navigator)continue
+ const pilot=snap.people.find(p=>p[0]===seat.pilot)
+ if(!pilot||Math.abs(pilot[4]-me[4])>2.2)continue
+ const d=Math.hypot(pilot[3]-me[3],pilot[5]-me[5])
+ if(d<=range){best={label:'Ride with '+pilot[1],op:'ride',n:seat.pilot};range=d}
+ }
+ return best
+ }
+ function rideAction(){
+ const action=crewSeat()
+ if(action){send(action.op,{n:action.n});focusGame()}
  }
  function vehicleRoster(){
  return [...snap.parked,...snap.ships].filter(b=>b.crew===me[2]&&b.transfer==null&&!b.reserved)
@@ -1338,6 +1371,7 @@ const clouds=group(s),heavens=group(s)
  if(k==='escape'||k==='tab'){openPanel(dialog?'':k==='tab'?'tribe':'scenarios');return}
  if(dialog)return
  if('wasd'.includes(k)||k==='f')locator=0
+ if(k==='k'){rideAction();return}
  if(k==='y'){buoyRun();return}
  if(k==='v')switchCam()
  if(k==='z'&&me?.[7]){yaw=me[13];pitch=first?-.12:-.27;return}
@@ -1345,7 +1379,7 @@ const clouds=group(s),heavens=group(s)
  if(k==='b'){openPanel('build');return}
  if(k==='r'){openPanel('craft');return}
  if(k==='t'){
- if(!extra.kit.chart){freeLook=false;document.exitPointerLock?.();toast('Click an island on the chart · P to navigate')}
+ if(!extra.kit.chart){freeLook=false;document.exitPointerLock?.();toast(me?.[7]===6?'Click an island to suggest it to the pilot':'Click an island on the chart · P to navigate')}
  send('action',{action:'chart'});return}
  if(k==='p'){send('action',{action:'autopilot'});return}
  if(k==='j'&&me?.[7]===5){send('switch',{aux:true});return}
@@ -1378,7 +1412,7 @@ const clouds=group(s),heavens=group(s)
  if(dialog==='lines'&&priorCrew!==snap.crew)$('menu').refreshLines?.()
  if(before&&!me[7]){first=oldFirst;zoom=oldZoom;pitch=-.18;$('cross').hidden=!first}
  if(me[7]&&!before){$('toast').hidden=true;oldFirst=first;oldZoom=zoom;placement=null;yaw=me[13];lastBearing=yaw;pitch=-.14;locator=0
- if(me[7]>=3){first=false;zoom=me[7]===5?7:me[7]===3?13:19;pitch=-.29;
+ if(me[7]>=3){first=false;zoom=me[7]===5?7:me[7]===6?6:me[7]===3?13:19;pitch=-.29;
  if(me[7]===5&&d.rovers?.find(q=>q.driver===id)?.design.bed){yaw-=.85;zoom=8;pitch=-.33}
  $('cross').hidden=true}}
  historyBuffer.push(d,snapshotAt);if(sessionStorage.getItem('crew')!==String(me[2]))sessionStorage.setItem('crew',me[2]);if(d.local!==world.lastLocal)for(let [i,n,c,empty] of d.local){world.islands[i].empty=empty;world.islands[i].ore=n;world.islands[i].owner=c}
@@ -1392,6 +1426,10 @@ const clouds=group(s),heavens=group(s)
  function bounds(){resize();cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()}
  onresize=bounds;bounds();focusGame();conn()
  // A timed practice course offshore. These visual markers never block normal shipping.
+ const rideButton=document.createElement('button')
+ rideButton.id='ride';rideButton.onclick=rideAction
+ rideButton.style.cssText='display:none;position:fixed;left:20px;bottom:112px;background:#ffcb6d;color:#182c30;padding:11px 15px;max-width:45vw;z-index:2'
+ document.body.append(rideButton)
  const trialButton=document.createElement('button')
  trialButton.textContent='Y · Buoy run';trialButton.style.cssText='position:fixed;right:22px;bottom:112px;padding:9px 14px;background:#176057;font:18px C'
  trialButton.style.display='none';document.body.append(trialButton)
@@ -1433,7 +1471,7 @@ const clouds=group(s),heavens=group(s)
  moveInput([...keys].filter(k=>['a','w','s','d','c'].includes(k)).join('')+(keys.has('shift')||me[7]===3&&keys.has('arrowdown')?'u':'')+(me[7]===3?(['q','e'].filter(k=>keys.has(k)).join('')+(keys.has(' ')?'b':'')+(keys.has('arrowup')?'c':'')):''),now)
  }
  if(now>nextAction){nextAction=now+90
- if(keys.has('e')&&(me[7]===5||!me[7]&&!clickMine()))send('gather');if(me[7]<3&&keys.has(' '))send('shoot')}
+ if(keys.has('e')&&(me[7]===5||!me[7]&&!clickMine()))send('gather');if((me[7]<3||me[7]===6)&&keys.has(' '))send('shoot')}
  const editor=dialog==='trade'||dialog==='routes'||dialog==='lines'||dialog==='build'
  if(editor&&painted&&now<=lastUI)return
  const sample=historyBuffer.sample(now),people=snap.people.map(sample)
@@ -1446,6 +1484,7 @@ const clouds=group(s),heavens=group(s)
  cameraPos.set(x,y,z)
  let f=v(X(yaw)*Z(pitch),X(pitch),-Z(yaw)*Z(pitch))
  let anchor=cameraPos.clone().add(v(0,!awake?.69:mode?2.12:1.59,0))
+ if(mode===6)anchor.y-=1.17
  if(first&&mode===2)anchor.add(v(-.62*X(rider[13]),-.21,.62*Z(rider[13])))
  if(first){
  if(mode===3){anchor.y+=.55;f.y+=rider[11]}
@@ -1529,12 +1568,23 @@ const clouds=group(s),heavens=group(s)
  if(b.id===locator&&(!marked||dist(b)<dist(marked)))marked=b
  }
  for(let [n,name,team,px,py,pz,theta,k,hp,hn,asleep,hullPitch,hullRoll,heading] of people){
+ if(k===6){
+ const mate=draw('passenger'+n,seatedPerson,px,py,pz,-heading,n!==id||!first)
+ mate.rotation.set(hullPitch,-heading,hullRoll,'YXZ')
+ mate.position.add(v(0,-.73,0).applyQuaternion(mate.quaternion))
+ continue
+ }
  if(k===5){
  const rover=snap.rovers?.find(q=>q.driver===n)
  if(rover)drawRover('p'+n,{...rover,crew:team},px,py,pz,heading,hullPitch,hullRoll).visible=n!==id||!first
  continue}
  let g=draw('p'+n,k===4?11:k,px,py,pz,-theta,n!==id||!first||k>0);if(!k){g.rotation.z=asleep?0:1.54;g.position.y+=asleep?0:.22}
  if(k===1&&n===id&&first)g.visible=false
+ if(k===1||k===2){
+ const pilot=draw('pilot'+n,seatedPerson,px,py,pz,-heading,n!==id||!first)
+ pilot.rotation.set(hullPitch,-heading,hullRoll,'YXZ')
+ pilot.position.add((k===1?v(.54,-.26,1.19):v(0,.31,.34)).applyQuaternion(pilot.quaternion))
+ }
  if(k){g.rotation.order='YXZ';g.rotation.set(hullPitch,-heading,k===3?-hullRoll:hullRoll,'YXZ')}
  }
  for(let [n,mx,mz] of snap.mobs){
@@ -1586,6 +1636,9 @@ const clouds=group(s),heavens=group(s)
  if(hovered)oreBox.setFromObject(hovered.m).expandByScalar(.045)
  canvas.style.cursor=hovered?'pointer':'default'
  lastUI=now+120;reportTools()
+ const seat=crewSeat()
+ rideButton.style.display=seat?'block':'none'
+ if(seat)rideButton.textContent='K · '+seat.label
  if(dialog==='vehicles'&&$('menu').roster!==vehicleRoster().map(b=>b.id).join(',')){
  const scroll=$('menu').scrollTop;openPanel('vehicles');$('menu').scrollTop=scroll}
  if(dialog==='vehicles')$('menu').refreshFerries?.()
@@ -1609,6 +1662,7 @@ if(!mode&&hovered)$('info').textContent=hovered.range>(extra.kit.lens?20:12)?'Ap
  if(ready)$('info').textContent='F · Board '+hullName(closest.type)+'  ·  '+dist(closest).toFixed(1)+' m'
  if(mode&&extra.kit.anchor&&mode!==3)$('info').textContent='Anchored · J to sail · F to step out'
  else if(mode&&extra.kit.autopilot)$('info').textContent='Autopilot · P to take the helm'
+ else if(mode===6)$('info').textContent='Navigator · T suggest island · Q fish · V view · F exit'
  else if(mode===5){
  const rover=snap.rovers?.find(q=>q.driver===id)
  $('info').textContent=(rover?.design.auxiliary&&rover.design.bed&&rover.design.drum?'Combine · ':rover?.design.bed?'Tipper · ':'Trail rover · ')+(rover?loadSize(rover):0)+'/'+(rover?.design.capacity||24)+(rover?.design.circuit?' · '+(rover.powered??0)+' powered'+(rover.design.switchable?' · Q switch '+(rover.switchOn?'ON':'OFF'):''):'')+(rover?.design.auxiliary?' · J Aux '+(rover.auxOn?'ON':'OFF'):'')+(rover?.design.drums?.length>1?' · Cutters '+rover.design.drums.map((_,i)=>{const d=i?rover.tools?.[i-1]:rover;return !d?.drumOn?'OFF':d.cut?Math.floor(d.cut/1.3*100)+'%':'ON'}).join(' / '):rover?.design.drum?' · Drum '+(rover.drumOn?(rover.cut?'cutting '+Math.floor(rover.cut/1.3*100)+'%':'ON · touch timber or ore'):'OFF'):'')+(rover?.design.bed?' · Bed '+Math.round((rover.tilt||0)*180/pi)+'° · '+(rover.stalled?'Hoist stalled':rover.design.bed.wired?'Wired hoist':rover.lifting?'Q lower':'Q tip at camp')+' · E load · F exit':' · WASD drive · E load · Slow at camp to unload · F exit')}

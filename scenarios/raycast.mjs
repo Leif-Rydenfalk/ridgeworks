@@ -30,7 +30,7 @@ for(let j=0;j<threads;j++){
  assert.ok(slope*Math.cos(center*Math.PI/84)<0,'wind ribbon direction')
 }
 console.log('PASS 48 visible trade wind ribbons follow sailing lanes')
-assert.equal(templates.length,39)
+assert.equal(templates.length,40)
 for(let o of templates)assert.ok(!new T.Box3().setFromObject(o.clone()).isEmpty())
 for(let tier of [0,1]){
  let a={x:0,z:-130-tier*142,radius:27,tier,id:tier}

@@ -52,7 +52,7 @@ export function landing(p,crews,ground){
 
 // Cargo and a lashed-down rover displace water even under automatic control.
 export function payloadKg(b){
- return (b?.load||0)*24+(b?.ferry?.aboard?b.ferry.mass||0:0)
+ return (b?.passenger?65:0)+(b?.load||0)*24+(b?.ferry?.aboard?b.ferry.mass||0:0)
 }
 export function sinkage(b,ballast=false){
  return Math.min(.26,((ballast?180:0)+payloadKg(b))*.14/180)

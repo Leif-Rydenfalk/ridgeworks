@@ -44,6 +44,12 @@ Island controls send four bytes when keys or heading change. Unchanged input ref
 
 Private island movement and AI target 240 Hz. The workshop and shared island simulation run at 120 Hz. Nearby movement targets 120 updates per second in the private world and 60 in a shared world. Worker, cargo vessel and monster positions travel with player movement. Settlement updates run at 10 Hz. The camera and player vehicles sample the same two-tick buffer, including wrapped headings. When an update arrives late, the view can continue recent motion for up to 50 ms before holding position. This affects the display only. Slow connections and overloaded hosts can deliver fewer updates.
 
+### Sailing together
+
+A sailing raft or motorboat seats two people from the same tribe. Press F to pilot. A crewmate standing beside the slow boat can press K or click **Ride with …** to join as navigator. The navigator adds 65 kg to the load. Try the same turn with and without a passenger.
+
+The navigator can fish with Q and suggest an island by pressing T and clicking the chart. The pilot presses K to mark the suggestion and P to engage autopilot. Both players can look around independently and use V to change views. Slow below 3 m/s and press F to step out. When the pilot steps out or disconnects, the navigator takes the helm. Working cargo and trade rafts have no passenger seat.
+
 Boats carry momentum. A heavy motorboat pushes a lighter raft farther than the raft pushes it. Hits near the bow or stern also turn a boat. The helm shows total mass, speed and heading. Its gold arrow points where the wind blows and the blue arrow follows the current, both relative to the bow. After a hit, Δv shows the change in velocity and the second reading shows the change in turn rate. Parked and anchored hulls hold their positions. Steer clear of piers and shallow water, especially with ballast. Stop alongside the pier and press F to step onto the deck.
 
 Press T and click a colored island on the chart. Board a boat and press P to follow the route. The helm steers toward offshore water, then drops anchor. Manual steering cancels autopilot. J drops or raises the anchor. If the way is blocked, the helm stops after five seconds without progress. The chart displays the planned course in yellow.

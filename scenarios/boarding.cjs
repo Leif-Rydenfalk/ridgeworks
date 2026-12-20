@@ -9,7 +9,7 @@ const host=fork(resolve('host.mjs'),[],{cwd:dir,env:{...process.env,RIDGE_SCENAR
 async function main(){
  const [{port}]=await once(host,'message')
  const browser=await chromium.launch({executablePath:process.env.CHROME||'/usr/bin/google-chrome',args:['--enable-unsafe-swiftshader']})
- const page=await browser.newPage({deviceScaleFactor:process.env.RIDGE_PATROL||process.env.RIDGE_SAMPLE||process.env.RIDGE_SORTIE ? .48 : process.env.RIDGE_CHASSIS||process.env.RIDGE_BELT||process.env.RIDGE_FREIGHT ? .55 : process.env.RIDGE_LINES||process.env.RIDGE_STOCK||process.env.RIDGE_TRADE||process.env.RIDGE_HELM ? .6 : 1,viewport:{width:1152,height:720}})
+ const page=await browser.newPage({deviceScaleFactor:process.env.RIDGE_PATROL||process.env.RIDGE_SAMPLE||process.env.RIDGE_SORTIE ? .48 : process.env.RIDGE_CHASSIS||process.env.RIDGE_BELT||process.env.RIDGE_FREIGHT ? .55 : process.env.RIDGE_LINES||process.env.RIDGE_STOCK||process.env.RIDGE_TRADE||process.env.RIDGE_PASSENGER||process.env.RIDGE_HELM ? .6 : 1,viewport:{width:1152,height:720}})
  const errors=[]
  page.on('pageerror',e=>{console.error(e);errors.push(e.message)})
  const shot=name=>page.screenshot({path:join(dir,name+'.jpg'),quality:80})
@@ -200,6 +200,31 @@ async function main(){
  await page.locator('#lineStatus').filter({hasText:'No rule installed'}).waitFor()
  assert.deepEqual(errors,[])
  console.log('PASS browser factory preview, furnace hold, retained rule, latch and removal')
+ return
+ }
+ if(process.env.RIDGE_PASSENGER){
+ page.setDefaultTimeout(90000)
+ await page.goto('http://127.0.0.1:'+port)
+ await page.locator('#info').filter({hasText:'Board Motorboat'}).waitFor()
+ const pilot=new WebSocket('ws://127.0.0.1:'+port+'/mp',{headers:{Origin:'http://127.0.0.1:'+port}})
+ await once(pilot,'open')
+ try{
+ for(const m of [{op:'name',name:'Coral'},{op:'vehicle',n:2},{op:'action',action:'anchor'}])pilot.send(JSON.stringify(m))
+ await page.locator('#ride').filter({hasText:'Ride with Coral'}).click()
+ await page.locator('#info').filter({hasText:'Navigator'}).waitFor()
+ await shot('navigator')
+ await press('t')
+ await page.locator('#mapPane').waitFor()
+ await page.locator('#mapPane').click({position:{x:120,y:79}})
+ await page.locator('#readout').filter({hasText:'iron'}).waitFor()
+ await press('t')
+ }finally{pilot.close()}
+ await page.locator('#bearing').filter({hasText:'ANCHORED'}).waitFor()
+ await page.locator('#displacement').filter({hasText:'760 kg'}).waitFor()
+ await press('f')
+ await page.locator('#info').filter({hasText:'Board Motorboat'}).waitFor()
+ assert.deepEqual(errors,[])
+ console.log('PASS browser navigator boarding, chart suggestion, pilot handover and pier exit')
  return
  }
  if(process.env.RIDGE_TRADE){
