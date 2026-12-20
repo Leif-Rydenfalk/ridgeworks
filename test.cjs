@@ -5,6 +5,10 @@ function check(args,scenario='islands'){
  if(result.error) throw result.error
  assert.equal(result.status,0,args.join(' ')+' '+scenario)
 }
+if(process.argv.includes('--campaign')){
+ for(let crew=0;crew<8;crew++)check(['host.mjs','--test','--voyage','--expedition='+crew])
+ process.exit(0)
+}
 check(['scenarios/expedition.mjs'])
 check(['scenarios/motion.mjs'])
 check(['scenarios/harbor.mjs'])

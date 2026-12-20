@@ -22,6 +22,14 @@ The private profile starts on the pier facing your orange motorboat. Press F to 
 
 Use Node 22 or newer. For a fresh source checkout, npm ci and npm run build produce the browser bundle. npm start selects the private midgame on port 8946. npm run shared selects the primitive campaign on port 8945. Neither command opens a window. Each profile writes a different save in the host working directory. Keep the two profiles on separate origins.
 
+## Ore voyages
+
+Open **Ore voyages** in Craft (R) or Cargo (U). Pick a colored port on the chart or select its name. The dotted line shows straight-line distance. On foot, mark the destination for later. The navigator can suggest a destination to the pilot. At the helm, choose **Sail to** to start navigation. T shows the course around islands and steering takes control back.
+
+The chart recommends one source for each mineral from your tribe’s home. It prefers a working port of your own, then treaty access, then an unclaimed island. A staffed wharf counts only crates the rover has delivered above the route reserve. Other tribes can change access while you travel. Check the chart again if a treaty changes.
+
+A first expedition can visit copper, titanium and crystal in one trip. Save nine wood for three campfires. Watch for monsters, land with F and build on each unclaimed island. After returning, build a shelter and farm. Keep one worker farming while others bring back ore and build your project. Use **Plan Rocket** and **Automate project** in Craft to set that goal.
+
 ## From sailing to computing
 
 Open Craft with R. The elected leader can choose a tribe project, and everyone can see the shared stock against the cost of the remaining steps. Choosing Rocket on a new beach includes the raft, workshop, plane and rocket. The motorboat is optional. Iron totals include what you need for steel, and fuel can be coal or charcoal. A paid construction order counts once. The plan reserves nothing, so you can take a detour and see how it changes the remaining costs.
@@ -210,6 +218,8 @@ Other pilots see the orientation and layout of a ship with up to 384 welded bloc
 Board a plane for the orbit camera. V switches to the pilot seat. Drag to look over either wing while flying and press Z to face forward. On the left, each tick is 5 m/s of horizontal ground speed. The middle bar shows the horizon relative to the wings. On the right, straight up means level flight. Each tick clockwise means 2 m/s of climb and each tick counterclockwise means 2 m/s of descent.
 
 ## Verification
+
+Run `npm run test:campaign` for eight independent beach-to-space scenarios. For one tribe, run `RIDGE_SCENARIO=islands node host.mjs --test --voyage --expedition=0` with a number from 0 to 7. Each starts without stock, plays the first iron shipment, uses the chart recommendations, fights monsters, builds outposts, hires workers, launches a rocket and delivers asteroid cargo. The orbital leg replays pilot position and velocity messages through the host. The separate flight tests exercise the browser physics. These scenarios disable campaign saving.
 
 Use `RIDGE_AIR=1 RIDGE_COCKPIT=1 npm run test:boarding` for a takeoff from the pilot seat followed by a chase view landing.
 

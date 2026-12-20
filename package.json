@@ -9,6 +9,7 @@
     "test:suspension": "node scenarios/suspension.cjs",
     "test:foundry": "node scenarios/foundry.cjs",
     "test": "node test.cjs",
+    "test:campaign": "node test.cjs --campaign",
     "test:boarding": "node scenarios/boarding.cjs",
     "test:network": "node scenarios/multiplayer.mjs",
     "build": "node build.cjs"

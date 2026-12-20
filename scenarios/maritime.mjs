@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {cranePlan,craneSpec} from '../rules/rover.mjs'
-import {installCrane,flow,sailing,output,order,labor,charter,freight} from '../rules/maritime.mjs'
+import {voyagePorts,coastalCourse,installCrane,flow,sailing,output,order,labor,charter,freight} from '../rules/maritime.mjs'
 import {prepare} from '../rules/index.mjs'
 const f=flow(0,-164)
 assert.ok(sailing(f,0,-1)>sailing(f,0,1))
@@ -190,3 +190,32 @@ for(const reassign of [false,true]){
  else assert.equal(w.task,'Hungry')
 }
 console.log('PASS hungry and reassigned sailors land their cargo before stopping')
+
+{
+ const crew={id:0,treaties:[2],hulls:[],built:[]}
+ const field=[0,1,1,1,2,3].map((tier,id)=>({id,x:id*100,z:0,radius:25,tier,ore:4,owner:[0,-1,2,0,3,-1][id]}))
+ assert.deepEqual(voyagePorts(crew,field),[[3,0,true],null,[5,2,true],null])
+ field[3].ore=0
+ assert.deepEqual(voyagePorts(crew,field)[0],[2,1,true])
+ crew.treaties=[]
+ assert.deepEqual(voyagePorts(crew,field)[0],[1,2,true])
+ const player={x:0,z:100,pin:field[0]}
+ const berth=()=>coastalCourse(player,field,0,[crew]).legs.at(-1)
+ const direct=berth()
+ crew.hulls=[{...direct,type:1}]
+ assert.ok(Math.hypot(berth().x-direct.x,berth().z-direct.z)>8)
+ crew.hulls=[];crew.built=[{x:0,z:25,r:Math.PI,k:2}]
+ assert.ok(Math.hypot(berth().x,berth().z-28.5)>10)
+ console.log('PASS distant claims, treaty changes, replenishment and open berths')
+}
+
+{
+ const crew={id:0,treaties:[],hulls:[{type:6,island:1}],routes:[{target:2,reserve:4}],wharves:{1:0,2:10}}
+ const field=[0,1,1].map((tier,id)=>({id,x:id*100,z:0,radius:25,tier,ore:id===1?38:0,owner:0}))
+ assert.deepEqual(voyagePorts(crew,field)[0],[2,0,true])
+ crew.wharves[2]=4
+ assert.deepEqual(voyagePorts(crew,field)[0],[1,0,false])
+ crew.wharves[1]=1
+ assert.deepEqual(voyagePorts(crew,field)[0],[1,0,true])
+ console.log('PASS chart respects staffed docks and route reserves')
+}

@@ -5,7 +5,7 @@ import {stages,fabricate,steelCost,projectPlan} from './rules/chips.mjs'
 import {packFleet,packOrbit,readControls,cruiseLimit,packMotion,motionPatch,withDistant} from './rules/snapshot.mjs'
 import {makePatrols,advancePatrols,patrolHit,reroute,contacts,freshYard,describe,commission,advanceYards,aimTarget} from './rules/orbital.mjs'
 import {tradeOrder,tradeView} from './rules/trade.mjs'
-import {deckStatus,handleDeck,flow,sailing,order,labor,installCrane,supplyProject,stopProject,charter,freight,helm,berth,shipment,restock} from './rules/maritime.mjs'
+import {voyagePorts,deckStatus,handleDeck,flow,sailing,order,labor,installCrane,supplyProject,stopProject,charter,freight,helm,berth,shipment,restock} from './rules/maritime.mjs'
 import {carried,cutsPier,deckHeight,landing,harborContacts,payloadKg,sinkage,driftYaw,mass,refit,rudderGain} from './rules/harbor.mjs'
 import {parking,bookFerry,recall} from './rules/ferry.mjs'
 import {reaperPlan,cutDeposit,haul,setHauling,loadRover,unloadRover,trailPlan,roverSpec,roverObstacles,driveRover,depot,loadSize} from './rules/rover.mjs'
@@ -627,7 +627,7 @@ function step(dt){
  if(p.mode&&p.kit.cruise&&!f)f=1
  p.rowing=false
  if(p.hull&&p.kit.autopilot&&p.pin){
- const nav=helm(p,islands,t)
+ const nav=helm(p,islands,t,crews)
  p.rowing=!!nav.rowing
  if(nav.message){tell(p,nav.message);speed=motion.wind=0}
  heading=nav.heading;f=nav.throttle;side=0
@@ -977,7 +977,7 @@ function broadcast(){
  const seats=crews.map(()=>[])
  for(const p of land)if(p.hull?.id>0&&(p.mode===1||p.mode===2))
  seats[p.crew].push({pilot:p.id,navigator:p.hull.passenger,suggestion:p.suggestion})
- const crewView=crews.map(({hands,routes,hulls,exchange,...c})=>({...c,manualOre:hulls.reduce((s,b)=>s+carried(b),0),seats:seats[c.id],trade:tradeView(crews[c.id],crews,islands),belt:belt[c.id],operations:operations[c.id],owned:islands.filter(a=>a.owner===c.id&&a.tier).map(a=>a.id),routes:routes.map(w=>({target:w.target,targetStock:w.targetStock,reserve:w.reserve,revision:w.revision,load:w.load,off:w.off,deliveries:w.deliveries,ferry:w.ferry,batch:w.batch||8,crane:w.crane&&{swing:w.crane.swing,lift:w.crane.lift,capacity:w.crane.capacity,hook:w.crane.hook,cycles:w.crane.cycles},lastRun:w.lastRun,state:shipment(w),kg:payloadKg(w)}))}))
+ const crewView=crews.map(({hands,routes,hulls,exchange,...c})=>({...c,ports:voyagePorts(crews[c.id],islands),manualOre:hulls.reduce((s,b)=>s+carried(b),0),seats:seats[c.id],trade:tradeView(crews[c.id],crews,islands),belt:belt[c.id],operations:operations[c.id],owned:islands.filter(a=>a.owner===c.id&&a.tier).map(a=>a.id),routes:routes.map(w=>({target:w.target,targetStock:w.targetStock,reserve:w.reserve,revision:w.revision,load:w.load,off:w.off,deliveries:w.deliveries,ferry:w.ferry,batch:w.batch||8,crane:w.crane&&{swing:w.crane.swing,lift:w.crane.lift,capacity:w.crane.capacity,hook:w.crane.hook,cycles:w.crane.cycles},lastRun:w.lastRun,state:shipment(w),kg:payloadKg(w)}))}))
  const serialize=JSON.stringify
  const crewText=crewView.map(v=>serialize(v)),memberText=rosters.map(v=>serialize(v))
  const ranks=serialize(ranking),decks=serialize(deckPlans)
@@ -1140,6 +1140,10 @@ if(process.argv.includes('--test')){
  const check=(ok,name)=>{if(!ok)throw Error(name);console.log('PASS',name)}
  if(personal){
  let p=player(0),c=crews[0]
+ peers.set(p.id,{bufferedAmount:0,sendFrame:()=>true})
+ broadcast()
+ check(JSON.parse(p.previous.crew).ports[0][0]===8,'private crew snapshot includes cargo availability')
+ peers.delete(p.id)
  check(!p.mode&&c.hulls.length===4,'physical hulls at midgame pier')
  act(p,{op:'vehicle'})
  check(p.mode===2&&p.awake&&c.known.includes(5)&&c.robots>0,'midgame ship and launch gear')
@@ -1167,12 +1171,23 @@ if(process.argv.includes('--test')){
  act(p,{op:'vehicle'});check(!p.mode&&c.hulls.every(b=>!b.driver),'leave boat in water')
  check(p.y>1&&Math.abs(p.x)<1.25,'step onto the pier')
  act(p,{op:'vehicle'})
+ // A moored raft crosses the inbound leg, clear of the destination itself.
+ const anchoredRaft={id:501,type:1,x:1.2,y:.34,z:islands[8].z+islands[8].radius+15,r:0}
+ const mooredPlane={...anchoredRaft,id:502,type:4,z:anchoredRaft.z+14,r:Math.PI}
+ crews[2].hulls.push(anchoredRaft,mooredPlane)
  act(p,{op:'destination',n:8});check(p.pin.tier===1,'chart selects an iron island')
  act(p,{op:'action',action:'autopilot'})
  check(p.kit.autopilot,'automatic steering engaged')
  step(1/60)
  const mooring=p.course.legs.at(-1)
- for(let i=0;i<1800&&p.kit.autopilot;i++)step(1/60)
+ let nearestRaft=Infinity,nearestPlane=Infinity
+ for(let i=0;i<1800&&p.kit.autopilot;i++){
+ step(1/60);nearestRaft=Math.min(nearestRaft,distance(p,anchoredRaft))
+ nearestPlane=Math.min(nearestPlane,distance(p,mooredPlane))
+ }
+ crews[2].hulls.pop();crews[2].hulls.pop()
+ check(nearestPlane>7,'approach clears moored seaplane wings')
+ check(nearestRaft>5,'approach clears a raft moored 15 m offshore')
  check(distance(p,mooring)<2.2,'reached offshore waypoint within arrival tolerance')
  const arrival=distance(p,islands[8])-islands[8].radius
  check(p.kit.anchor&&!p.kit.autopilot&&arrival>0&&arrival<6,'ore waypoint anchors off the correct island')
@@ -1250,12 +1265,17 @@ if(process.argv.includes('--test')){
  check(partner.hull===rover&&loadSize(rover)===12,'crew inherits parked payload')
  const camp=depot(home),from=distance(partner,camp)
  partner.bearing=Math.atan2(camp.x-partner.x,partner.z-camp.z)
+ // Other workers can add wood on earlier ticks of the drive.
+ let beforeUnload
+ const startingCount=rover.delivered||0
  for(let i=0;i<240&&loadSize(rover);i++){
+ beforeUnload=c.stock[0]
  act(partner,{op:'move',keys:distance(partner,camp)>4.9?'w':''})
  step(1/120)
  check(partner.mode===5&&partner.hull===rover,"suspension keeps the driver aboard")}
+ check(c.stock[0]===beforeUnload+12&&rover.delivered===startingCount+12,'credit the full payload on the unloading tick')
  step(1/120)
- check(from>5&&distance(partner,camp)<5&&!loadSize(rover)&&c.stock[0]===saved+12,'drive cargo to camp and unload once')
+ check(from>5&&distance(partner,camp)<5&&!loadSize(rover)&&rover.delivered===startingCount+12,'drive cargo to camp and unload once')
  releaseHull(partner)
  home.empty={};home.ore=36
  c.parts.CPU=1;c.mill.boards=1
@@ -1296,10 +1316,13 @@ if(process.argv.includes('--test')){
  const advance=(seconds,done=()=>false)=>{
  for(let i=0;i<seconds*tickHz&&!done();i++)step(1/tickHz)
  }
+ const expedition=process.argv.find(arg=>arg.startsWith('--expedition='))?.split('=')[1]
+ if(expedition!=null&&!/^[0-7]$/.test(expedition))throw Error('Choose expedition 0 through 7')
  for(let team=0;team<8;team++){
+ if(expedition!=null&&team!==Number(expedition))continue
  const p=player(team),c=crews[team],mine=islands[8+team*2]
  act(p,{op:'wake'})
- for(let node=0;node<53&&c.stock[0]<15;node++){
+ for(let node=0;node<53&&c.stock[0]<(expedition==null?15:24);node++){
  act(p,{op:'gather',island:team,node});advance(.25)
  }
  check(c.stock[0]>=15&&!c.stock[1],tags[team]+' gathers timber before leaving')
@@ -1337,6 +1360,91 @@ if(process.argv.includes('--test')){
  act(p,{op:'vehicle'})
  act(p,{op:'research',n:2})
  check(c.hulls.some(b=>b.type===2)&&!c.stock[1],'tribe '+team+' builds a motorboat using its cargo')
+ if(expedition!=null){
+ for(let node=0;node<53&&c.stock[0]<9;node++){
+ act(p,{op:'gather',island:team,node});advance(.25)
+ }
+ check(c.stock[0]>=9,'three campfires worth of wood')
+ const motor=c.hulls.find(b=>b.type===2)
+ act(p,{op:'vehicle',id:motor.id,walk:true})
+ advance(20,()=>p.mode===2)
+ if(p.mode!==2)throw Error('motor boarding '+team)
+ const chart=voyagePorts(c,islands)
+ check(chart[0][0]===mine.id&&chart[0][1]===0,'chart records the claimed iron port')
+ for(const port of [...chart.slice(1).map(([id])=>islands[id]),islands[team]]){
+ act(p,{op:'destination',n:port.id});act(p,{op:'action',action:'autopilot'})
+ step(1/tickHz)
+ const endpoint=p.course?.legs.at(-1)
+ advance(150,()=>!p.kit.autopilot)
+ const gap=distance(p,port)-port.radius
+ check(endpoint&&p.hull===motor&&p.kit.anchor&&distance(p,endpoint)<2.2&&gap>0&&gap<6,'motorboat reaches island '+port.id)
+ if(port.id===team)break
+ const enemy=monsters.find(m=>m.island===port.id)
+ for(let i=0;i<15&&enemy.hp>0;i++){
+ act(p,{op:'move',keys:'',yaw:Math.atan2(enemy.x-p.x,p.z-enemy.z)})
+ act(p,{op:'shoot'});advance(.46)
+ }
+ act(p,{op:'vehicle'})
+ for(let i=0;i<20&&port.owner<0;i++){
+ const yaw=Math.atan2(port.x-p.x,p.z-port.z)
+ act(p,{op:'place',n:0,yaw})
+ if(port.owner===team)break
+ act(p,{op:'move',keys:'w',yaw});advance(.15)
+ }
+ act(p,{op:'move',keys:'',yaw:0})
+ check(port.owner===team&&enemy.hp<=0,'defend and establish '+resources[port.tier]+' camp')
+ act(p,{op:'vehicle',id:motor.id,walk:true});advance(18,()=>p.mode===2)
+ check(p.hull===motor,'recover the boat after landing')
+ }
+ act(p,{op:'vehicle'})
+ const home=islands[team]
+ act(p,{op:'fish'});act(p,{op:'helper'})
+ const moveTo=(dest,range)=>{
+ for(let i=0;i<100&&distance(p,dest)>range;i++){
+ act(p,{op:'move',keys:'w',yaw:Math.atan2(dest.x-p.x,p.z-dest.z)})
+ advance(.1)
+ }
+ act(p,{op:'move',keys:'',yaw:0});advance(.45)
+ }
+ moveTo(home,16)
+ for(let node=0;node<18&&c.stock[0]<11;node++){
+ moveTo(gatherAt(home,node),6)
+ act(p,{op:'gather',island:team,node});advance(.26)
+ }
+ moveTo(home,14)
+ act(p,{op:'place',n:1,yaw:0})
+ act(p,{op:'place',n:3,yaw:Math.PI})
+ check(c.jobs[0]&&[1,3].every(k=>c.built.some(b=>b.k===k)),'feed a helper and establish a farm and shelter')
+ act(p,{op:'job',from:0,n:1})
+ for(let i=0;i<4;i++){
+ advance(30,()=>c.food>=5)
+ act(p,{op:'hire'})
+ }
+ check(c.jobs[0]===4&&c.jobs[1]===1,'hire four workers supported by one farmer')
+ act(p,{op:'project',n:5});act(p,{op:'autoBuild',n:5,enabled:true})
+ for(let i=0;i<2400&&c.autoBuild;i++){
+ if(p.hunger>40)act(p,{op:'eat'})
+ advance(1)
+ }
+ check(c.completed===3&&c.hulls.some(b=>b.type===4)&&c.known.includes(5)&&!c.autoBuild,'workers supply and build the workshop, plane and rocket')
+ act(p,{op:'orbit'});advance(20,()=>p.mode===4)
+ if(p.mode===4)orbitCommand(p,{op:'flight'})
+ check(p.space,'board and launch the crew rocket')
+ orbitCommand(p,{op:'hull',cells:[[0,0,0,1,0],[0,0,1,2,2],[0,1,0,7,0]]})
+ const rock=rocks[0],crystal=c.stock[4],reserve=rock.left
+ // Replay a pilot stream with smooth acceleration and a stopped mining pass.
+ for(let frame=0;frame<=400;frame++){
+ const angle=Math.PI*frame/200,d=(1-Math.cos(angle))*.5,v=Math.sin(angle)*Math.PI/20
+ const path=[rock.x,rock.y+rock.r+6,rock.z]
+ orbitCommand(p,{op:'pose',x:path[0]*d,y:path[1]*d,z:path[2]*d,face:0,velocity:path.map(n=>n*v),pilot:true,q:[0,0,0,1]})
+ if(frame===200){
+ orbitCommand(p,{op:'mine',node:0,shipVersion:p.version})
+ check(p.hold.length===3&&c.stock[4]===crystal,'keep asteroid ore aboard until delivery')
+ }
+ advance(.05)
+ }
+ check(p.piloting&&!p.hold.length&&rock.left===reserve-3&&c.stock[4]===crystal+3,tags[team]+' beach to asteroid delivery')
+ }
  leave(p)
  }
  process.exit(0)

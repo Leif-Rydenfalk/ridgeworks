@@ -3,6 +3,31 @@ import {cranePlan,craneSpec} from './rover.mjs'
 import {homebound,transferAtPort,recall} from './ferry.mjs'
 import {carried,cargoRoll,cutsPier,payloadKg,rudderGain,driftYaw} from './harbor.mjs'
 import {hullTypes,launchHull} from './vehicles.mjs'
+function portStock(c,a,port){
+ const route=port&&c.routes?.find(w=>w.target===a.id)
+ const reserve=route?.reserve||0
+ const stored=port?Math.max(0,(c.wharves?.[a.id]||0)-reserve):0
+ const staffed=port&&c.hulls.some(h=>h.type===6&&!h.atSea&&h.island===a.id)
+ const loose=port&&!staffed?a.ore:0
+ return {reserve,stored,staffed,loose}
+}
+// Chart one supply port per mineral from the tribe's home. The
+// server knows about treaties and claims beyond a player's view radius.
+export function voyagePorts(c,islands){
+ const home=islands[c.id],best=[null,null,null,null],scores=[Infinity,Infinity,Infinity,Infinity]
+ for(const a of islands){
+ if(!a.tier)continue
+ const access=a.owner===c.id?0:c.treaties.includes(a.owner)?1:a.owner<0?2:3
+ if(access===3)continue
+ const stock=access===0?portStock(c,a,true):null
+ const ready=stock?!!(stock.stored+stock.loose):!!a.ore
+ const score=access*1e4+(!ready?1e5:0)+Math.hypot(home.x-a.x,home.z-a.z)
+ if(score>=scores[a.tier-1])continue
+ scores[a.tier-1]=score
+ best[a.tier-1]=[a.id,access,ready]
+ }
+ return best
+}
 // Fixed trade-wind corridors. Wind varies across longitude, deep current across latitude.
 export function flow(x,z){
  const lane=Math.cos(x*Math.PI/84),tide=Math.sin(z*Math.PI/96)
@@ -196,19 +221,55 @@ export function passage(start,end,islands,depth=0){
  return [...passage(start,mid,islands,depth+1),...passage(mid,end,islands,depth+1)]
 }
 // Aim at navigable water off the approach shore. Keep the original pin for walking.
-export function coastalCourse(p,islands,t){
+export function coastalCourse(p,islands,t,crews=[]){
  const pin=p.pin
  const a=islands.find(a=>Math.hypot(a.x-pin.x,a.z-pin.z)<a.radius+1)
- let end=pin
+ let legs
  if(a){
- const dx=p.x-a.x,dz=p.z-a.z,d=Math.hypot(dx,dz)||1
- end={x:a.x+dx*(a.radius+3.5)/d,z:a.z+dz*(a.radius+3.5)/d}
+ const dx=p.x-a.x,dz=p.z-a.z
+ // Find a free berth before turning in. A previously parked raft
+ // can be right on the direct approach to its home beach.
+ const obstacles=[],planes=[]
+ for(const c of crews){
+ for(const b of c.hulls)if(b.type===4&&!b.driver&&!b.liftFlight&&Math.hypot(b.x-a.x,b.z-a.z)<a.radius+50)planes.push(b)
+ for(const b of c.hulls)if(b!==p.hull&&!b.atSea&&b.type<4&&Math.hypot(b.x-a.x,b.z-a.z)<a.radius+32)obstacles.push(b)
+ for(const b of c.built)if(b.k===2&&Math.hypot(b.x-a.x,b.z-a.z)<a.radius+32)obstacles.push({x:b.x+3.5*Math.sin(b.r),z:b.z-3.5*Math.cos(b.r),pier:true})
  }
- return {pin,legs:passage(p,end,islands),leg:0,best:Infinity,progress:t}
+ obstacles.push(...planes)
+ for(const offset of [0,.32,-.32,.64,-.64,.96,-.96,1.28,-1.28]){
+ const angle=Math.atan2(dx,dz)+offset
+ const q={x:a.x+Math.sin(angle)*(a.radius+3.5),z:a.z+Math.cos(angle)*(a.radius+3.5)}
+ // Keep the wingspan plus hull clearance free ahead of parked aircraft.
+ if(planes.some(b=>{
+ const x=q.x-b.x,z=q.z-b.z,s=Math.sin(b.r),c=Math.cos(b.r)
+ const forward=x*s-z*c
+ return forward> -5&&forward<55&&Math.abs(x*c+z*s)<9
+ }))continue
+ const path=passage(p,q,islands)
+ const start=path.at(-2)||p
+ const x=q.x-start.x,z=q.z-start.z
+ // Project each obstacle onto the inbound leg, including its ends.
+ const clear=obstacles.every(b=>{
+ const along=((b.x-start.x)*x+(b.z-start.z)*z)/(x*x+z*z||1)
+ const u=Math.max(0,Math.min(1,along))
+ const gap=Math.hypot(start.x+x*u-b.x,start.z+z*u-b.z)
+ // Allow a vessel already alongside to move away from an obstacle.
+ const radius=b.pier||b.type===4?10:8
+ return gap>radius||along<=0&&Math.hypot(q.x-b.x,q.z-b.z)>radius
+ })
+ if(clear){legs=path;break}
+ }
+ }else legs=passage(p,pin,islands)
+ return {pin,legs:legs||[],leg:0,best:Infinity,progress:t}
 }
-export function helm(p,islands,t){
- if(p.course?.pin!==p.pin)p.course=coastalCourse(p,islands,t)
+export function helm(p,islands,t,crews=[]){
+ if(p.course?.pin!==p.pin)p.course=coastalCourse(p,islands,t,crews)
  const path=p.course
+ if(!path.legs.length){
+ p.kit.autopilot=false;p.kit.anchor=true;p.kit.cruise=false
+ p.course=null;p.vx=p.vz=0
+ return {message:'No clear berth · anchored',heading:p.bearing,throttle:0}
+ }
  let target=path.legs[path.leg],range=Math.hypot(target.x-p.x,target.z-p.z)
  if(path.leg<path.legs.length-1&&range<6){
  target=path.legs[++path.leg];path.best=Infinity
@@ -291,11 +352,7 @@ export function deckStatus(c,p,a){
  if(!b||b.id<1||b.driver!==p.id||![1,2].includes(b.type)||b.merchant||p.crew!==c.id)return
  const gap=Math.hypot(a.x-p.x,a.z-p.z)-a.radius
  const home=a.id===c.id&&gap<=10,port=a.owner===c.id&&a.tier>0&&gap<=10
- const route=port&&c.routes.find(w=>w.target===a.id)
- const reserve=route?.reserve||0
- const stored=port?Math.max(0,(c.wharves?.[a.id]||0)-reserve):0
- const staffed=port&&c.hulls.some(h=>h.type===6&&!h.atSea&&h.island===a.id)
- const loose=port&&!staffed?a.ore:0
+ const {reserve,stored,staffed,loose}=portStock(c,a,port)
  return {id:b.id,revision:b.deckRevision||0,bays:b.bays||[[],[]],anchored:!!p.kit.anchor,
  home,port,island:a.id,tier:a.tier,stored,reserve,loose,staffed,kg:carried(b)*24,
  roll:Math.round(cargoRoll(b,p.kit.ballast)*180/Math.PI)}

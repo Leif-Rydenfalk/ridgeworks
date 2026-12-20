@@ -831,6 +831,20 @@ const clouds=group(s),heavens=group(s)
  st.textContent+=`
  body:after{content:"";position:fixed;inset:0;pointer-events:none;box-shadow:inset 0 0 105px #4828042e}
  body.sleeping header,body.sleeping aside,body.sleeping footer,body.sleeping #stock,body.sleeping #cross,body.sleeping #route{display:none}
+ #menu[data-page=voyages]{background:#102e34;width:min(630px,95vw);padding:19px}
+ #menu[data-page=voyages]>button{float:right}
+ #menu[data-page=voyages] h2{margin:9px 0 13px}
+ #voyage{display:grid;grid-template-columns:minmax(0,1.38fr) minmax(155px,1fr);gap:14px;align-items:center}
+ #voyage canvas{width:100%;height:auto;display:block;position:static;cursor:pointer;border-radius:13px}
+ #voyage>div{display:grid;gap:5px}
+ #menu #voyage button{display:flex;flex-direction:column;justify-content:center;align-items:flex-start;background:#193f45;color:#eff9f8;margin:0;padding:8px 12px;text-align:left;border:1px solid transparent;border-left:4px solid var(--ore)}
+ #menu #voyage button[aria-pressed=true]{background:#24535a;border-color:var(--ore)}
+ #voyage strong{font:20px C;color:var(--ore);text-transform:capitalize}
+ #voyage span{font:15px C;color:#e0f0eb}
+ #voyageDetails{margin-top:12px;border-top:1px solid #386367;padding-top:12px}
+ #voyageDetails h3{margin:0;font:20px C;color:#ffce73}
+ #menu #voyageDetails button{background:#ffce73;color:#142c32;margin:6px 0;width:100%;text-transform:capitalize}
+ @media(max-width:530px){#voyage{grid-template-columns:1fr}#voyage canvas{width:min(55vw,230px);margin:auto}#voyage>div{grid-template-columns:1fr 1fr}#menu #voyage button{padding:4px 6px}#voyage span{font-size:13px}}
  #project{padding:15px;margin:12px 0;border:1px solid #ffffff28;border-radius:12px;background:#173639}
  #project b{color:#ffca70}#project h2{font-size:22px;margin:5px 0}
  #project .materials{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;margin:12px 0}
@@ -1035,6 +1049,7 @@ const clouds=group(s),heavens=group(s)
  if(c.mill.steel<steelCost[next])button('Forge 1 steel',()=>send('refine',{n:6}))
  else button((delegate?'Assign ':'Build ')+world.tech[next],()=>{send('research',{n:next,delegate});openPanel('')})
  }}
+ button('Ore voyages',()=>openPanel('voyages'))
  if(c.leader===id){
  label('Choose a shared goal. Everyone can still build freely.')
  world.tech.forEach((name,i)=>{
@@ -1312,18 +1327,118 @@ const clouds=group(s),heavens=group(s)
  }
  el.refreshTrade=update;update()
  }
+ function voyageChart(el){
+ const chart=document.createElement('section')
+ chart.id='voyage'
+ el.append(chart)
+ const add=(node,tag,text)=>{const part=document.createElement(tag);part.textContent=text;node.append(part);return part}
+ const canvas=add(chart,'canvas','Ore routes')
+ canvas.width=canvas.height=640
+ const routes=add(chart,'div','')
+ const ink=['#b7dc89','#b0cfe3','#ff994e','#c1aeff','#67efe0']
+ const ctx=canvas.getContext('2d')
+ const controls=[]
+ let selected=0
+ const point=a=>[320+a.x*.405,320+a.z*.405]
+ const details=add(el,'section','');details.id='voyageDetails'
+ const summary=add(details,'h3',''),advice=add(details,'p','')
+ const go=add(details,'button','')
+ function ports(){
+ const c=snap.crew
+ return [[c.id,0,true],...(c.ports||[])]
+ }
+ for(let k=0;k<5;k++){
+ const item=add(routes,'button','')
+ const main=add(item,'strong',''),caption=add(item,'span','')
+ item.style.setProperty('--ore',ink[k])
+ item.onclick=()=>{selected=k;paint()}
+ controls.push({item,main,caption})
+ }
+ function paint(){
+ const c=snap.crew,list=ports(),pos={x:me[3],z:me[5]},plan=projectPlan(world,c)
+ const pilot=me[7]===1||me[7]===2,mate=me[7]===6
+ const unit=(k)=>k?world.resources[k]:'Home'
+ const chosen=list[selected],port=chosen&&world.islands[chosen[0]]
+ const distance=a=>Math.round(Math.hypot(pos.x-a.x,pos.z-a.z))
+ const put=(field,text)=>{if(field.textContent!==text)field.textContent=text}
+ for(const [k,{item,main,caption}] of controls.entries()){
+ const ref=list[k],a=ref&&world.islands[ref[0]]
+ item.disabled=!a
+ item.setAttribute('aria-pressed',String(k===selected))
+ put(main,unit(k)+(a?' #'+a.id:''))
+ put(caption,a?distance(a)+' m  ·  '+(!k?'Camp':!ref[2]?'Waiting for ore':['Your port','Treaty','Unclaimed'][ref[1]]):'Treaty needed')
+ }
+ go.disabled=!port
+ if(!port){put(summary,'No open port');put(advice,'Ask another tribe for a treaty.');put(go,'Unavailable');return}
+ const near=distance(port)<=port.radius+10
+ const need=plan.missing[selected]||0
+ const tip=!selected?'Unload crates at home with U. Open R to build with the shared stock.':
+ chosen[1]===0&&!chosen[2]?'No cargo ready. Check the rover, route reserve and deposit.':
+ chosen[1]===0?'Drop anchor with J if needed. Press U to load ore and balance the deck.':
+ chosen[1]===1?'Treaty access lets you and your workers mine here. Cargo racks need a port your tribe owns.':
+ 'Land with F and build a campfire with B to claim this island. '+(c.stock[0]<3?'Gather '+(3-c.stock[0])+' more wood.':'Save 3 wood for the fire.')
+ put(summary,(selected?unit(selected).toUpperCase()+'  ·  '+(need?need+' needed for '+world.tech[plan.target]:c.stock[selected]+' stored'):'HOME  ·  '+c.name)+(selected>1?'  ·  Monsters':''))
+ put(advice,tip)
+ put(go,mate?'Suggest to pilot':pilot?(near?'At this shore':'Sail to '+unit(selected)+' #'+port.id):'Mark on chart')
+ go.disabled=pilot&&near
+ go.onclick=()=>{
+ send('destination',{n:port.id})
+ if(pilot)send('action',{action:'autopilot'})
+ else if(!mate&&!extra.kit.chart)send('action',{action:'chart'})
+ openPanel('')
+ }
+ const pen=ctx
+ pen.fillStyle='#092835';pen.fillRect(0,0,640,640)
+ pen.strokeStyle='#21505c';pen.lineWidth=1.5
+ for(let i=0;i<5;i++){pen.beginPath();pen.arc(320,320,(130+142*i)*.405,0,2*pi);pen.stroke()}
+ function dot(q,size,col){pen.beginPath();pen.arc(...point(q),size,0,2*pi);pen.fillStyle=col;pen.fill()}
+ for(const a of world.islands)dot(a,a.radius*.36,ink[a.tier]+'84')
+ pen.strokeStyle='#ffe3a0';pen.lineWidth=3;pen.setLineDash([9,8]);pen.beginPath();pen.moveTo(...point(pos));pen.lineTo(...point(port));pen.stroke();pen.setLineDash([])
+ for(const ref of list)if(ref){
+ const a=world.islands[ref[0]]
+ dot(a,a===port?21:14,a===port?'#ffcc5d':'#072329')
+ dot(a,a===port?13:10,ink[a.tier])
+ }
+ dot(pos,12,'#082231');dot(pos,8,'#fff')
+ pen.fillStyle='#c7ede8';pen.font='bold 24px sans-serif';pen.fillText('N ↑',24,39)
+ pen.font='20px sans-serif';pen.fillText('●  You',24,615)
+ pen.fillText('Direct distance',470,615)
+ }
+ canvas.onclick=e=>{
+ const rect=canvas.getBoundingClientRect()
+ let nearest=36
+ ports().forEach((ref,k)=>{
+ if(!ref)return
+ const [x,z]=point(world.islands[ref[0]])
+ const d=Math.hypot(x-(e.clientX-rect.left)*640/rect.width,z-(e.clientY-rect.top)*640/rect.height)
+ if(d<nearest){nearest=d;selected=k}
+ })
+ paint()
+ }
+ const needed=projectPlan(world,snap.crew).missing
+ selected=ports().findIndex((r,k)=>k&&r&&needed[k]>0)
+ if(selected<0)selected=ports().findIndex((r,k)=>k&&r)
+ if(selected<0)selected=0
+ el.refreshVoyage=paint;paint()
+ }
  function openPanel(which){
  dockView=null
  if(which)placement=null
  release();if(which)document.exitPointerLock?.();freeLook=false;dialog=which;let el=$('menu');el.refreshLift=null;el.refreshTrade=null;el.refreshBuild=null;el.refreshHauling=null;el.refreshLines=null;el.refreshFerries=null;el.hidden=!which;el.dataset.page=which
  if(!which){focusGame();return}
+ el.refreshVoyage=null
  el.innerHTML='<b>RIDGEWORKS  /  '+which.toUpperCase()+'</b>'
  function btn(name,fn){let b=document.createElement('button');b.textContent=name;b.onclick=fn;el.append(b)}
  function line(text,type='p'){let p=document.createElement(type);p.textContent=text;el.append(p)}
  btn('Return · Esc',()=>openPanel(''))
  if(['tools','build'].includes(which)&&!snap)return line('Waiting for the server…')
+ if(which==='voyages'){
+ line('Ore voyages','h2')
+ voyageChart(el);return
+ }
  if(which==='deck'){
  line('Cargo deck','h2')
+ btn('Ore voyages',()=>openPanel('voyages'))
  const panel=document.createElement('section');panel.id='manifest';el.append(panel)
  let last=''
  el.refreshDeck=()=>{
@@ -2104,6 +2219,7 @@ const clouds=group(s),heavens=group(s)
  if(dialog==='vehicles')$('menu').refreshFerries?.()
  if(dialog==='vehicles'){$('menu').refreshHauling?.();$('menu').refreshLift?.()}
  if(dialog==='routes'&&$('freightReport'))showFreight(c,$('freightReport'))
+ if(dialog==='voyages')$('menu').refreshVoyage?.()
  if(dialog==='craft'&&$('project'))projectBoard($('project'))
  const plan=projectPlan(world,c),i=plan.resource,material=i===5?'coal':world.resources[i]
  const dest=hints&&supplyNode(i,{x,z})
