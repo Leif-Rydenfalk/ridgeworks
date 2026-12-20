@@ -7,6 +7,13 @@ function footprint(x,z,r,width,length,offset=0){
 function deck(b){return footprint(b.x,b.z,b.r,1.25,4,3.5)}
 function hull(b){
  const raft=b.type===1
+ if(raft&&b.rig&120){
+ // Each occupied side has a full-length rail. Move the contact box
+ // toward the extended side but leave the hull's mass origin alone.
+ const port=b.rig&40?.68:0,starboard=b.rig&80?.68:0
+ const center=(starboard-port)/2
+ return footprint(b.x+center*Math.cos(b.r),b.z+center*Math.sin(b.r),b.r,1.36+(port+starboard)/2,2.05)
+ }
  return footprint(b.x,b.z,b.r,raft?1.36:1.22,raft?2.05:2.24,raft?0:.15)
 }
 function span(b,x,z){
@@ -81,15 +88,39 @@ export const rigParts=[
  {bit:2,label:'Centerboard',wood:2,kg:32,help:'Grip the water to cut sideways slip. Needs deeper water.'},
  {bit:4,label:'Long rudder',wood:2,kg:12,help:'Turn tighter at speed. Adds drag on straight runs.'}
 ]
-export const rigWeight=bits=>rigParts.reduce((kg,r)=>kg+((bits&r.bit)?r.kg:0),0)
+export const floats=Array.from({length:4},(_,i)=>({
+ bit:8<<i,side:i%2,x:i%2?1.7:-1.7,forward:i<2?1.04:-1.04,
+ label:(i%2?'Starboard':'Port')+(i<2?' bow':' stern'),wood:2,kg:12
+}))
+const layouts=Array.from({length:16},(_,mask)=>{
+ const parts=floats.filter(f=>f.bit&(mask<<3))
+ const racks=[0,1].map(side=>parts.filter(f=>f.side===side))
+ return {parts,racks,capacity:racks.map(r=>4+r.length)}
+})
+export const floatLayout=bits=>layouts[(bits>>3)&15]
+export const rigWeight=bits=>rigParts.reduce((kg,r)=>kg+((bits&r.bit)?r.kg:0),12*floatLayout(bits).parts.length)
 export const rudderGain=b=>b?.rig&4?1.45:1
-export function refit(p,c,id,before,bit){
- const b=p.hull,part=rigParts.find(r=>r.bit===bit)
+function blocksRail(next,other){
+ if(other.atSea)return false
+ if(other.type!==4)return other.type<=2&&overlap(hull(next),hull(other))
+ if(Math.hypot(next.x-other.x,next.z-other.z)>10)return false
+ const frame=airframe({...other,bearing:other.r,pitch:other.pitch||0,roll:other.roll||0},true)
+ return marineHit(frame,hull(next),(next.y??.34)+.44,true)
+}
+export function refit(p,c,id,before,bit,crews=[c]){
+ const b=p.hull,part=rigParts.find(r=>r.bit===bit)||floats.find(r=>r.bit===bit)
  if(!part||p.mode!==1||!b||b.id!==id||id<1||b.type!==1||b.driver!==p.id||!c.hulls.includes(b))return 'Take the helm of your sailing raft'
  if(!p.kit.anchor)return 'Drop anchor before working on the raft'
  if((b.rig||0)!==before)return 'Rig changed · check the fitted parts'
  const remove=!!(before&bit)
  if(!remove&&c.stock[0]<part.wood)return 'Need '+part.wood+' wood'
+ if(part.side!=null){
+ const next={...b,rig:before^bit}
+ if(remove&&b.bays?.[part.side]?.length>4)return 'Clear the outer crates on this side first'
+ if(!remove&&crews.some(w=>w.built?.some(d=>d.k===2&&cutsPier(d,next))||
+ [...w.hulls,...(w.routes||[])].some(other=>other!==b&&blocksRail(next,other))))return 'Move clear of piers, boats and aircraft'
+ b.deckRevision=(b.deckRevision||0)+1
+ }
  c.stock[0]+=remove?part.wood:-part.wood
  b.rig=before^bit
  return part.label+(remove?' salvaged':' fitted')
@@ -99,6 +130,7 @@ export function carried(b){
 }
 // Positive roll drops the port side. The righting moment grows with hull mass.
 export function cargoRoll(b,ballast=false){
+ if(b?.rig&120)return raftTrim(b,ballast).roll
  if(!b?.bays)return 0
  const torque=(b.bays[0].length-b.bays[1].length)*24*.68
  return Math.atan2(torque,((b.type===1?260:760)+payloadKg(b)+(ballast?180:0))*.83)
@@ -106,7 +138,40 @@ export function cargoRoll(b,ballast=false){
 export function payloadKg(b){
  return (b?.rig?rigWeight(b.rig):0)+(b?.passenger?65:0)+((b?.load||0)+carried(b))*24+(b?.ferry?.aboard?b.ferry.mass||0:0)
 }
+// Linear hydrostatics in kg and metres. Solve heave, roll and pitch
+// together. A corner's local rise is h + x*roll + forward*pitch.
+// Each float displaces 30 kg at the bare hull waterline, with a
+// waterplane of 0.14 m². The same mounts support outboard crates.
+export function raftTrim(b,ballast=false,wave,heel=0){
+ const layout=floatLayout(b.rig),kg=payloadKg(b)+(ballast?180:0)
+ const height=180/.14,beam=(260+kg)*.83,length=980+kg
+ let hh=height,rr=beam,pp=length,hr=0,hp=0,rp=0
+ const stacks=b.bays||[[],[]]
+ let lift=-kg,roll=heel*beam+(Math.min(4,stacks[0].length)-Math.min(4,stacks[1].length))*24*.68,pitch=0
+ if(wave){
+ const a=wave(1.65,1),d=wave(-1.65,-1),c=wave(-1.65,1),e=wave(1.65,-1)
+ lift+=height*(a+e+c+d)/4
+ pitch+=length*(a+e-c-d)/6.6
+ roll+=beam*(a+c-e-d)/4
+ }
+ for(const f of layout.parts){
+ const {x,forward:z,side}=f
+ const occupied=b.merchant?b.load>8+layout.parts.indexOf(f):stacks[side].length>4+layout.racks[side].indexOf(f)
+ const crate=occupied?24:0
+ const support=30+(wave?140*wave(z,x):0)
+ lift+=support
+ roll+=x*(support-f.kg-crate)
+ pitch+=z*(support-f.kg-crate)
+ hh+=140;hr+=140*x;hp+=140*z;rr+=140*x*x;pp+=140*z*z;rp+=140*x*z
+ }
+ // Eliminate heave, then solve the two remaining moment equations.
+ rr-=hr*hr/hh;pp-=hp*hp/hh;rp-=hr*hp/hh
+ roll-=hr*lift/hh;pitch-=hp*lift/hh
+ const det=rr*pp-rp*rp,r=(roll*pp-pitch*rp)/det,p=(pitch*rr-roll*rp)/det
+ return {rise:(lift-hr*r-hp*p)/hh-(b.rig&2?.09:0),roll:Math.atan(r),pitch:Math.atan(p)}
+}
 export function sinkage(b,ballast=false){
+ if(b?.rig&120)return -raftTrim(b,ballast).rise
  return (b?.rig&2?.09:0)+Math.min(.26,((ballast?180:0)+payloadKg(b))*.14/180)
 }
 function shoreline(a,island,height,extraDraft){
@@ -202,12 +267,12 @@ export function harborContacts(crews,players,nearby,height){
  for(const p of planes)if(resolveSeaplane(p,moving,moored,piers))changed=true
  for(let i=0;i<moving.length;i++){
  const p=moving[i]
- const shape=()=>hull({type:p.mode,r:p.bearing,x:p.x,z:p.z})
+ const shape=()=>hull({type:p.mode,rig:p.hull.rig,r:p.bearing,x:p.x,z:p.z})
  let a=shape()
  for(let j=i+1;j<moving.length;j++){
  const q=moving[j]
  if(Math.abs(p.x-q.x)>6||Math.abs(p.z-q.z)>6)continue
- const hit=overlap(a,hull({type:q.mode,r:q.bearing,x:q.x,z:q.z}))
+ const hit=overlap(a,hull({type:q.mode,rig:q.hull.rig,r:q.bearing,x:q.x,z:q.z}))
  if(hit){resolve(p,q,hit,.22);a=shape();changed=true}
  }
  for(const b of fixed){
@@ -297,7 +362,7 @@ function resolveSeaplane(p,moving,moored,piers){
  const body=q||b
  if(Math.abs(p.x-body.x)>8||Math.abs(p.z-body.z)>8)return
  const {x,z}=body,r=q?q.bearing:b.r
- const box=hull({x,z,r,type:b.type})
+ const box=hull({x,z,r,type:b.type,rig:b.rig})
  // Occupied hull heights already include ballast and cargo, even at anchor.
  const level=b.driver ? (q||b).y : (b.y??.34)-sinkage(b)
  const raft=b.type===1

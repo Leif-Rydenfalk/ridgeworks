@@ -1,5 +1,6 @@
 // Exercise actual meshes and the campaign picker with Three.js, without a browser or display.
 import assert from 'node:assert/strict'
+import {floats,floatLayout} from '../rules/harbor.mjs'
 import {followPilot} from '../rules/vehicles.mjs'
 import {T,mergeGeometries,coast,base,section,built} from './engine.mjs'
 if(built.includes('id="game-source"'))assert.ok(built.includes(coast),'stale campaign payload')
@@ -25,7 +26,7 @@ const setup=[
  section(coast,' function showRig',' function drawCrane'),
  section(coast,' const mineRay=',' let hints=false')
 ].join('\n')
-new Function('T','mergeGeometries','assert','followPilot',`
+new Function('T','mergeGeometries','assert','followPilot','floats','floatLayout',`
 const pi=Math.PI,V=T.Vector3,s=new T.Scene(),cam=new T.PerspectiveCamera(68,16/9,.06,3800)
 const me={},awake=true,dialog=false,models=new Map(),document={pointerLockElement:true},first=true
 const innerWidth=1600,innerHeight=900,world={islands:[]},cameraPos=new V(),extra={kit:{}}
@@ -68,6 +69,25 @@ for(let mask=0;mask<=7;mask++)for(let raised of [true,false]){
  }
 }
 console.log('PASS all eight rig combinations with raised and furled sails')
+for(const f of floats){
+ const rgb=raft.getObjectByName('float'+f.bit).children[0].geometry.attributes.color
+ const paint=new T.Color(f.side?0x27b6aa:0xf16a38)
+ assert.ok(Math.abs(rgb.getX(0)-paint.r)<1e-5&&Math.abs(rgb.getY(0)-paint.g)<1e-5,'keep port and starboard paint after merging')
+}
+for(let bits=0;bits<128;bits++){
+ showRig(raft,bits)
+ const layout=floatLayout(bits)
+ const bays=layout.capacity.map(n=>Array(n).fill(1))
+ showDeck(raft,bays,false)
+ assert.equal(raft.deckCrates.children.length,8+layout.parts.length)
+ for(const f of floats){
+ const pod=raft.getObjectByName('float'+f.bit)
+ assert.equal(pod.visible,!!(bits&f.bit))
+ if(pod.visible)assert.ok(raft.deckCrates.children.some(o=>o.position.x===f.x&&o.position.z===-f.forward))
+ }
+}
+showDeck(raft,undefined,false);showRig(raft,0)
+console.log('PASS 128 raft assemblies and matching cargo mount positions')
 // Both pilots sit inside the moving model. Rays straight ahead must
 // clear the spars and cargo, while the lower field of view hits the deck.
 for(const mode of [1,2]){
@@ -166,5 +186,5 @@ for(let tier of [0,1]){
  assert.equal(mineTarget(800,450),null)
  models.clear();s.remove(wall);document.pointerLockElement=true
  }}
-`)(T,mergeGeometries,assert,followPilot)
+`)(T,mergeGeometries,assert,followPilot,floats,floatLayout)
 console.log('PASS Three.js island raycasts on wood, ore, coal, quartz, palms, delegated clicks and solid occlusion')

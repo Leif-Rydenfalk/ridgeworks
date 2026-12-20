@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {homeRaft} from '../rules/trade.mjs'
 import {readMeter} from '../rules/production.mjs'
 import {integrate} from '../rules/motion.mjs'
-import {cargoRoll,payloadKg,sinkage,driftYaw,harborContacts,deckHeight,landing,cutsPier} from '../rules/harbor.mjs'
+import {raftTrim,floatLayout,refit,cargoRoll,payloadKg,sinkage,driftYaw,harborContacts,deckHeight,landing,cutsPier} from '../rules/harbor.mjs'
 import {helm,handleDeck,deckStatus} from '../rules/maritime.mjs'
 import {embark,passHelm,park,board,trackHull,launchHull} from '../rules/vehicles.mjs'
 import {freight} from '../rules/maritime.mjs'
@@ -71,6 +71,65 @@ function pilot(id,type,x,z,r=0){
  assert.ok(order('unload'))
  assert.deepEqual(c.stock,[0,2,3,0,0]);assert.equal(payloadKg(b),0)
  console.log('PASS wharf reserve, mixed crates, stale load, rack limit, heel, trim and single payout')
+}
+{
+ const p=pilot(8,1,0,0),b=p.hull
+ p.crew=0;b.id=7;p.kit.anchor=true
+ const island={id:8,x:0,z:21,radius:17,ore:20,tier:1,owner:0}
+ const c={id:0,stock:[8,0],hulls:[b],built:[],wharves:{},routes:[]}
+ const fit=(bit,before=b.rig||0)=>refit(p,c,7,before,bit)
+ const load=(side,revision=b.deckRevision)=>handleDeck(c,p,island,{task:'load',side,revision,id:7,island:8})
+ c.built.push({k:2,x:-3,z:0,r:0})
+ assert.match(fit(8),/pier/);assert.equal(c.stock[0],8)
+ c.built=[]
+ const other={type:2,x:-3,z:0,r:0}
+ c.hulls.push(other);assert.match(fit(8),/boats/);c.hulls.pop()
+ const plane={type:4,x:3,y:.1,z:0,r:0}
+ c.hulls.push(plane)
+ assert.match(fit(16),/aircraft/);assert.equal(c.stock[0],8)
+ plane.y=9;assert.match(fit(16),/fitted/);assert.match(fit(16),/salvaged/)
+ c.hulls.pop()
+ assert.match(fit(8),/fitted/);assert.match(fit(8,0),/changed/)
+ assert.equal(b.rig,8);assert.equal(c.stock[0],6)
+ assert.deepEqual(deckStatus(c,p,island).capacity,[5,4])
+ assert.ok(load(0,0));assert.equal(island.ore,20)
+ for(let i=0;i<5;i++)assert.ok(!load(0))
+ assert.ok(load(0));assert.match(fit(8),/Clear/)
+ for(const bit of [16,32,64])assert.match(fit(bit),/fitted/)
+ assert.equal(c.stock[0],0)
+ assert.ok(!load(0))
+ for(let i=0;i<6;i++)assert.ok(!load(1))
+ assert.ok(load(1));assert.equal(island.ore,8)
+ assert.equal(payloadKg(b),336)
+ assert.equal(readMeter(c,'aboard'),12)
+ close(cargoRoll(b),0);close(raftTrim(b).pitch,0)
+ assert.ok(sinkage(b)<sinkage({type:1,bays:[[1,1,1,1],[1,1,1,1]]}))
+ island.id=0
+ assert.ok(!handleDeck(c,p,island,{task:'unload',revision:b.deckRevision,id:7,island:0}))
+ assert.equal(c.stock[1],12)
+ for(const bit of [8,16,32,64])assert.match(fit(bit),/salvaged/)
+ assert.equal(c.stock[0],8)
+ console.log('PASS four floats, pier and boat clearance, stale order, twelve crates, unload and timber recovery')
+}
+for(const hz of [60,120,240]){
+ for(let mask=1;mask<16;mask++){
+ const p=pilot(1,1,0,0),b=p.hull
+ b.rig=mask<<3
+ const {capacity}=floatLayout(b.rig)
+ b.bays=[Array(capacity[0]).fill(1),[]]
+ const a=raftTrim(b)
+ const mirror=raftTrim({rig:(b.rig&40)<<1|(b.rig&80)>>1,bays:[[],b.bays[0]]})
+ close(a.roll,-mirror.roll);close(a.pitch,mirror.pitch);close(a.rise,mirror.rise)
+ const steady=raftTrim(b,false,()=>.1)
+ close(steady.rise,a.rise+.1);close(steady.pitch,a.pitch);close(steady.roll,a.roll)
+ for(let i=0;i<hz*6;i++)integrate(p,1/hz,i/hz,-5,0)
+ assert.ok(Math.abs(p.roll)<.6&&Math.abs(p.pitch)<.35&&Math.abs(p.y)<1)
+ }
+ const q=pilot(9,1,0,0);q.hull.rig=8
+ const pier={k:2,x:-3,z:0,r:0}
+ assert.ok(cutsPier(pier,q.hull));assert.ok(!cutsPier({...pier,x:3},q.hull))
+ q.vx=-3;tick([q],[],[pier]);assert.ok(q.x>.28)
+ console.log('PASS',hz,'Hz all raft layouts, mirrored roll, tide response and asymmetric rail contact')
 }
 function tick(ps,parked=[],built=[],land=sea,height=deep){
  const crews=[{built:[],hulls:ps.map(p=>p.hull)},{built,hulls:parked}]

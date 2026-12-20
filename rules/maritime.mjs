@@ -1,7 +1,7 @@
 import {advanceTrade,arriveTrade} from './trade.mjs'
 import {cranePlan,craneSpec} from './rover.mjs'
 import {homebound,transferAtPort,recall} from './ferry.mjs'
-import {carried,cargoRoll,cutsPier,payloadKg,rudderGain,driftYaw} from './harbor.mjs'
+import {floatLayout,carried,cargoRoll,cutsPier,payloadKg,rudderGain,driftYaw} from './harbor.mjs'
 import {hullTypes,launchHull} from './vehicles.mjs'
 function portStock(c,a,port){
  const route=port&&c.routes?.find(w=>w.target===a.id)
@@ -354,7 +354,7 @@ export function deckStatus(c,p,a){
  const gap=Math.hypot(a.x-p.x,a.z-p.z)-a.radius
  const home=a.id===c.id&&gap<=10,port=a.owner===c.id&&a.tier>0&&gap<=10
  const {reserve,stored,staffed,loose}=portStock(c,a,port)
- return {id:b.id,revision:b.deckRevision||0,bays:b.bays||[[],[]],anchored:!!p.kit.anchor,
+ return {id:b.id,revision:b.deckRevision||0,capacity:floatLayout(b.rig).capacity,bays:b.bays||[[],[]],anchored:!!p.kit.anchor,
  home,port,island:a.id,tier:a.tier,stored,reserve,loose,staffed,kg:carried(b)*24,
  roll:Math.round(cargoRoll(b,p.kit.ballast)*180/Math.PI)}
 }
@@ -371,7 +371,7 @@ export function handleDeck(c,p,a,m){
  }else{
  if(m.side!==0&&m.side!==1)return 'Choose a rack'
  const dest=d.bays[m.side],source=d.bays[1-m.side]
- if(dest.length>=4)return 'Rack full'
+ if(dest.length>=d.capacity[m.side])return 'Rack full'
  if(m.task==='shift'){
  if(!source.length)return 'Opposite rack empty'
  dest.push(source.pop())

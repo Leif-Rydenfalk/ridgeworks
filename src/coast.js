@@ -351,6 +351,23 @@ const clouds=group(s),heavens=group(s)
  for(const x of [.14,1.16,1.21])cyl(cloth,0xffcc75,j*x,y,-.83,.05,.037).rotation.z=pi/2
  }
  }
+ for(const side of [-1,1]){
+ const rail=group(o);rail.name=side<0?'portRail':'starboardRail';rail.visible=false
+ box(rail,0x8d542c,1.94*side,.34,0,.13,.14,3.92)
+ for(const z of [-1.72,0,1.72])box(rail,0xe1a357,1.57*side,.35,z,.91,.12,.13)
+ }
+ for(const f of floats){
+ const pod=group(o,f.x,0,-f.forward);pod.name='float'+f.bit;pod.visible=false
+ const tint=f.side?0x27b6aa:0xf16a38
+ cyl(pod,tint,0,-.075,0,.296,1.54,1,12).rotation.x=pi/2
+ for(const sign of [-1,1]){
+ cyl(pod,white,0,-.075,.66*sign,.3,.095,1,12).rotation.x=pi/2
+ cyl(pod,dark,0,-.075,.774*sign,.24,.024,1,12).rotation.x=pi/2
+ box(pod,0x87512b,0,.25,sign*.34,.65,.16,.14)
+ }
+ for(const offset of [-1,0,1])box(pod,0xeab266,offset*.2,.373,0,.19,.1,1.34)
+ box(pod,tint,0,.433,0,.58,.028,.12)
+ }
  const board=group(o);board.name='keel';board.visible=false
  for(const j of [-1,1]){
  box(board,dark,j*1.32,-.19,.06,.11,1.02,.64)
@@ -607,6 +624,9 @@ const clouds=group(s),heavens=group(s)
  g.getObjectByName('main').visible=raised
  g.getObjectByName('wing').visible=raised&&!!(bits&1)
  g.getObjectByName('keel').visible=!!(bits&2)
+ g.getObjectByName('portRail').visible=!!(bits&40)
+ g.getObjectByName('starboardRail').visible=!!(bits&80)
+ for(const f of floats)g.getObjectByName('float'+f.bit).visible=!!(bits&f.bit)
  g.getObjectByName('rudder').visible=!!(bits&4)
  return g
  }
@@ -662,14 +682,16 @@ const clouds=group(s),heavens=group(s)
  }
  }
  function showDeck(g,bays,motor){
- const key=bays?bays[0].join('')+'|'+bays[1].join(''):''
+ const key=bays?bays[0].join('')+'|'+bays[1].join('')+'|'+(g.bits||0):''
  if((g.deckKey||'')===key)return
  g.deckKey=key
  g.deckCrates??=group(g);g.deckCrates.clear()
  if(!bays)return
  for(const [side,stack] of bays.entries())for(const [i,kind] of stack.entries()){
  const crate=oreBoxes[kind].clone()
- crate.position.set((side?1:-1)*(motor?.56:.71),(motor?.84:.65)+Math.floor(i/2)*.356,(motor?-1.69:-1.32)+(i%2)*.54)
+ const mount=i>=4&&floatLayout(g.bits).racks[side][i-4]
+ if(mount)crate.position.set(mount.x,.613,-mount.forward)
+ else crate.position.set((side?1:-1)*(motor?.56:.71),(motor?.84:.65)+Math.floor(i/2)*.356,(motor?-1.69:-1.32)+(i%2)*.54)
  g.deckCrates.add(crate)
  }
  }
@@ -858,6 +880,12 @@ const clouds=group(s),heavens=group(s)
  #rigging p{font-size:14px;line-height:1.3;margin:7px 0}
  #menu #rigging button{font:16px C;margin:0;padding:7px 12px;background:#ffbc48;color:#142627}
  #menu #rigging button:disabled{opacity:.5}
+ #rigging .floats{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+ #menu #rigging .floats button{padding:9px 4px;background:#183739;color:#d8f8ed;border:1px dashed #78b6ab;justify-content:center}
+ #menu #rigging .floats button[aria-pressed=true]{background:#85e3c4;color:#122d32;border:1px solid #a5ecce}
+ #rigging output{display:block;color:#ffd985;font:16px C;line-height:1.4;margin:8px 0}
+ #rigging h3{font:20px C;margin:13px 0 2px}
+ #rigging .rigNote{color:#ffcc8a}
  #menu[data-page=lines]{width:min(570px,94vw);background:#102527;padding:22px}
  #menu[data-page=lines]>button:first-of-type{float:right}
  #menu[data-page=lines] h2{margin:14px 0 8px;font-size:28px}
@@ -1486,7 +1514,7 @@ const clouds=group(s),heavens=group(s)
  const select=document.createElement('select'),qty=document.createElement('input')
  world.resources.forEach((name,j)=>select.add(new Option(name,j)))
  select.value=i?0:1;select.setAttribute('aria-label',text+' goods')
- qty.type='number';qty.min=1;qty.max=8;qty.required=true;qty.value=i?3:2;qty.setAttribute('aria-label',text+' units')
+ qty.type='number';qty.min=1;qty.max=12;qty.required=true;qty.value=i?3:2;qty.setAttribute('aria-label',text+' units')
  label.append(select,qty);panel.querySelector('.goods').append(label)
  return {select,qty}
  })
@@ -1495,10 +1523,11 @@ const clouds=group(s),heavens=group(s)
  function update(){
  const crew=snap.crew,trade=crew.trade,leader=crew.leader===id
  const m=values(),ally=crew.treaties.includes(m.n),camp=trade.woodCamp===m.n
+ give.qty.max=want.qty.max=trade.slots||8
  const outgoing=trade.deals.some(d=>d.from===crew.id&&!d.closed)
  form.hidden=outgoing
- const help=!leader?'Only the elected leader can make offers.':!ally?crew.offers.includes(m.n)?'They offered a treaty. Accept it to trade.':'Agree on a treaty first.':trade.blocked.includes(m.n)?'Embargo active.':outgoing?'Finish or withdraw your current offer.':!trade.ready?'Unload a sailing raft and park it near home. Craft one first if needed.':!form.checkValidity()?'Choose 1–8 units per shipment.':m.give===m.want?'Choose two different goods.':crew.stock[m.give]<m.send?'Gather the first shipment.':camp&&(m.want!==0||m.send*3<m.take*2)?'Tide pays up to 3 wood for every 2 ore.':''
- $('terms').textContent=camp?'Tide’s woodcutters offer up to 3 wood for 2 ore. They can accept while you play alone.':'Both leaders must agree. Each voyage reserves stock on both shores.'
+ const help=!leader?'Only the elected leader can make offers.':!ally?crew.offers.includes(m.n)?'They offered a treaty. Accept it to trade.':'Agree on a treaty first.':trade.blocked.includes(m.n)?'Embargo active.':outgoing?'Finish or withdraw your current offer.':!trade.ready?'Unload a sailing raft and park it near home. Craft one first if needed.':!form.checkValidity()?'Choose 1–'+trade.slots+' units each way. Fit floats for more space.':m.give===m.want?'Choose two different goods.':crew.stock[m.give]<m.send?'Gather the first shipment.':camp&&(m.want!==0||m.send*3<m.take*2)?'Tide pays up to 3 wood for every 2 ore.':''
+ $('terms').textContent=(trade.ready?'Largest raft at home · '+trade.slots+' slots. ':'')+(camp?'Tide’s woodcutters offer up to 3 wood for 2 ore. They can accept while you play alone.':'Both leaders must agree. Each voyage reserves stock on both shores.')
  $('tradeHelp').textContent=help||'Total for '+m.trips+(m.trips===1?' voyage':' voyages')+' · Send '+m.send*m.trips+' '+world.resources[m.give]+' for '+m.take*m.trips+' '+world.resources[m.want]
  submit.textContent=!ally?(crew.offers.includes(m.n)?'Accept treaty':'Offer treaty'):'Send offer'
  submit.disabled=!leader||ally&&!!help
@@ -1668,7 +1697,8 @@ const clouds=group(s),heavens=group(s)
  }
  const transfer=(task,side)=>send('deck',{task,side,id:d.id,island:d.island,revision:d.revision})
  const n=d.kg/24,lean=d.roll?Math.abs(d.roll)+'° to '+(d.roll>0?'port':'starboard'):'Level'
- append(panel,'b',n+' / 8 crates · '+d.kg+' kg · '+lean)
+ const capacity=d.capacity||[4,4]
+ append(panel,'b',n+' / '+(capacity[0]+capacity[1])+' crates · '+d.kg+' kg · '+lean)
  const material=world.resources[d.tier]
  const at=d.home?'Home beach':d.port?material+' #'+d.island+' · '+d.stored+' available at wharf · '+(d.staffed?'rover supplied':d.loose+' loose ore')+(d.reserve?' · '+d.reserve+' reserved':''):'Move within 10 m of a claimed ore island or home.'
  append(panel,'p',at)
@@ -1681,11 +1711,11 @@ const clouds=group(s),heavens=group(s)
  const col=append(grid,'article','')
  append(col,'strong',(side?'Starboard':'Port')+' · '+stack.length*24+' kg')
  const slots=append(col,'div','')
- for(let i=0;i<4;i++){
+ for(let i=0;i<capacity[side];i++){
  const kind=stack[i],slot=append(slots,'span',kind?world.resources[kind]:'—')
  if(kind)slot.style.borderBottom='3px solid #'+colors[kind].toString(16).padStart(6,'0')
  }
- const blocked=!d.anchored||stack.length>=4
+ const blocked=!d.anchored||stack.length>=capacity[side]
  if(d.port)action(col,'Load '+material,()=>transfer('load',side),blocked||!(d.stored+d.loose),'load')
  action(col,side?'Shift right →':'← Shift left',()=>transfer('shift',side),blocked||!d.bays[1-side].length)
  }
@@ -1711,13 +1741,44 @@ const clouds=group(s),heavens=group(s)
  if(!b){panel.textContent='Checking rig…';return}
  if(b.id<1){panel.textContent='Board a sailing raft to fit parts. Cargo boats use their own rig.';return}
  const anchor=!!extra.kit.anchor,wood=snap.crew.stock[0]
- const key=[b.id,b.rig,b.kg,wood,anchor].join()
+ const bays=extra.deck?.bays||[[],[]],ballast=!!extra.kit.ballast
+ const passenger=snap.crew.seats?.find(s=>s.pilot===id)?.navigator
+ const key=[b.id,b.rig,b.kg,wood,anchor,ballast,passenger,extra.deck?.revision].join()
  if(previous===key)return
  previous=key
  panel.innerHTML='<span>'+b.kg+' kg afloat · '+wood+' wood in stock</span>'
  if(!anchor){
  const drop=document.createElement('button');drop.textContent='Drop anchor to fit parts'
  drop.onclick=()=>send('action',{action:'anchor'});panel.append(document.createElement('br'),drop)
+ }
+ const heading=document.createElement('h3');heading.textContent='Float layout · bow ↑'
+ const help=document.createElement('p');help.textContent='Each float adds one crate slot and 12 kg. Fit opposite corners to keep the deck level.'
+ const grid=document.createElement('div');grid.className='floats'
+ const readout=document.createElement('output')
+ const note=document.createElement('p');note.className='rigNote'
+ panel.append(heading,help,grid,readout,note)
+ function preview(rig){
+ const raft={type:1,rig,bays,passenger}
+ const trim=rig&120?raftTrim(raft,ballast):{rise:-sinkage(raft,ballast),roll:cargoRoll(raft,ballast),pitch:0}
+ const deg=a=>Math.round(Math.abs(a)*180/pi)
+ const lean=deg(trim.roll)?deg(trim.roll)+'° '+(trim.roll>0?'port':'starboard'):'level'
+ const pitch=deg(trim.pitch)?' · bow '+(trim.pitch>0?'up ':'down ')+deg(trim.pitch)+'°':''
+ const width=2.72+(rig&40?.68:0)+(rig&80?.68:0)
+ readout.textContent=(rig!==b.rig?'Preview':'Calm water')+' · '+(8+floatLayout(rig).parts.length)+' crates · '+width.toFixed(2)+' m wide · '+Math.round(100*(.34+trim.rise))+' cm above water · '+lean+pitch
+ }
+ preview(b.rig)
+ for(const f of floats){
+ const button=document.createElement('button'),fitted=!!(b.rig&f.bit)
+ const loaded=fitted&&bays[f.side].length>4
+ button.textContent=f.label+' · '+(loaded?'Loaded':fitted?'+2 wood':'−2 wood')
+ button.setAttribute('aria-pressed',String(fitted))
+ button.setAttribute('aria-label',(fitted?'Remove ':'Fit ')+f.label+' float')
+ button.disabled=!anchor||loaded||!fitted&&wood<f.wood
+ button.onpointermove=button.onfocus=()=>{if(!button.disabled)preview(b.rig^f.bit)}
+ button.onmouseleave=button.onblur=()=>preview(b.rig)
+ button.onclick=()=>send('refit',{id:b.id,n:f.bit,before:b.rig})
+ grid.append(button)
+ if(loaded)note.textContent='Shift or unload the outer crates before removing floats.'
  }
  for(const part of rigParts){
  const on=!!(b.rig&part.bit),row=document.createElement('article')
@@ -2162,7 +2223,13 @@ const clouds=group(s),heavens=group(s)
  }
  return}
  if(d.private){extra=d.private;if(dialog==='rig')$('menu').refreshRig?.();if(dialog==='deck')$('menu').refreshDeck?.();return}
- if(d.notice)return toast(d.notice)
+ if(d.notice){
+ if(dialog==='rig'){
+ const note=$('rigging')?.querySelector('.rigNote')
+ if(note)note.textContent=d.notice
+ }
+ return toast(d.notice)
+ }
  if(d.launch){
  history.replaceState({ridgeCrew:me?.[2]},'',location.pathname+location.search+'#launch')
  location.reload();return
@@ -2319,11 +2386,12 @@ const clouds=group(s),heavens=group(s)
  if(refitting){
  const cargo=dialog==='deck',angle=rider[13]-(cargo?0:.63)
  const center=mode===6?people.find(row=>row[0]===c.seats?.find(s=>s.navigator===id)?.pilot)||rider:rider
- const radius=cargo?1.95:4.95
- cam.position.set(center[3]-radius*X(angle),center[4]+(cargo?6.95:3.55),center[5]+radius*Z(angle))
+ const expanded=!cargo&&!!(extra.boat?.rig&120)
+ const radius=cargo?1.95:expanded?6.4:4.95
+ cam.position.set(center[3]-radius*X(angle),center[4]+(cargo?6.95:expanded?4.8:3.55),center[5]+radius*Z(angle))
  cam.lookAt(v(center[3],center[4]+(cargo?.72:1.32),center[5]))
  // Hold the deck in the visible part of the screen without changing the pilot's view.
- if(innerWidth>720)cam.translateX((cargo?6.53:5.45)*Math.tan(25*pi/180)*((cargo?420:404)+innerWidth*.04)/innerHeight)
+ if(innerWidth>720)cam.translateX((cargo?6.53:expanded?7.28:5.45)*Math.tan(25*pi/180)*((cargo?420:404)+innerWidth*.04)/innerHeight)
  }
  cam.fov=refitting?50:dock?56:extra.kit.scope?29:68;cam.updateMatrixWorld();cam.updateProjectionMatrix()
  heavens.position.copy(cam.position);clouds.position.copy(cam.position);clouds.rotation.y=snap.t*.001
@@ -2410,7 +2478,7 @@ const clouds=group(s),heavens=group(s)
  const g=row?drawRover('hull'+b.crew+'-'+b.id,b,row[3],row[4],row[5],row[6],row[11],row[12]):drawRover('hull'+b.crew+'-'+b.id,b,b.x,y,b.z,b.r)
  g.userData.vehicle=b}
  else {const hull=draw('hull'+b.crew+'-'+b.id,b.type===5?11:Math.min(3,b.type),b.x,y,b.z,-b.r);hull.userData.vehicle=b;if(b.type===1)showRig(hull,b.rig)
- if(b.type<=2){showDeck(hull,b.bays,b.type===2);hull.rotation.set(0,-b.r,cargoRoll(b),'YXZ');hull.position.y-=sinkage(b)}}}
+ if(b.type<=2){showDeck(hull,b.bays,b.type===2);hull.rotation.set(b.rig&120?raftTrim(b).pitch:0,-b.r,cargoRoll(b),'YXZ');hull.position.y-=sinkage(b)}}}
  if(b.crew!==crew||b.transfer!=null||b.reserved)continue
  if(Math.abs(b.y-y)<=2.2&&(!closest||dist(b)<dist(closest)))closest=b
  if(b.id===locator&&(!marked||dist(b)<dist(marked)))marked=b
@@ -2469,8 +2537,9 @@ const clouds=group(s),heavens=group(s)
  if(b)drawRover('deck'+i,b,r.x-X(r.r)*.61,deckY+.48,r.z+Z(r.r)*.61,r.r).scale.setScalar(Math.min(.72,1.29/b.design.radius))
  }
  for(let n=0;n<r.load;n++){
- const side=n%2?.59:-.59,along=.64+Math.floor(n%4/2)*.67
- draw('cargo'+i+':'+n,32,r.x+side*Z(r.r)-along*X(r.r),deckY+.38+Math.floor(n/4)*.23,r.z+side*X(r.r)+along*Z(r.r),-r.r).scale.setScalar(.94)
+ const pod=n>=8&&r.merchant&&floatLayout(r.rig).parts[n-8]
+ const side=pod?pod.x:n%2?.59:-.59,along=pod?-pod.forward:.64+Math.floor(n%4/2)*.67
+ draw('cargo'+i+':'+n,32,r.x+side*Z(r.r)-along*X(r.r),deckY+(pod?.47:.38+Math.floor(n/4)*.23),r.z+side*X(r.r)+along*Z(r.r),-r.r).scale.setScalar(.94)
  }}
  for(let i=0;i<Math.min(24,c.jobs[1]+c.jobs[3]);i++){
  let a=world.islands[c.id],farm=c.built.find(b=>b.k===3)||a,guard=i>=c.jobs[1],q=i*2.4+snap.t*(guard?.19:.38),xx=(guard?a:farm).x+X(q)*(guard?18:2),zz=(guard?a:farm).z+Z(q)*(guard?18:2)

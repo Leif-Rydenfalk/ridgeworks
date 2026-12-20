@@ -300,10 +300,19 @@ try{
  await until(()=>rig()?.[1]===1,'observer sees second sail')
  rigger.send('action',{action:'sail'})
  await until(()=>rig()?.[2]===false,'observer sees lowered sails')
+ let mask=1
+ for(const n of [8,64,16,32]){
+ rigger.send('refit',{id,n,before:mask})
+ rigger.send('refit',{id,n,before:mask})
+ mask|=n
+ await until(()=>rig()?.[1]===mask,'observer sees each corner float')
+ }
+ await until(()=>rigger.deck?.capacity?.join()==='6,6','expanded racks')
+ assert.equal(rigger.deck.revision,4)
  await stop();await start('midgame','refit')
  const dock=await connect()
- await until(()=>dock.snap?.parked.some(b=>b.id===id&&b.rig===1),'refit survives restart')
- console.log('PASS shared rig, owner check, furl and persistent wing sail')
+ await until(()=>dock.snap?.parked.some(b=>b.id===id&&b.rig===121&&b.deckRevision===4),'refit survives restart')
+ console.log('PASS shared rig, owner check, furl, duplicate float orders and persistent wing sail with twelve slots')
  await stop()
  }
  {

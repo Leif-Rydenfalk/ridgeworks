@@ -57,6 +57,47 @@ function voyage(n,hz,mode){
  assert.ok(command(b,accept))
  return t
 }
+{
+ const crews=islands.map(({id})=>({id,hulls:[],stock:[0,0,0,0,0],built:[],gov:{embargo:{}},routes:[],treaties:[0,1]}))
+ const [a,b]=crews
+ a.stock[1]=36;b.stock[0]=36
+ const small={x:-8,z:-161,r:0,id:1,type:1,y:.34}
+ const wide={...small,x:6,id:2,rig:120}
+ a.hulls.push(small,wide)
+ const order={action:'offer',n:1,give:1,want:0,send:10,take:12,trips:3}
+ const accept={action:'accept',n:0,id:1}
+ const command=(c,m)=>tradeOrder(c,m,crews,islands,0,String(c.id))
+ assert.equal(tradeView(a,crews,islands).slots,12)
+ assert.ok(command(a,{...order,send:13}))
+ assert.equal(command(a,order),undefined)
+ wide.rig=56
+ assert.ok(command(b,accept))
+ assert.equal(a.stock[1],36);assert.equal(b.stock[0],36)
+ wide.rig=120
+ assert.equal(command(b,accept),undefined)
+ assert.equal(a.exchange.raft,2)
+ let held=false
+ for(let i=0;i<600*120&&!a.exchange.closed;i++){
+ const t=i/120
+ if(a.exchange.phase==='waiting'&&!held){
+ wide.rig=0
+ const stock=[a.stock[1],b.stock[0]]
+ for(let n=0;n<800;n++)freight(a,1/120,islands,height,crews,t+n/120)
+ i+=800
+ assert.match(a.exchange.wait,/12 slots/)
+ assert.deepEqual([a.stock[1],b.stock[0]],stock)
+ wide.rig=120;held=true
+ }
+ freight(a,1/120,islands,height,crews,t)
+ harborContacts(crews,helpers,nearest,height)
+ assert.ok(!small.merchant)
+ if(a.exchange.phase==='returning')assert.equal(wide.load,12)
+ }
+ assert.ok(held&&a.exchange.closed)
+ assert.equal(a.exchange.done,3)
+ assert.deepEqual([a.stock[1],b.stock[1],a.stock[0],b.stock[0]],[6,30,36,0])
+ console.log('PASS three expanded trade voyages, larger return load, capacity recheck and automatic restart')
+}
 for(let n=1;n<8;n++)console.log('PASS two-port exchange with crew',n,'in',voyage(n,60,'once').toFixed(1),'s')
 for(const mode of ['repeat','recall','break'])for(const hz of [60,120,240]){
  voyage(1,hz,mode)

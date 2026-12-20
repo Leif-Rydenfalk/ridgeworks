@@ -276,7 +276,7 @@ function act(p,m){
  return
  }
  if(m.op==='refit'){
- const notice=refit(p,c,m.id,m.before,arg)
+ const notice=refit(p,c,m.id,m.before,arg,crews)
  p.privateAt=undefined
  return tell(p,notice)
  }
@@ -1451,13 +1451,14 @@ if(process.argv.includes('--test')){
  const advance=(seconds,done=()=>false)=>{
  for(let i=0;i<seconds*tickHz&&!done();i++)step(1/tickHz)
  }
+ const expanded=process.argv.includes('--floats')
  const expedition=process.argv.find(arg=>arg.startsWith('--expedition='))?.split('=')[1]
  if(expedition!=null&&!/^[0-7]$/.test(expedition))throw Error('Choose expedition 0 through 7')
  for(let team=0;team<8;team++){
  if(expedition!=null&&team!==Number(expedition))continue
  const p=player(team),c=crews[team],mine=islands[8+team*2]
  act(p,{op:'wake'})
- for(let node=0;node<53&&c.stock[0]<(expedition==null?15:24);node++){
+ for(let node=0;node<53&&c.stock[0]<(expedition==null&&!expanded?15:24);node++){
  act(p,{op:'gather',island:team,node});advance(.25)
  }
  check(c.stock[0]>=15&&!c.stock[1],tags[team]+' gathers timber before leaving')
@@ -1466,6 +1467,11 @@ if(process.argv.includes('--test')){
  advance(18,()=>p.mode===1)
  check(p.tied,'board a new raft at beach '+team)
  const boat=p.hull
+ if(expanded){
+ act(p,{op:'action',action:'anchor'})
+ for(const bit of [8,16,32,64])act(p,{op:'refit',id:boat.id,n:bit,before:boat.rig||0})
+ check(boat.rig===120&&mass(p)===308,'fit four floats from local timber')
+ }
  function sail(port){
  act(p,{op:'destination',n:port.id});act(p,{op:'action',action:'autopilot'})
  step(1/tickHz)
@@ -1487,14 +1493,20 @@ if(process.argv.includes('--test')){
  check(mine.owner===team,'claim iron with a campfire')
  act(p,{op:'vehicle',id:boat.id,walk:true});advance(18,()=>p.mode===1)
  act(p,{op:'action',action:'anchor'})
- for(let revision=0;revision<6;revision++)act(p,{op:'deck',task:'load',id:boat.id,side:revision%2,island:mine.id,revision})
- check(carried(boat)===6&&!c.stock[1],'144 kg of iron stays on the raft')
+ const crates=expanded?12:6,startRevision=expanded?4:0
+ for(let i=0;i<crates;i++)act(p,{op:'deck',task:'load',id:boat.id,side:i%2,island:mine.id,revision:startRevision+i})
+ check(carried(boat)===crates&&!c.stock[1],(crates*24)+' kg of iron stays on the raft')
  sail(islands[team])
- act(p,{op:'deck',task:'unload',id:boat.id,island:team,revision:6})
- check(c.stock[1]===6&&!carried(boat),'unload iron at home')
+ act(p,{op:'deck',task:'unload',id:boat.id,island:team,revision:startRevision+crates})
+ check(c.stock[1]===crates&&!carried(boat),'unload iron at home')
+ if(expanded){
+ const stock=c.stock[0]
+ for(const bit of [8,16,32,64])act(p,{op:'refit',id:boat.id,n:bit,before:boat.rig})
+ check(boat.rig===0&&c.stock[0]===stock+8,'reuse float timber for the motorboat')
+ }
  act(p,{op:'vehicle'})
  act(p,{op:'research',n:2})
- check(c.hulls.some(b=>b.type===2)&&!c.stock[1],'tribe '+team+' builds a motorboat using its cargo')
+ check(c.hulls.some(b=>b.type===2)&&c.stock[1]===crates-6,'tribe '+team+' builds a motorboat using its cargo')
  if(expedition!=null){
  for(let node=0;node<53&&c.stock[0]<9;node++){
  act(p,{op:'gather',island:team,node});advance(.25)
@@ -1615,7 +1627,7 @@ if(process.argv.includes('--test')){
  const anchored={x:first.x,z:first.z}
  act(first,{op:'move',keys:'w',yaw:0});step(.05)
  check(first.kit.anchor&&distance(first,anchored)<.001,'throttle does not weigh a manually dropped anchor')
- fit(1,0);fit(1,0);fit(2,1);fit(4,3);fit(8,7)
+ fit(1,0);fit(1,0);fit(2,1);fit(4,3);fit(128,7)
  check(raft.rig===7&&free.stock[0]===budget-7&&mass(first)===324,'rig adds 64 kg and stale orders cost nothing')
  fit(4,7);fit(1,3);fit(2,2)
  check(!raft.rig&&free.stock[0]===budget,'salvage returns exact timber')

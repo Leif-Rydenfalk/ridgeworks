@@ -1,4 +1,4 @@
-import {flightMass,airframe,sinkage,cargoRoll} from './harbor.mjs'
+import {raftTrim,flightMass,airframe,sinkage,cargoRoll} from './harbor.mjs'
 // Assisted trim, dynamic pressure lift and coordinated turns. Metres and seconds.
 export function fly(p,dt,terrain,heightAt,t=0,current){
  const key=k=>+p.keys.includes(k),limit=(x,a,b)=>Math.min(b,Math.max(a,x))
@@ -82,15 +82,21 @@ export function integrate(p,dt,t,ground,heading){
  const dx=Math.sin(heading),dz=-Math.cos(heading),side=p.vz*dx-p.vx*dz
  // Four buoyancy samples, coupled with damped pitch and roll around the hull center.
  const wave=(length,beam)=>ocean(p.x+dx*length-dz*beam,p.z+dz*length+dx*beam,t)
- let a=wave(1.65,1),b=wave(1.65,-1),c=wave(-1.65,1),d=wave(-1.65,-1)
- let draft=.34-sinkage(p.hull,p.kit.ballast)
- let waterline=(a+b+c+d)/4+draft
+ let waterline,phi,theta
+ const heel=p.mode===1&&p.kit.sail?p.heel||0:0
+ if(p.hull?.rig&120){
+ const trim=raftTrim(p.hull,p.kit.ballast,wave,heel)
+ waterline=.34+trim.rise;phi=trim.roll;theta=trim.pitch
+ }else{
+ const a=wave(1.65,1),b=wave(1.65,-1),c=wave(-1.65,1),d=wave(-1.65,-1)
+ waterline=(a+b+c+d)/4+.34-sinkage(p.hull,p.kit.ballast)
+ theta=Math.atan2(a+b-c-d,6.6)
+ phi=Math.atan2(a+c-b-d,4)+cargoRoll(p.hull,p.kit.ballast)+heel
+ }
  let afloat=ground<waterline,stiffness=p.kit.ballast?23:39
  let buoyancy=stiffness*(Math.max(ground,waterline)-p.y)-p.vy*8.3
  p.vy+=Math.min(25,Math.max(-12,buoyancy))*dt
- let theta=afloat?Math.atan2(a+b-c-d,6.6):0,phi=afloat?Math.atan2(a+c-b-d,4):0
- if(afloat&&p.hull?.bays)phi+=cargoRoll(p.hull,p.kit.ballast)
- if(afloat&&p.mode===1&&p.kit.sail)phi+=p.heel||0
+ if(!afloat)theta=phi=0
  p.omega+=((theta-p.pitch)*23-p.omega*6)*dt
  p.spin+=((phi-p.roll)*32-p.spin*7)*dt
  p.pitch+=p.omega*dt;p.roll+=p.spin*dt

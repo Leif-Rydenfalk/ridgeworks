@@ -76,7 +76,7 @@ The navigator can fish with Q and suggest an island by pressing T and clicking t
 
 ### Carry ore by hand
 
-Board a sailing raft or motorboat and choose **U · Cargo**. Select a claimed ore island to sail there. For the first trip in Midgame, choose iron #8. The boat anchors near the shore. Inside 10 m, use **Load iron** on either side. Each rack holds four 24 kg crates. Load from wharf stock above the reserve first. If a rover is stationed here, wait for it to restock the wharf. Otherwise you can collect loose ore.
+Board a sailing raft or motorboat and choose **U · Cargo**. Select a claimed ore island to sail there. For the first trip in Midgame, choose iron #8. The boat anchors near the shore. Inside 10 m, use **Load iron** on either side. Each rack starts with four 24 kg crate slots. Each raft float adds one slot on its side. Load from wharf stock above the reserve first. If a rover is stationed here, wait for it to restock the wharf. Otherwise you can collect loose ore.
 
 Try filling port first. Watch the hull lean, then shift two crates to starboard. You can mix ores by sailing to a second island. A navigator can handle crates while anchored and suggest the next stop. Only the pilot steers. Choose **Home** and **Unload to stockpile** to release the cargo for crafting.
 
@@ -84,13 +84,18 @@ A parked boat keeps its crates across restarts. Unload before using a raft for t
 
 ### Raft workshop
 
-Use **Vehicles → Sailing raft** to walk to a free raft. Once aboard, open **Raft workshop** and drop anchor. Fit any combination of three parts from the tribe's wood stock. Salvaging returns the timber. Press Esc and J to weigh anchor. Use V to see the rig.
+Use **Vehicles → Sailing raft** to walk to a free raft. Once aboard, open **Raft workshop** and drop anchor. Fit any combination of the parts below from the tribe's wood stock. Salvaging returns the timber. Press Esc and J to weigh anchor. Use V to see the rig.
 
 | Part | Wood | Mass | What to try |
 | --- | ---: | ---: | --- |
 | Wing sail | 3 | 20 kg | Run with a wind ribbon, then turn across it to feel the extra heel. |
 | Centerboard | 2 | 32 kg | Compare sideways slip in a crosswind. Allow extra depth near the beach. |
 | Long rudder | 2 | 12 kg | Compare turning circles at speed. A bigger blade adds drag. |
+| Corner float | 2 each | 12 kg each | Add a crate slot and lift one corner. The first float on a side adds a 68 cm rail. |
+
+The four mounts and three sail and steering options give 128 layouts. Hover over a mount or focus it with the keyboard to preview the steady waterline, width and lean. Try one port float, then add the opposite stern float. Compare the deck angle before and after loading. The simulation samples the waves beneath each float and accounts for its leverage on the hull. Wind and waves can make the live deck angle differ from the calm-water estimate.
+
+With every float fitted, the raft is 4.08 m wide and carries twelve crates. Leave clearance beside piers. Move the outer crates off a side before removing its floats.
 
 The rig stays with the raft when the pilot changes or the tribe sends it on a trade voyage. Automated cargo routes use a separate fleet.
 
@@ -155,7 +160,7 @@ OR allows either signal. XOR requires exactly one. Latch starts on A and stops o
 
 ### Trade between tribes
 
-Open **Tab → Trade by sail** or **Build → Cargo routes → Trade by sail**. Agree on a treaty and leave a sailing raft near your home beach. The elected leader offers one, three or five voyages of up to eight goods each way. Choose wood, iron, copper, titanium or crystal. Another player leads the receiving crew and can accept or decline. In private midgame an untouched Tide beach starts with woodcutters and a farmer. They can trade up to three wood for two ore from their actual harvest. Joining Tide transfers control to the player.
+Open **Tab → Trade by sail** or **Build → Cargo routes → Trade by sail**. Agree on a treaty and leave a sailing raft near your home beach. The elected leader offers one, three or five voyages of up to eight goods each way on a standard raft or twelve with all four floats. A single empty raft at home must fit both legs. The crew checks capacity again before reserving any goods on every departure. Choose wood, iron, copper, titanium or crystal. Another player leads the receiving crew and can accept or decline. In private midgame an untouched Tide beach starts with woodcutters and a farmer. They can trade up to three wood for two ore from their actual harvest. Joining Tide transfers control to the player.
 
 Each trip reserves both lots. The raft sails with the exports while payment waits ashore. The partner gets the goods on arrival. The raft brings payment home and becomes available again. A mint dot marks a nearby trading raft on the T chart. If a crew uses the raft or spends the stock before the next departure, the agreement waits.
 

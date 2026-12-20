@@ -1,14 +1,19 @@
+import {floatLayout} from './harbor.mjs'
 // One outgoing agreement per crew. Only the proposer owns the raft. The
 // other crew's payment is held ashore until the boat reaches their beach.
 export function openTrade(c,o){
  return !!o&&o!==c&&c.treaties.includes(o.id)&&o.treaties.includes(c.id)&&!c.gov.embargo[o.id]&&!o.gov.embargo[c.id]
 }
-export function homeRaft(c,home){
- return c.hulls?.find(b=>b.type===1&&!b.bays?.some(side=>side.length)&&!b.driver&&!b.merchant&&Math.hypot(b.x-home.x,b.z-home.z)<=home.radius+16)
+const capacity=b=>8+floatLayout(b.rig).parts.length
+function available(b,home){
+ return b.type===1&&!b.bays?.some(side=>side.length)&&!b.driver&&!b.merchant&&Math.hypot(b.x-home.x,b.z-home.z)<=home.radius+16
+}
+export function homeRaft(c,home,needed=1){
+ return c.hulls?.find(b=>available(b,home)&&capacity(b)>=needed)
 }
 function depart(c,o,islands,t){
- const d=c.exchange,home=islands[c.id],dest=islands[o.id],w=homeRaft(c,home)
- if(!w)return 'Park an empty sailing raft near the home beach'
+ const d=c.exchange,home=islands[c.id],dest=islands[o.id],w=homeRaft(c,home,Math.max(d.send,d.take))
+ if(!w)return 'Park an empty raft with '+Math.max(d.send,d.take)+' slots at home'
  if(c.stock[d.give]<d.send)return 'Waiting for exports'
  if(o.stock[d.want]<d.take)return 'Waiting for payment'
  const distance=Math.hypot(home.x-dest.x,home.z-dest.z)
@@ -42,8 +47,8 @@ export function offerTrade(c,o,m,islands,t,proposer){
  if(!openTrade(c,o))return 'An active treaty without embargo is required'
  if(c.exchange&&!c.exchange.closed)return 'Finish or withdraw the current offer first'
  if(![m.give,m.want].every(n=>Number.isInteger(n)&&n>=0&&n<5)||m.give===m.want||
- ![m.send,m.take].every(n=>Number.isInteger(n)&&n>=1&&n<=8)||![1,3,5].includes(m.trips))return 'Choose two different goods and 1–8 units'
- if(!homeRaft(c,islands[c.id]))return 'Park an empty sailing raft at home'
+ ![m.send,m.take].every(n=>Number.isInteger(n)&&n>=1&&n<=12)||![1,3,5].includes(m.trips))return 'Choose two different goods and 1–12 units'
+ if(!homeRaft(c,islands[c.id],Math.max(m.send,m.take)))return 'Park a raft with enough slots for both legs at home'
  if(c.stock[m.give]<m.send)return 'Gather the first shipment before offering'
  if(o.woodCamp&&(m.want!==0||m.give===0||m.send*3<m.take*2))return 'Tide offers up to three wood per two ore'
  c.exchange={id:(c.exchange?.id||0)+1,from:c.id,to:o.id,proposer,give:m.give,want:m.want,send:m.send,take:m.take,trips:m.trips,done:0,phase:'offered',since:t}
@@ -103,5 +108,6 @@ export function tradeView(c,crews,islands){
  const {proposer,...visible}=d
  deals.push({...visible,meters:q?Math.round(Math.hypot(q.x-w.x,q.z-w.z)):undefined})
  }
- return {deals,ready:!!homeRaft(c,islands[c.id]),blocked:c.treaties.filter(i=>!openTrade(c,crews[i])),woodCamp:crews.find(o=>o.woodCamp)?.id}
+ const slots=(c.hulls||[]).reduce((n,b)=>available(b,islands[c.id])?Math.max(n,capacity(b)):n,0)
+ return {deals,ready:!!slots,slots,blocked:c.treaties.filter(i=>!openTrade(c,crews[i])),woodCamp:crews.find(o=>o.woodCamp)?.id}
 }
