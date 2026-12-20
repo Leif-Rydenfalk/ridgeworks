@@ -1,4 +1,4 @@
-import {systemLayout,surfaceSites,advanceSites} from '../rules/surface.mjs'
+import {beltRock,placeRock,systemLayout,surfaceSites,advanceSites} from '../rules/surface.mjs'
 import {makePatrols,advancePatrols,patrolHit,contacts,impact,freshYard,describe,commission,scheduleShips,startQueued,yardNeeds,advanceYards,aimTarget} from '../rules/orbital.mjs'
 import assert from 'node:assert/strict'
 for(const hz of [60,120,240]){
@@ -37,6 +37,31 @@ let yards=crews.map(freshYard)
 const rocks=[{x:0,y:65,z:-315,r:8,left:7}]
 const cells=[[0,0,0,1,0],[0,0,1,2,2],[1,0,0,7,0],[-1,0,0,9,0]]
 const plan=describe(cells)
+for(const index of [0,9,18,27,39]){
+ const r=beltRock(index),{radius,rate}=r.path
+ const period=2*Math.PI/rate
+ const start=structuredClone(r)
+ placeRock(r,period)
+ assert.ok(Math.hypot(r.x-start.x,r.y-start.y,r.z-start.z)<1e-8)
+ const team={id:0,stock:[0,100,0,0,0],mill:{steel:10},parts:{CPU:10},treaties:[]}
+ const yard=freshYard()
+ assert.equal(commission(team,yard,plan,'cargo',0,[r]),'')
+ let closest=Infinity,ground=Infinity
+ for(let frame=0;frame<120*100&&!yard.delivered;frame++){
+ const t=frame/120
+ placeRock(r,t)
+ const s=yard.ships[0]
+ advanceYards([yard],[team],[r],t,1/120)
+ closest=Math.min(closest,Math.hypot(s.x-r.x,s.y-r.y,s.z-r.z)-r.r)
+ ground=Math.min(ground,Math.hypot(s.x,s.y+145,s.z)-145)
+ }
+ assert.ok(Math.abs(Math.hypot(r.x,r.y+145,r.z)-radius)<1e-8)
+ assert.ok(Math.abs(Math.hypot(r.vx,r.vy,r.vz)**2*radius-9.81*145**2)<1e-6)
+ assert.ok(closest>0&&ground>0,'route clearance '+[index,closest,ground])
+ assert.equal(team.stock[4],plan.capacity)
+ assert.equal(r.left+team.stock[4],30)
+ console.log('PASS asteroid',index+1,'orbital period, velocity, approach, planet clearance and freight conservation')
+}
 assert.equal(plan.capacity,6)
 {
  const c={id:0,leader:1,stock:[0,20,0,0,0],mill:{steel:10},parts:{CPU:0},tech:5}

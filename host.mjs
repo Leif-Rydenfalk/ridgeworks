@@ -11,7 +11,7 @@ import {flightMass,carried,cutsPier,deckHeight,landing,harborContacts,payloadKg,
 import {parking,bookFerry,recall} from './rules/ferry.mjs'
 import {reaperPlan,cutDeposit,haul,setHauling,loadRover,unloadRover,trailPlan,roverSpec,roverObstacles,driveRover,depot,loadSize} from './rules/rover.mjs'
 import {recoveryPower,requestLift,advanceLift,hullTypes,reach,launchHull,clearStarterLane,board,trackHull,park,embark,detach,followPilot,passHelm} from './rules/vehicles.mjs'
-import {systemLayout,surfaceSites,advanceSites,extract} from './rules/surface.mjs'
+import {beltRock,placeRock,systemLayout,surfaceSites,advanceSites,extract} from './rules/surface.mjs'
 import {integrate,fly,aircraftContacts} from './rules/motion.mjs'
 import {checkpointSource,manifest,stow,settleCargo,minerals} from './rules/surface.mjs'
 import {randomBytes} from 'node:crypto'
@@ -671,6 +671,7 @@ function spaceBattle(dt){
  if(q.space)damagePilot(q)
  else q.hp-=12
  })
+ if(targets.length||yards.some(y=>y.ships.length))trackBelt()
  advanceYards(yards,crews,targetsForFleet,t,dt,targets.length?patrols:[])
 }
 function survival(p,dt,land=false){
@@ -865,16 +866,19 @@ function step(dt){
  if(b.life<=0)shots.splice(i,1)
  }
 }
-const rocks=Array.from({length:40},(_,i)=>{
- let a=i*2.39996,r=315+i*16
- return {x:Math.sin(a)*r,y:65+(i*71)%280,z:-Math.cos(a)*r,r:8+i%14,left:30,t:0}
-})
+const rocks=Array.from({length:40},(_,i)=>beltRock(i,t))
+let beltTime=t
+function trackBelt(){
+ if(beltTime===t)return
+ for(const r of rocks)placeRock(r,t)
+ beltTime=t
+}
 const targetsForFleet=rocks.concat(sitesOnPlanets)
 advanceSites(sitesOnPlanets,worlds,t)
 priorRocks.forEach((a,i)=>{if(rocks[i])Object.assign(rocks[i],{left:a.left,t:a.t})})
 const spaceD2=(a,b)=>(a.x-b.x)**2+(a.y-b.y)**2+(a.z-b.z)**2
-function sendHold(p){
- peers.get(p.id)?.send(JSON.stringify({payload:p.hold.length,capacity:p.plan?.capacity??p.holdCapacity??4,manifest:manifest(p)}))
+function sendHold(p,pickup){
+ peers.get(p.id)?.send(JSON.stringify({payload:p.hold.length,capacity:p.plan?.capacity??p.holdCapacity??4,manifest:manifest(p),pickup}))
 }
 function orbitCommand(p,m){
  const c=crews[p.crew]
@@ -933,14 +937,16 @@ function orbitCommand(p,m){
  if(m.op==='mine'&&t>=p.next){
  if(m.shipVersion!==undefined&&(!p.piloting||!p.plan||m.shipVersion!==p.version))
  return tell(p,'Mining requires a confirmed ship · check your hull')
+ trackBelt()
  const canMine=r=>r.left&&spaceD2(p,r)<(r.r+44)**2
  let r=Number.isInteger(m.node)?rocks[m.node]:rocks.filter(canMine).sort((a,b)=>Math.sqrt(spaceD2(p,a))-a.r-Math.sqrt(spaceD2(p,b))+b.r)[0];if(r&&!canMine(r))r=null
  if(!r)return tell(p,'Approach a marked asteroid to within 44 m')
- if(p.piloting&&(!p.velocity||Math.hypot(...p.velocity)>12))return tell(p,'Slow below 12 m/s to collect ore')
+ if(p.docked||!p.positioned||t-p.last>1||!p.velocity||Math.hypot(p.velocity[0]-r.vx,p.velocity[1]-r.vy,p.velocity[2]-r.vz)>12)
+ return tell(p,'Match the asteroid within 12 m/s to collect ore')
  const take=stow(p,r,3)
  if(!take)return tell(p,'Hold full · T → Juniper to unload')
  p.next=t+.65;if(!r.left)r.t=t+140
- sendHold(p);tell(p,'Loaded '+take+' crystal'+(m.automatic?'':' · fly to Juniper to unload'))
+ sendHold(p,[r.vx,r.vy,r.vz]);tell(p,'Loaded '+take+' crystal'+(m.automatic?'':' · fly to Juniper to unload'))
  }
  if(m.op==='salvo'&&t>=p.next){
  if(![m.dx,m.dy,m.dz].every(Number.isFinite)||Math.abs(Math.hypot(m.dx,m.dy,m.dz)-1)>.01)return
@@ -1650,12 +1656,13 @@ if(process.argv.includes('--test')){
  if(p.mode===4)orbitCommand(p,{op:'flight'})
  check(p.space,'board and launch the crew rocket')
  orbitCommand(p,{op:'hull',cells:[[0,0,0,1,0],[0,0,1,2,2],[0,1,0,7,0]]})
+ trackBelt()
  const rock=rocks[0],crystal=c.stock[4],reserve=rock.left
- // Replay a pilot stream with smooth acceleration and a stopped mining pass.
+ // Meet the rock at its future position and match its tangential velocity.
  for(let frame=0;frame<=400;frame++){
  const angle=Math.PI*frame/200,d=(1-Math.cos(angle))*.5,v=Math.sin(angle)*Math.PI/20
- const path=[rock.x,rock.y+rock.r+6,rock.z]
- orbitCommand(p,{op:'pose',x:path[0]*d,y:path[1]*d,z:path[2]*d,face:0,velocity:path.map(n=>n*v),pilot:true,q:[0,0,0,1]})
+ const path=[rock.x,rock.y+rock.r+6,rock.z],drift=[rock.vx,rock.vy,rock.vz]
+ orbitCommand(p,{op:'pose',x:path[0]*d,y:path[1]*d,z:path[2]*d,face:0,velocity:path.map((n,i)=>n*v+drift[i]*d),pilot:true,q:[0,0,0,1]})
  if(frame===200){
  orbitCommand(p,{op:'mine',node:0,shipVersion:p.version})
  check(p.hold.length===3&&c.stock[4]===crystal,'keep asteroid ore aboard until delivery')
@@ -1823,7 +1830,7 @@ if(process.argv.includes('--test')){
  }
  leave(sailor)
  for(let i=0;i<500;i++)player(i%8)
- orbitCommand(p,{op:'flight'});Object.assign(p,pos(rocks[0].x,rocks[0].z),{y:rocks[0].y});let v=c.stock[4];orbitCommand(p,{op:'mine'});check(c.stock[4]===v&&p.hold.length===3,'space mining reserves ore until delivery')
+ orbitCommand(p,{op:'flight'});trackBelt();Object.assign(p,pos(rocks[0].x,rocks[0].z),{y:rocks[0].y,positioned:true,docked:false,last:t,velocity:[rocks[0].vx,rocks[0].vy,rocks[0].vz]});let v=c.stock[4];orbitCommand(p,{op:'mine'});check(c.stock[4]===v&&p.hold.length===3,'space mining reserves ore until delivery')
  restoreOre(p)
  for(let p of players.values()){p.awake=true;p.patches=!!(p.id%2);peers.set(p.id,{bufferedAmount:0,send:()=>{},sendFrame:()=>true})}
  let begin=Date.now();for(let i=0;i<200;i++){step(.05);if(i%2===0)broadcast()}
@@ -1840,6 +1847,7 @@ function connect(sock,url,profile){
  const options=new URL(url,'http://x').searchParams
  p.sparse=options.get('patch')==='4';p.roster=p.sparse||options.get('patch')==='3';p.short=p.roster||options.get('patch')==='2';p.patches=options.has('patch');p.fastOrbit=options.has('orbit');p.compressFleet=options.get('orbit')==='4';p.deltaOrbit=p.compressFleet||options.get('orbit')==='3';p.compactOrbit=p.deltaOrbit||options.get('orbit')==='2';peers.set(p.id,sock)
  if(!personal&&options.get('flow')==='1'&&(p.sparse||p.compressFleet))sock.flow={acked:0,pending:0}
+ trackBelt()
  sock.send(JSON.stringify({flowControl:!!sock.flow,id:p.id,resumed:!!p.resumed,awake:p.awake,saved:!!p.profile,yaw:p.face,islands,resources,tech,recipes,rocks,personal,motionHz,orbitHz,pilotPose:1,controls:1,reach,prereq,stages,actions:list}))
  let n=0,receipts=0
  sock.on('message',(data,binary)=>{

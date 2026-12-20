@@ -91,11 +91,15 @@ export function reroute(yard,id,node,targets,crew){
 function steer(s,to,dt,stop){
  const thrust=Math.min(90,s.plan.engines*1250/(s.plan.weight+6*s.load))
  const d=distance(s,to),speed=Math.min(s.plan.speed,Math.sqrt(2*Math.min(32,.8*thrust)*Math.max(0,d-stop)))
- const scale=speed/Math.max(.001,d),ax=(to.x-s.x)*scale-s.vx,ay=(to.y-s.y)*scale-s.vy,az=(to.z-s.z)*scale-s.vz
+ const vx=to.vx||0,vy=to.vy||0,vz=to.vz||0
+ const scale=speed/Math.max(.001,d)
+ const x=(to.x-s.x)*scale+vx,y=(to.y-s.y)*scale+vy,z=(to.z-s.z)*scale+vz
+ const cap=to.path?Math.min(1,s.plan.speed/Math.max(.001,Math.hypot(x,y,z))):1
+ const ax=x*cap-s.vx,ay=y*cap-s.vy,az=z*cap-s.vz
  const k=Math.min(1,dt*thrust/Math.max(.001,Math.hypot(ax,ay,az)))
  s.vx+=ax*k;s.vy+=ay*k;s.vz+=az*k
  s.x+=s.vx*dt;s.y+=s.vy*dt;s.z+=s.vz*dt
- return d<=stop+2&&Math.hypot(s.vx,s.vy,s.vz)<12
+ return d<=stop+2&&Math.hypot(s.vx-vx,s.vy-vy,s.vz-vz)<12
 }
 // Surface haulers cross above the belt, then descend with their moving drill.
 function haulSurface(s,r,c,y,dt){
@@ -137,6 +141,8 @@ function haulCrystal(y,s,c,rocks,t,dt){
  let r=rocks[s.node]
  if(s.load&&(s.pending!=null||!r.left||s.load>=s.plan.capacity||!s.mining)){
  delete s.mining
+ // Rise clear of Juniper's limb before crossing back to the pad.
+ if(r.path&&s.y<10){steer(s,{x:s.x,y:25,z:s.z},dt,0);return}
  if(steer(s,s.port,dt,0)){
  deliverOre(c,4,s.load);y.delivered+=s.load
  y.crystals=(y.crystals||0)+s.load;s.load=0
@@ -147,12 +153,17 @@ function haulCrystal(y,s,c,rocks,t,dt){
  prospect(y,s,rocks,t)
  r=rocks[s.node]
  }
+ if(r.path&&Math.hypot(s.x,s.z)<230){
+ steer(s,{...r,y:25,vy:0},dt,0);return
+ }
  if(!steer(s,r,dt,r.r+7)||!r.left||s.nextCut>t)return
  const take=Math.min(3,r.left,s.plan.capacity-s.load)
  const before=s.plan.weight+6*s.load
  s.load+=take;r.left-=take
  const ratio=before/(before+6*take)
- s.vx*=ratio;s.vy*=ratio;s.vz*=ratio
+ s.vx=s.vx*ratio+(r.vx||0)*(1-ratio)
+ s.vy=s.vy*ratio+(r.vy||0)*(1-ratio)
+ s.vz=s.vz*ratio+(r.vz||0)*(1-ratio)
  s.nextCut=t+.65;s.mining=s.load<s.plan.capacity&&r.left>0
  if(!r.left)r.t=t+140
 }
@@ -252,7 +263,7 @@ export function advanceYards(yards,crews,rocks,t,dt,patrols=[]){
  s.cool=t+.8;s.fire=target.id}
  if(s.cool<t+.6)s.fire=0
  let q=escort||rocks[s.node]
- steer(s,target||{x:q.x+8,y:q.y+8+(q.r||0),z:q.z-6},dt,target?25:1)
+ steer(s,target||{x:q.x+8,y:q.y+8+(q.r||0),z:q.z-6,vx:q.vx,vy:q.vy,vz:q.vz,path:q.path},dt,target?25:1)
  }else if(rocks[s.node].kind){
  haulSurface(s,rocks[s.node],c,y,dt)
  }else haulCrystal(y,s,c,rocks,t,dt)

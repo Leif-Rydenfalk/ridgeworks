@@ -5,11 +5,15 @@ const designs=new Map()
 let confirmedHull=0,publication=0,published=null,sharedYard=null,freightNode=0,clockTarget=null,myCrew=0
 let shield=100
 let contents='',payload=0,capacity=4,dryMass=0,mineAt=0,miningStatus=''
-function setLoad(units){
+function setLoad(units,pickup){
  payload=units
  if(!ship?.mass||!dryMass)return
  const mass=dryMass+6*units
- if(mass>ship.mass)ship.velocity.scale(ship.mass/mass,ship.velocity)
+ if(mass>ship.mass){
+ const share=1-ship.mass/mass
+ ship.velocity.scale(ship.mass/mass,ship.velocity)
+ if(pickup)ship.velocity.vadd(new C.Vec3(...pickup).scale(share),ship.velocity)
+ }
  if(hold)hold.limit*=ship.mass/mass
  ship.mass=mass;ship.updateMassProperties();ship.wakeUp()
 }
@@ -97,7 +101,7 @@ function connectedSpace(){
  if(d.fleet)baseline=d
  if(Number.isInteger(d.payload)){capacity=d.capacity
  contents=(d.manifest||[0,0,0,0,d.payload]).map((n,i)=>n?n+' '+minerals[i]:'').filter(Boolean).join(' · ')
- setLoad(d.payload);return}
+ setLoad(d.payload,d.pickup);return}
  if(d.design){designs.set(d.design,d);return}
  if(d.impulse){
  if(piloting&&publication===d.version){ship.applyImpulse(new C.Vec3(...d.impulse));toast('Hull contact')}
@@ -123,8 +127,8 @@ function connectedSpace(){
  mesh(g,rock,0x48596e,0,0,0,r.r,r.r,r.r)
  for(let j=0;j<8;j++)cyl(g,0x6dece3,Math.sin(j*2.4)*r.r*.71,0,Math.cos(j*2.4)*r.r*.71,r.r*.19,r.r*1.72,.65,5).rotation.z=j*.7
  batch(g)
- let b=new C.Body({position:new C.Vec3(r.x,r.y,r.z),shape:new C.Sphere(r.r*.87)})
- sim.addBody(b);oreBodies.push({g,r,b})}
+ let b=new C.Body({type:C.Body.KINEMATIC,position:new C.Vec3(r.x,r.y,r.z),shape:new C.Sphere(r.r*.87)})
+ sim.addBody(b);oreBodies.push({g,r,b,reference:{name:'Crystal '+(oreBodies.length+1),r:r.r,b,ore:true}})}
  return}
  if(d.orbitMotion!==undefined){
  if(!orbitActive)return
@@ -200,7 +204,7 @@ function connectedSpace(){
 }
 function sendPosition(center){
  publishHull()
- spaceSend({op:'pose',pilot:piloting,velocity:piloting?tv(ship.velocity).toArray():null,q:piloting?quat(ship.quaternion).toArray():null,x:center.x,y:center.y,z:center.z,face:Math.atan2(aim.x,-aim.z),docked:!running})
+ spaceSend({op:'pose',pilot:piloting,velocity:piloting?tv(ship.velocity).toArray():vel.toArray(),q:piloting?quat(ship.quaternion).toArray():null,x:center.x,y:center.y,z:center.z,face:Math.atan2(aim.x,-aim.z),docked:!running})
 }
 function orderShip(role){
  if(!orbitActive)return toast('Waiting for the orbital link')
@@ -258,14 +262,15 @@ function mineSpace(e){
  if(closest){
  let p=closest.g.position.clone().project(cam),d=closest.g.position.distanceTo(center)-closest.r.r
  miningStatus='<br>'+[...remoteShips.keys()].filter(n=>n>0).length+' other pilots · '+spaceOre+' crystal'
- const speed=piloting?ship.velocity.length():0
+ const relative=(piloting?tv(ship.velocity):vel.clone()).sub(tv(closest.b.velocity))
+ const speed=relative.length()
  if(piloting&&selected){
- const closing=tv(ship.velocity).dot(closest.g.position.clone().sub(center).normalize())
+ const closing=relative.dot(closest.g.position.clone().sub(center).normalize())
  const brake=Math.max(0,closing**2-12**2)/(2*thrustBudget(payload))
  miningStatus+='<br>Closing '+closing.toFixed(1)+' m/s'+(closing>12?' · brake ≈ '+Math.ceil(brake)+' m':'')
  }
- const cue=trip?.sortie&&trip.body===home?'Returning automatically':trip?.stage===3?'Collecting crystal':payload>=capacity?'Full · T → Juniper':d>=44?'Approach within 44 m':speed>12?'Slow to 12 m/s':'Click or hold Y to mine'
- miningStatus+='<br>Crystal '+(oreBodies.indexOf(closest)+1)+' · '+closest.left+' left · '+Math.max(0,d).toFixed(0)+' m<br>'+cue
+ const cue=trip?.sortie&&trip.body===home?'Returning automatically':trip?.stage===3?'Collecting crystal':payload>=capacity?'Full · T → Juniper':d>=44?'Approach within 44 m':speed>12?'Match within 12 m/s':'Click or hold Y to mine'
+ miningStatus+='<br>Crystal '+(oreBodies.indexOf(closest)+1)+' · '+closest.left+' left · '+Math.max(0,d).toFixed(0)+' m · '+speed.toFixed(1)+' m/s relative<br>'+cue
  const collecting=trip?.sortie&&trip.stage===3&&closest===selected
  if((collecting||keys.has('y'))&&t>=mineAt&&d<44&&speed<=12&&payload<capacity){
  spaceSend({op:'mine',node:oreBodies.indexOf(closest),automatic:!!collecting,shipVersion:piloting?publication:undefined});mineAt=t+750}
@@ -924,6 +929,10 @@ const xyz=p=>vec(p.x,p.y+.5,p.z),axis=p=>axes[p.d],neighbor=(p,v)=>map.get([p.x+
  function nearest(r){
  let near=home,d=Infinity
  for(let a of bodies){let z=r.distanceTo(a.b.position)-a.r;if(z<d){near=a;d=z}}
+ for(const a of oreBodies)if(a.g.visible){
+ const gap=r.distanceTo(a.b.position)-a.r.r
+ if(gap<60&&gap<d){near=a.reference;d=gap}
+ }
  return [near,d]
  }
  function emitPart(p){
@@ -966,7 +975,7 @@ const xyz=p=>vec(p.x,p.y+.5,p.z),axis=p=>axes[p.d],neighbor=(p,v)=>map.get([p.x+
  if(eye.distanceTo(old)<a.r*1.65){eye.add(move);vel.add(deltaV)}
  a.b.position.copy(next);a.b.aabbNeedsUpdate=true;a.g.position.copy(next)
  }
- planetTime=seconds
+ planetTime=seconds;positionBelt(seconds)
  }
  let trip=null,hold=null
  function thrustBudget(units){
@@ -1023,6 +1032,7 @@ const xyz=p=>vec(p.x,p.y+.5,p.z),axis=p=>axes[p.d],neighbor=(p,v)=>map.get([p.x+
  }
  const {body,stage,sortie}=trip
  if(sortie&&(!confirmedHull||confirmedHull!==publication||published!==ship)){trip=null;toast('Hull changed · mining trip stopped');return vec()}
+ if(!sortie&&body.deposit&&!body.deposit.left){trip=null;toast('Deposit depleted');return vec()}
  if(sortie&&body.deposit&&(payload>=capacity||!body.deposit.left)){
  if(!payload){trip=null;toast('Deposit empty · choose another crystal');return vec()}
  trip={body:home,stage:0,sortie:true}
@@ -1033,10 +1043,10 @@ const xyz=p=>vec(p.x,p.y+.5,p.z),axis=p=>axes[p.d],neighbor=(p,v)=>map.get([p.x+
  const goal=body.vein?center.clone().add(body.vein.g.position).addScaledVector(up,6):center.clone().addScaledVector(up,body.r+(body.crystal?15:6))
  // Travel above the asteroid belt. Match the destination velocity on approach.
  if(stage===0){goal.copy(r);goal.y=680;velocity.set(0,0,0);if(r.y>660)trip.stage++}
- else if(stage===1){goal.y=680;if(r.distanceTo(goal)<16)trip.stage++}
+ else if(stage===1){goal.y=680;velocity.y=0;if(r.distanceTo(goal)<16)trip.stage++}
  const delta=goal.sub(r),distance=delta.length()
  if(stage>=2&&distance<1.5&&tv(ship.velocity).sub(velocity).length()<2){
- if(sortie&&body.deposit)trip.stage=3
+ if(body.deposit)trip.stage=sortie?3:5
  else if((sortie||trip.delivery)&&payload)trip.stage=4
  else{
  const delivered=sortie||trip.delivery
@@ -1100,11 +1110,19 @@ const xyz=p=>vec(p.x,p.y+.5,p.z),axis=p=>axes[p.d],neighbor=(p,v)=>map.get([p.x+
  el.append(label)
  }
  const button=document.createElement('button')
- button.textContent=body.name+(body===home&&payload?' · Deliver cargo':'')+(body.deposit?' · '+body.deposit.left+' left':'')+(scenario==='launch'&&planets.indexOf(body)>1?' · Guarded':'')+(planets.indexOf(body)>0&&veins.length?' · '+minerals[veins[(planets.indexOf(body)-1)*3].kind]:'')+' · '+(Math.max(0,origin.distanceTo(body.b.position)-body.r)/1000).toFixed(2)+' km'
+ button.textContent=body.name+(body===home&&payload?' · Deliver cargo':'')+(body.deposit?' · '+body.deposit.left+' left · '+body.b.velocity.length().toFixed(1)+' m/s':'')+(scenario==='launch'&&planets.indexOf(body)>1?' · Guarded':'')+(planets.indexOf(body)>0&&veins.length?' · '+minerals[veins[(planets.indexOf(body)-1)*3].kind]:'')+' · '+(Math.max(0,origin.distanceTo(body.b.position)-body.r)/1000).toFixed(2)+' km'
  button.onclick=()=>{el.hidden=true;navigate(body,automatic&&!!body.deposit)}
  el.append(button)}
  }
+ function positionBelt(seconds){
+ for(const {b,r,g} of oreBodies)if(r.path){
+ placeRock(r,seconds)
+ b.position.set(r.x,r.y,r.z);b.velocity.set(r.vx,r.vy,r.vz)
+ b.aabbNeedsUpdate=true;g.position.copy(b.position)
+ }
+ }
  function tick(dt){
+ positionBelt(planetTime)
  planetTime+=dt
  let trim=0
  if(clockTarget!==null){clockTarget+=dt;trim=T.MathUtils.clamp((clockTarget-planetTime)*dt*4,-.1*dt,.1*dt);planetTime+=trim}
@@ -1244,6 +1262,7 @@ const xyz=p=>vec(p.x,p.y+.5,p.z),axis=p=>axes[p.d],neighbor=(p,v)=>map.get([p.x+
  }
  colony(dt);if(running){battle(dt);if(keys.has('e'))shoot(null,true)}
  sim.step(dt)
+ positionBelt(planetTime)
  if(vehicle&&ship&&scenario==='launch'&&ship.velocity.length()>cruiseLimit)ship.velocity.scale(cruiseLimit/ship.velocity.length(),ship.velocity)
  for(let a of bodies)if(a.rate){a.g.position.copy(a.b.position);a.g.quaternion.copy(a.b.quaternion)}
  if(running){
@@ -1325,7 +1344,7 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  releaseCamera(true)
  if(piloting){
  const [body,h]=nearest(tv(ship.position))
- if(h<65&&body.r>40){
+ if(h<65&&(body.r>40||body.ore)){
  hold={body,offset:tv(ship.position).sub(tv(body.b.position)),limit:[...map.values()].filter(p=>p.b===ship&&p.k===2).length*500/ship.mass}
  const {best,d}=closestVein(eye)
  if(d<55)aim.copy(tv(best.body.b.position).add(best.g.position).addScaledVector(up,1.2).sub(eye).addScaledVector(normal,-2)).normalize()
@@ -1632,7 +1651,7 @@ document.querySelector('header').innerHTML='<h1>'+document.querySelector('h1').i
  const gap=center.distanceTo(trip.wing.to),error=trip.wing.to.clone().add(trip.offset).distanceTo(center)
  $('goal').textContent='Formation · '+trip.body.name
  $('desc').textContent=Math.round(gap)+' m apart · '+Math.round(error)+' m off station · WASD cancels'
- }else if(trip){$('goal').textContent=trip.body.name+' · '+['Climbing','Cruising','Approach','Mining','Unloading'][trip.stage]
+ }else if(trip){$('goal').textContent=trip.body.name+' · '+['Climbing','Cruising','Approach','Mining','Unloading','Matched · Y to mine'][trip.stage]
  $('desc').textContent=trip.stage===3?'Loading '+payload+'/'+capacity+' · automatic return · WASD cancels':(trip.sortie?'Mine & return · ':'')+Math.round(center.distanceTo(trip.body.b.position)-trip.body.r)+' m to surface · WASD cancels'}
  if(scenario==='launch'&&payload){
  $('panel').innerHTML+='<br>'+contents+' · '+payload*6+' kg cargo'

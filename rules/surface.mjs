@@ -1,3 +1,20 @@
+// Circular two-body orbits around Juniper, whose centre is 145 m below
+// the pad. Each ring shares a plane and period, so neighbours never cross.
+// Absolute time lets a reconnect recover position without integrating drift.
+export function beltRock(i,t=0){
+ const lane=Math.floor(i/8),radius=420+lane*96,tilt=(lane-2)*.08
+ return placeRock({path:{radius,phase:(i%8)*Math.PI/4+lane*2.39996,
+ rate:Math.sqrt(9.81*145**2/radius**3),sin:Math.sin(tilt),cos:Math.cos(tilt)},
+ r:8+i%14,left:30,t:0},t)
+}
+export function placeRock(r,t){
+ if(!r.path)return r
+ const {radius,phase,rate,sin,cos}=r.path,a=phase+rate*t
+ const x=radius*Math.sin(a),z=-radius*Math.cos(a)
+ r.x=x;r.y=-145+z*sin;r.z=z*cos
+ r.vx=-rate*z;r.vy=rate*x*sin;r.vz=rate*x*cos
+ return r
+}
 // One catalogue for the orbital renderer, fleet navigation and extraction checks.
 // The generator is independent of mesh detail and graphics settings.
 export const minerals=['','iron','copper','titanium','crystal']

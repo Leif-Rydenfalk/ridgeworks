@@ -1,6 +1,6 @@
 // Node 22+. Separate disposable server process, actual WebSocket traffic, no browser.
 import {cranePlan,switchPlan} from '../rules/rover.mjs'
-import {systemLayout,surfaceSites,advanceSites} from '../rules/surface.mjs'
+import {placeRock,systemLayout,surfaceSites,advanceSites} from '../rules/surface.mjs'
 import {inflateRawSync} from 'node:zlib'
 import {snapshotReceipt,expandFleet,isOrbitFrame,unpackOrbit,packPilotPose,packControls,unpackMotion} from '../rules/snapshot.mjs'
 import {Worker,workerData,parentPort} from 'node:worker_threads'
@@ -900,7 +900,7 @@ try{
  await until(()=>dock.snap?.crew.freight?.revision===1,'shore dispatch')
  const ore=prospector.snap.remaining[1],crystals=prospector.snap.crystal
  prospector.send('hull',{cells})
- const rock=prospector.rocks[1]
+ const rock=placeRock(prospector.rocks[1],prospector.snap.t)
  const mining={...pose,x:rock.x,y:rock.y+rock.r+8,z:rock.z,velocity:[0,0,0]}
  prospector.send('hull',{cells:[[0,0,0,1,0]]})
  prospector.send('pose',mining)
@@ -914,15 +914,20 @@ try{
  await until(()=>prospector.snap.fleet.some(q=>q[0]===prospector.id&&q[8]===3),'repaired hull')
  assert.equal(prospector.snap.remaining[1],ore)
  console.log('PASS rejected and stale hulls cannot bypass cargo capacity')
- prospector.send('pose',{...mining,velocity:[24,0,0]})
+ prospector.send('pose',mining)
  prospector.send('mine',{node:1,shipVersion:3})
  await pause(180)
  assert.equal(prospector.load,0)
- prospector.send('pose',mining)
+ const match=()=>{
+ placeRock(rock,prospector.snap.t)
+ prospector.send('pose',{...mining,x:rock.x,y:rock.y+rock.r+8,z:rock.z,velocity:[rock.vx,rock.vy,rock.vz]})
+ }
+ match()
  prospector.send('mine',{node:1,shipVersion:3})
  await until(()=>prospector.load===3&&prospector.snap.remaining[1]===ore-3,'loaded asteroid ore')
  assert.equal(prospector.snap.crystal,crystals)
  await pause(710)
+ match()
  prospector.send('mine',{node:1,shipVersion:3})
  await until(()=>prospector.load===4,'cargo limit')
  prospector.send('pose',{...mining,x:0,y:6,z:0})

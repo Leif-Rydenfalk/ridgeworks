@@ -24,6 +24,7 @@ export function readControls(bytes){
 export function packPilotPose(m){
  const values=[m.x,m.y,m.z,m.face]
  if(m.pilot)values.push(...m.velocity,...m.q)
+ else if(m.velocity)values.push(...m.velocity)
  const bytes=new Uint8Array(1+4*values.length)
  bytes[0]=Number(!!m.pilot)+2*Number(!!m.docked)
  const view=new DataView(bytes.buffer)
@@ -31,13 +32,13 @@ export function packPilotPose(m){
  return bytes
 }
 export function readPilotPose(bytes){
- if(bytes[0]>3||bytes.length!==(bytes[0]&1?45:17))return
+ if(bytes[0]>3||(bytes[0]&1?bytes.length!==45:bytes.length!==17&&bytes.length!==29))return
  const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength)
  const f=i=>view.getFloat32(1+i*4,true)
  for(let i=0;i<(bytes.length-1)/4;i++)if(!Number.isFinite(f(i)))return
  const m={op:'pose',pilot:!!(bytes[0]&1),docked:!!(bytes[0]&2),x:f(0),y:f(1),z:f(2),face:f(3)}
+ if(bytes.length>=29)m.velocity=[f(4),f(5),f(6)]
  if(m.pilot){
- m.velocity=[f(4),f(5),f(6)]
  m.q=[f(7),f(8),f(9),f(10)]
  if(Math.abs(Math.hypot(...m.q)-1)>=.01)return
  }

@@ -211,7 +211,7 @@ function serveSockets(options){
  }
  if(++count>96)return
  if(!binary)enqueue(id,data)
- else if(data.length===17||data.length===45)enqueue(id,Uint8Array.from(data))
+ else if(data.length===17||data.length===29||data.length===45)enqueue(id,Uint8Array.from(data))
  else if(data.length===4)enqueue(id,data[0]|data[1]<<8|data[2]<<16|data[3]<<24)
  })
  sock.on('close',()=>{live.delete(id);enqueue(id,null)})

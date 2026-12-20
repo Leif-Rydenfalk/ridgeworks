@@ -11,7 +11,7 @@ import {deflateRawSync} from 'node:zlib'
  assert.equal(expandFleet(f.buffer,inflateFleet),f.buffer)
  console.log('PASS browser fleet decompression and uncompressed fallback')
 }
-import {systemLayout,surfaceSites,minerals} from '../rules/surface.mjs'
+import {beltRock,placeRock,systemLayout,surfaceSites,minerals} from '../rules/surface.mjs'
 import {cranePlan,combinePlan,tipperPlan,roverSpec,switchPlan,evaluateGate,trailPlan} from '../rules/rover.mjs'
 import {describe} from '../rules/orbital.mjs'
 const source=read('src/orbit.js')
@@ -257,6 +257,8 @@ const scenario=`
  assert.ok(oreBodies.length===1&&oreBodies[0].g.visible&&orbitActive)
  console.log('PASS correction, reconnect and single asteroid collider')
  const deposit=oreBodies[0],routeTarget=crystalTarget(deposit)
+ deposit.r.path=beltRock(0).path
+ positionBelt(planetTime)
  publishHull()
  navigate(routeTarget,true)
  assert.ok(!trip,'unconfirmed ship cannot start a sortie')
@@ -275,12 +277,19 @@ const scenario=`
  navigate(routeTarget,true)
  for(let i=0;i<120*100&&trip?.stage!==3;i++)tick(1/120)
  assert.equal(trip?.stage,3)
- assert.ok(ship.velocity.length()<12)
+ const orbitRock=beltRock(0,planetTime)
+ assert.ok(deposit.g.position.distanceTo(vec(orbitRock.x,orbitRock.y,orbitRock.z))<.001)
+ assert.ok(tv(deposit.b.position).distanceTo(deposit.g.position)<.001)
+ assert.ok(ship.velocity.length()>12&&tv(ship.velocity).sub(tv(deposit.b.velocity)).length()<2)
  const requests=[]
  socket.send=d=>requests.push(JSON.parse(d))
  orbitalFrame(1e6,core.m.position)
  assert.ok(requests.some(m=>m.op==='mine'&&m.node===0&&m.shipVersion===publication))
- packet({payload:3,capacity:4})
+ const original=tv(ship.velocity).multiplyScalar(ship.mass)
+ const incoming=tv(deposit.b.velocity)
+ packet({payload:3,capacity:4,pickup:incoming.toArray()})
+ assert.ok(tv(ship.velocity).multiplyScalar(ship.mass).distanceTo(original.addScaledVector(incoming,18))<.001)
+ console.log('PASS moving asteroid rendezvous, synchronized collider and momentum transfer')
  tick(1/120)
  assert.equal(trip.body,routeTarget)
  deposit.left=0;tick(1/120)
@@ -428,4 +437,4 @@ const scenario=`
 `
 const code=source.replace(' requestAnimationFrame(render)\n}',scenario+'\n}')
 assert.notEqual(code,source)
-new Function('packPilotPose','readPilotPose','cranePlan','combinePlan','tipperPlan','roverSpec','switchPlan','evaluateGate','trailPlan','T','C','mergeGeometries','assert','describe','cruiseLimit','systemLayout','surfaceSites','minerals',harness+shared+code+'\nsandbox()')(packPilotPose,readPilotPose,cranePlan,combinePlan,tipperPlan,roverSpec,switchPlan,evaluateGate,trailPlan,T,C,mergeGeometries,assert,describe,cruiseLimit,systemLayout,surfaceSites,minerals)
+new Function('packPilotPose','readPilotPose','cranePlan','combinePlan','tipperPlan','roverSpec','switchPlan','evaluateGate','trailPlan','T','C','mergeGeometries','assert','describe','cruiseLimit','systemLayout','surfaceSites','minerals','beltRock','placeRock',harness+shared+code+'\nsandbox()')(packPilotPose,readPilotPose,cranePlan,combinePlan,tipperPlan,roverSpec,switchPlan,evaluateGate,trailPlan,T,C,mergeGeometries,assert,describe,cruiseLimit,systemLayout,surfaceSites,minerals,beltRock,placeRock)
