@@ -1,6 +1,6 @@
 import {cranePlan,craneSpec} from './rover.mjs'
 import {homebound,transferAtPort,recall} from './ferry.mjs'
-import {cutsPier,payloadKg} from './harbor.mjs'
+import {cutsPier,payloadKg,driftYaw} from './harbor.mjs'
 import {hullTypes,launchHull} from './vehicles.mjs'
 // Fixed trade-wind corridors. Wind varies across longitude, deep current across latitude.
 export function flow(x,z){
@@ -332,7 +332,9 @@ export function freight(c,dt,islands,height,crews=[c]){
  }
  }
  if(w.driver)continue
- if(w.off){w.vx=w.vz=0;continue}
+ w.helmRate=0
+ if(w.off){w.vx=w.vz=w.yawRate=0;continue}
+ w.r+=driftYaw(w,dt)
  if(!w.ferry&&!w.load&&!limit&&a.owner===c.id&&(w.loading||Math.hypot(w.x-w.start.x,w.z-w.start.z)<=4.5)){
  w.hold='Target met';w.vx=w.vz=w.speed=w.dockTime=0;continue
  }
@@ -378,9 +380,17 @@ export function freight(c,dt,islands,height,crews=[c]){
  }
  const speed=Math.min(w.speed,Math.max(1.6,d*1.7))/Math.hypot(1,avoid)
  const vx=(dx-avoid*dz)*speed,vz=(dz+avoid*dx)*speed
- w.vx=(w.vx||0)+(vx-(w.vx||0))*Math.min(1,dt*5)
- w.vz=(w.vz||0)+(vz-(w.vz||0))*Math.min(1,dt*5)
- w.r=Math.atan2(w.vx,-w.vz)
+ // Turn toward the new course before filling the sail. The hull can still
+ // coast sideways after impact. A laden boat needs more room to turn.
+ const delta=Math.atan2(vx,-vz)-w.r
+ const turn=dt*2.2/(1+payloadKg(w)/520)
+ const steering=Math.max(-turn,Math.min(turn,Math.atan2(Math.sin(delta),Math.cos(delta))))
+ w.helmRate=dt?steering/dt:0
+ w.r=(w.r+steering)%(2*Math.PI)
+ const drive=Math.max(0,vx*Math.sin(w.r)-vz*Math.cos(w.r))
+ const gain=1-Math.exp(-5*dt/(1+payloadKg(w)/520))
+ w.vx=(w.vx||0)+(drive*Math.sin(w.r)-(w.vx||0))*gain
+ w.vz=(w.vz||0)+(-drive*Math.cos(w.r)-(w.vz||0))*gain
  w.x+=w.vx*dt;w.z+=w.vz*dt;continue}
  w.stuck=w.best=w.vx=w.vz=0
  if(++w.leg<path.length)continue

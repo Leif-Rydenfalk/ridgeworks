@@ -21,7 +21,7 @@ function overlap(a,b){
  if(h<=0)return
  if(h<depth){depth=h;nx=d<0?-i:i;nz=d<0?-j:j}
  }
- return {depth,nx,nz}
+ return {depth,nx,nz,a,b}
 }
 export function cutsPier(b,boat){
  return !boat.atSea&&boat.type!==4&&!!overlap(hull(boat),deck(b))
@@ -43,7 +43,7 @@ export function landing(p,crews,ground){
  if(Math.abs(x)>810||Math.abs(z)>810)continue
  const y=ground(x,z),floor=deckHeight(x,z,crews,y)
  if(floor>p.y+2.15)continue
- if(crews.some(w=>w.hulls.some(b=>!b.atSea&&b!==p.hull&&b.type!==4&&overlap(footprint(x,z,0,.24,.24),hull(b)))))continue
+ if(crews.some(w=>[...w.hulls,...(w.routes||[])].some(b=>!b.atSea&&b!==p.hull&&b.type!==4&&overlap(footprint(x,z,0,.24,.24),hull(b)))))continue
  const score=floor>y?100:Math.min(.5,y)
  if(!best||score>best.score)best={x,y:Math.max(0,floor),z,score}
  }
@@ -72,11 +72,53 @@ function shoreline(a,island,height,extraDraft){
  if(slope<.025){nx=a.x-island.x;nz=a.z-island.z;slope=Math.hypot(nx,nz)||1}
  return {nx:nx/slope,nz:nz/slope,depth:Math.min(.75,(high-limit)*.8/Math.max(.15,slope))}
 }
-function mass(p){return (p.mode===1?260:760)+(p.kit.ballast?180:0)+payloadKg(p.hull)}
-function resolve(a,b,{nx,nz,depth},bounce){
+export function mass(p){return (p.mode===1?260:760)+(p.kit.ballast?180:0)+payloadKg(p.hull)}
+// Project the touching edge (or a single corner) onto the tangent (nz,-nx).
+function edge(box,nx,nz,sign){
+ let center=box.x*nz-box.z*nx,extent=0
+ for(const [x,z,length] of [[box.c,box.s,box.width],[box.s,-box.c,box.length]]){
+ const normal=x*nx+z*nz,tangent=(x*nz-z*nx)*length
+ if(Math.abs(normal)<1e-7)extent+=Math.abs(tangent)
+ else center+=sign*Math.sign(normal)*tangent
+ }
+ return [center-extent,center+extent]
+}
+// Integrate linear plus quadratic water drag exactly. A hard glancing blow
+// sheds spin faster than a gentle tap. Positive yaw turns right.
+export function driftYaw(body,dt){
+ const rate=body.yawRate||0
+ if(!rate)return 0
+ const decay=Math.exp(-3.4*dt),drag=Math.abs(rate)*(1-decay)/3.4
+ const next=rate*decay/(1+drag)
+ body.yawRate=Math.abs(next)<1e-7?0:next
+ return Math.sign(rate)*Math.log1p(drag)
+}
+function inverseInertia(box,invMass){
+ return 3*invMass/(box.width**2+box.length**2)
+}
+function resolve(a,b,{nx,nz,depth,a:box,b:other},bounce){
  const ia=1/mass(a),ib=b?1/mass(b):0,f=ia/(ia+ib)
- const closing=(a.vx-(b?.vx||0))*nx+(a.vz-(b?.vz||0))*nz
- const impulse=closing<0?-closing*(closing< -2?1+bounce:1):0
+ let ra=0,rb=0,ja=0,jb=0
+ if(box){
+ const [lo,hi]=edge(box,nx,nz,-1),[left,right]=edge(other,nx,nz,1)
+ const ca=a.x*nz-a.z*nx,cb=b?b.x*nz-b.z*nx:ca
+ // For parallel faces put the pressure center inside their common span.
+ const u=Math.max(lo,left),v=Math.min(hi,right)
+ const point=u<=v?Math.max(u,Math.min(v,(ca+cb)/2)):(u+v)/2
+ ra=point-ca;rb=point-cb
+ ja=inverseInertia(box,ia);jb=inverseInertia(other,ib)
+ }
+ const closing=(a.vx-(b?.vx||0))*nx+(a.vz-(b?.vz||0))*nz+ra*((a.yawRate||0)+(a.helmRate||0))-rb*((b?.yawRate||0)+(b?.helmRate||0))
+ const j=closing<0?-closing*(closing< -2?1+bounce:1)/(ia+ib+ra*ra*ja+rb*rb*jb):0
+ const impulse=j*(ia+ib)
+ if(j>0){
+ for(const [body,dv,spin] of [[a,j*ia,j*ra*ja],[b,j*ib,-j*rb*jb]]){
+ if(!body?.id||dv<.6||body.impact&&body.impact.dv>dv)continue
+ body.impact={dv,spin}
+ }
+ }
+ if(j&&ra)a.yawRate=(a.yawRate||0)+j*ra*ja
+ if(j&&b&&rb)b.yawRate=(b.yawRate||0)-j*rb*jb
  a.x+=nx*depth*f;a.z+=nz*depth*f
  a.vx+=nx*impulse*f;a.vz+=nz*impulse*f
  if(b){
@@ -89,7 +131,7 @@ export function harborContacts(crews,players,nearby,height){
  if(b.type>=4)continue
  const p=players.get(b.driver)
  if(p&&p.hull===b&&!p.kit.anchor)moving.push(p)
- else if(!p&&b.id<0&&!b.off)moving.push({x:b.x,z:b.z,vx:b.vx||0,vz:b.vz||0,mode:1,bearing:b.r,hull:b,kit:{}})
+ else if(!p&&b.id<0&&!b.off)moving.push({x:b.x,z:b.z,vx:b.vx||0,vz:b.vz||0,mode:1,bearing:b.r,hull:b,yawRate:b.yawRate||0,helmRate:b.helmRate||0,kit:{}})
  else fixed.push(hull(b))
  }
  if(!moving.length)return
@@ -116,5 +158,5 @@ export function harborContacts(crews,players,nearby,height){
  }
  if(!changed)break
  }
- for(const p of moving){p.hull.x=p.x;p.hull.z=p.z;if(p.hull.id<0){p.hull.vx=p.vx;p.hull.vz=p.vz}}
+ for(const p of moving){p.hull.x=p.x;p.hull.z=p.z;if(p.hull.id<0){p.hull.vx=p.vx;p.hull.vz=p.vz;p.hull.yawRate=p.yawRate||0}}
 }

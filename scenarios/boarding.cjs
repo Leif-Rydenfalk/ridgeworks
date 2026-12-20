@@ -9,7 +9,7 @@ const host=fork(resolve('host.mjs'),[],{cwd:dir,env:{...process.env,RIDGE_SCENAR
 async function main(){
  const [{port}]=await once(host,'message')
  const browser=await chromium.launch({executablePath:process.env.CHROME||'/usr/bin/google-chrome',args:['--enable-unsafe-swiftshader']})
- const page=await browser.newPage({deviceScaleFactor:process.env.RIDGE_PATROL||process.env.RIDGE_SAMPLE||process.env.RIDGE_SORTIE ? .48 : process.env.RIDGE_CHASSIS||process.env.RIDGE_BELT||process.env.RIDGE_FREIGHT ? .55 : process.env.RIDGE_LINES||process.env.RIDGE_STOCK ? .6 : 1,viewport:{width:1152,height:720}})
+ const page=await browser.newPage({deviceScaleFactor:process.env.RIDGE_PATROL||process.env.RIDGE_SAMPLE||process.env.RIDGE_SORTIE ? .48 : process.env.RIDGE_CHASSIS||process.env.RIDGE_BELT||process.env.RIDGE_FREIGHT ? .55 : process.env.RIDGE_LINES||process.env.RIDGE_STOCK||process.env.RIDGE_HELM ? .6 : 1,viewport:{width:1152,height:720}})
  const errors=[]
  page.on('pageerror',e=>{console.error(e);errors.push(e.message)})
  const shot=name=>page.screenshot({path:join(dir,name+'.jpg'),quality:80})
@@ -200,6 +200,28 @@ async function main(){
  await page.locator('#lineStatus').filter({hasText:'No rule installed'}).waitFor()
  assert.deepEqual(errors,[])
  console.log('PASS browser factory preview, furnace hold, retained rule, latch and removal')
+ return
+ }
+ if(process.env.RIDGE_HELM){
+ page.setDefaultTimeout(90000)
+ await page.goto('http://127.0.0.1:'+port)
+ await page.locator('#info').filter({hasText:'Board Motorboat'}).waitFor()
+ await press('f')
+ await page.locator('#displacement').filter({hasText:'760 kg'}).waitFor()
+ await page.locator('#bearing').filter({hasText:'HELM'}).waitFor()
+ const dial=await page.locator('#helm svg').boundingBox()
+ assert.ok(dial.width>=68&&Math.abs(dial.height-dial.width)<1)
+ for(const id of ['windNeedle','tideNeedle']){
+ const rotation=await page.locator('#'+id).evaluate(el=>el.transform.baseVal.getItem(0).angle)
+ assert.ok(Number.isFinite(rotation)&&Math.abs(rotation)>.01)
+ }
+ await press('j')
+ await page.locator('#bearing').filter({hasText:'ANCHORED'}).waitFor()
+ await shot('helm')
+ await press('f')
+ await page.locator('#helm').waitFor({state:'hidden'})
+ assert.deepEqual(errors,[])
+ console.log('PASS helm instruments show motorboat mass, flow arrows, anchor and disembarkation')
  return
  }
  if(process.env.RIDGE_STOCK){

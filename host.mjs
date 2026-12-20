@@ -5,7 +5,7 @@ import {stages,fabricate,steelCost,projectPlan} from './rules/chips.mjs'
 import {packFleet,packOrbit,readControls,cruiseLimit,packMotion,motionPatch,withDistant} from './rules/snapshot.mjs'
 import {makePatrols,advancePatrols,patrolHit,reroute,contacts,freshYard,describe,commission,advanceYards,aimTarget} from './rules/orbital.mjs'
 import {flow,sailing,order,labor,installCrane,supplyProject,stopProject,charter,freight,helm,berth,shipment,restock} from './rules/maritime.mjs'
-import {cutsPier,deckHeight,landing,harborContacts,payloadKg,sinkage} from './rules/harbor.mjs'
+import {cutsPier,deckHeight,landing,harborContacts,payloadKg,sinkage,driftYaw,mass} from './rules/harbor.mjs'
 import {parking,bookFerry,recall} from './rules/ferry.mjs'
 import {reaperPlan,cutDeposit,haul,setHauling,loadRover,unloadRover,trailPlan,roverSpec,roverObstacles,driveRover,depot,loadSize} from './rules/rover.mjs'
 import {hullTypes,reach,launchHull,board,trackHull,park} from './rules/vehicles.mjs'
@@ -554,6 +554,9 @@ function step(dt){
  const delta=heading-p.bearing
  const auto=p.kit.autopilot&&p.pin
  heading=p.bearing+(auto?clamp(Math.atan2(Math.sin(delta),Math.cos(delta)),-turn,turn):p.kit.rudder||p.kit.anchor?0:p.steer*turn*clamp(ahead/5,-1,1))
+ p.helmRate=dt?(heading-p.bearing)/dt:0
+ if(p.kit.anchor)p.yawRate=0
+ else heading+=driftYaw(p,dt)
  heading%=2*Math.PI;side=0
  }
  let sx=Math.sin(heading),cz=Math.cos(heading),gain=dt*(p.mode?p.kit.drift?.15:1.65:9)
@@ -577,6 +580,9 @@ function step(dt){
  }
  for(const c of crews)for(const b of c.hulls)if(b.hauling)haul(b,c,islands[b.island],t,dt,beachHeight,gatherAt,crews)
  harborContacts(crews,players,nearby,beachHeight)
+ for(const p of players.values())if(p.impact){
+ p.lastImpact={...p.impact,until:t+4};delete p.impact
+ }
  const buckets=new Map()
  for(let q of players.values())if(q.awake&&!q.space&&q.y<9&&!(q.hiddenUntil>t)&&!(crews[q.crew].gov.peace>t)){
  let zone=Math.floor(q.x/72)*128+Math.floor(q.z/72)
@@ -917,7 +923,7 @@ function broadcast(){
  }
  const privatePeriod=Math.floor((counter+tickHz/10*(id%5))/(tickHz/2))
  if(!p.space&&p.privateAt!==privatePeriod){
- if(sock.send(JSON.stringify({private:{...privateState(p,beachHeight(nearby(p),p.x,p.z)),flow:flow(p.x,p.z)}})))p.privateAt=privatePeriod
+ if(sock.send(JSON.stringify({private:{...privateState(p,beachHeight(nearby(p),p.x,p.z)),boat:p.mode===1||p.mode===2?{kg:mass(p),impact:p.lastImpact?.until>t?p.lastImpact:undefined}:undefined,flow:flow(p.x,p.z)}})))p.privateAt=privatePeriod
  }
  }
 }
@@ -967,9 +973,12 @@ if(process.argv.includes('--test')){
  act(p,{op:'vehicle',id:cargo.id})
  const load=cargo.load,trips=cargo.deliveries
  check(p.hull===cargo&&p.mode===1,'take cargo helm')
+ check(p.vx===cargo.vx&&p.vz===cargo.vz,'moving ship keeps its velocity at helm handoff')
  freight(c,1,islands)
  check(cargo.load===load&&cargo.deliveries===trips,'no duplicate cargo payout under manual command')
  act(p,{op:'vehicle'})
+ if(Math.hypot(cargo.vx,cargo.vz)>3)check(cargo.driver===p.id,'slow before leaving a moving cargo ship')
+ if(cargo.driver){p.vx=p.vz=p.vy=0;act(p,{op:'vehicle'})}
  check(!cargo.driver&&!cargo.out,'release cargo helm and invalidate old path')
  spawn(p)
  const plan=trailPlan(),wood=c.stock[0]=40,iron=c.stock[1]=40

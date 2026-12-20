@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
-import {harborContacts,deckHeight,landing,cutsPier} from '../rules/harbor.mjs'
+import {driftYaw,harborContacts,deckHeight,landing,cutsPier} from '../rules/harbor.mjs'
 import {helm} from '../rules/maritime.mjs'
-import {board,trackHull,launchHull} from '../rules/vehicles.mjs'
+import {park,board,trackHull,launchHull} from '../rules/vehicles.mjs'
+import {freight} from '../rules/maritime.mjs'
 const sea={x:0,z:80,radius:20},deep=()=>-5
 const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-6,a+' != '+b)
 function pilot(id,type,x,z,r=0){
@@ -40,6 +41,56 @@ function tick(ps,parked=[],built=[],land=sea,height=deep){
  close(carrier.z,-2.05+(.04-.14*192/180)/.2)
  }
  console.log('PASS ore and rover cargo displace water and resist impacts equally at equal mass')
+}
+{
+ // Two offset rafts rotate when the other boat clips the bow or stern.
+ const inertia=260*(1.36**2+2.05**2)/3
+ for(const sign of [1,-1]){
+ const a=pilot(1,1,-1.35,sign),b=pilot(2,1,1.35,-sign)
+ a.vx=8;b.vx=-3
+ const angular=()=>[a,b].reduce((s,p)=>s+260*(p.x*p.vz-p.z*p.vx)+inertia*(p.yawRate||0),0)
+ const energy=()=>[a,b].reduce((s,p)=>s+260*(p.vx*p.vx+p.vz*p.vz)+inertia*(p.yawRate||0)**2,0)
+ const before=angular(),kinetic=energy()
+ tick([a,b])
+ close(angular(),before);close(a.vx+b.vx,5);close(a.yawRate,b.yawRate)
+ assert.ok(a.yawRate*sign<0&&energy()<kinetic)
+ close(a.impact.dv,8-a.vx);close(a.impact.spin,a.yawRate)
+ close(b.vx-a.vx-sign*(a.yawRate+b.yawRate),11*.22)
+ const rate=a.yawRate
+ tick([a,b]);close(a.yawRate,rate)
+ for(const hz of [60,120,240]){
+ let angle=0,body={yawRate:rate}
+ for(let i=0;i<hz;i++)angle+=driftYaw(body,1/hz)
+ close(angle,Math.sign(rate)*Math.log1p(Math.abs(rate)*(1-Math.exp(-3.4))/3.4))
+ }
+ }
+ console.log('PASS offset impacts conserve angular momentum, lose energy and damp equally at 60/120/240 Hz')
+}
+{
+ // A turning bow sweeps into a moored hull even with no forward motion.
+ const turning=pilot(1,1,0,0)
+ turning.helmRate=2.2
+ tick([turning],[{x:2.7,z:-3,type:1,r:0}])
+ assert.ok(turning.vx<0&&turning.yawRate<0)
+ assert.ok(turning.impact.dv>0)
+ console.log('PASS rudder motion contributes to point velocity at contact')
+}
+{
+ const carrier={id:-2,driver:0,type:1,x:2.4,y:.34,z:-1.8,r:0,vx:0,vz:-1,load:6,target:1}
+ const a=pilot(1,2,0,0)
+ a.vx=7;tick([a],[carrier])
+ assert.ok(carrier.yawRate<0&&carrier.vx>0)
+ const p={id:2,kit:{},x:carrier.x,y:.34,z:carrier.z}
+ assert.ok(board(p,carrier));close(p.vx,carrier.vx);close(p.vz,-1);close(p.yawRate,carrier.yawRate)
+ p.yawRate=.4;p.vx=1.5;park(p,-2)
+ close(carrier.vx,1.5);close(carrier.yawRate,.4);assert.equal(carrier.load,6)
+ const w=JSON.parse(JSON.stringify(carrier))
+ Object.assign(w,{start:{x:-50,z:0},end:{x:50,z:0}})
+ const islands=[{x:-80,z:0,radius:20},{x:80,z:0,radius:20,tier:1,owner:0}]
+ const crew={routes:[w],stock:[0,0],id:0}
+ freight(crew,1/120,islands)
+ assert.ok(w.r<0&&w.r>-.02&&w.vx>0,'turning does not instantly reverse momentum')
+ console.log('PASS loaded cargo takes a glancing hit, hands off velocity, resumes under sail')
 }
 {
  const a=pilot(1,2,0,0),b=pilot(2,1,2.4,0)

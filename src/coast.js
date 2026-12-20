@@ -575,6 +575,11 @@ const clouds=group(s),heavens=group(s)
  workButton.textContent='Tools';workButton.title='Expedition tools · X';workButton.onclick=()=>openPanel('tools');head.insertBefore(workButton,$('council'))
  document.body.insertAdjacentHTML('beforeend','<div id="readout"></div><canvas hidden width="240" height="240" id="mapPane"></canvas>')
  st.textContent+='#mapPane{position:fixed;bottom:30px;left:24px;max-width:25vw;border-radius:50%;border:2px solid #e9f8ff7a;pointer-events:auto;z-index:4}#mapPane[hidden]{display:none}#readout:empty{display:none}#readout{position:fixed;right:24px;top:126px;background:#102421d9;padding:9px 13px;border-radius:8px;color:white;text-shadow:0 1px 3px #123;font:17px/1.45 C;white-space:pre-line;text-align:right;pointer-events:none}.tasks{display:grid;grid-template-columns:1fr 1fr;gap:7px}.tasks button{display:block!important;text-align:left;font-size:19px!important;margin:0!important;padding:10px!important}.tasks small{display:block;font:14px/1.28 B;color:#d1ddd9;margin-top:3px}.tasks em{font:13px B;color:#ffc264}#summary{font:14px/1.35 B;color:#ffdb9a}#menu button.on{border-color:#ffbb47;color:#ffbb47}#menu{width:min(700px,94vw)}@media(max-width:850px){header h1{font-size:0;gap:0}header button{font-size:14px;padding:0 6px}.tasks{grid-template-columns:1fr}}'
+ const instruments=document.createElement('section')
+ instruments.id='helm';instruments.hidden=true
+ instruments.innerHTML='<div><svg viewBox="-50 -50 100 100" aria-label="Flow relative to bow"><circle r="44" stroke="#598782" fill="#0d2427"/><circle r="39" stroke="#accbc4" stroke-width="4" stroke-dasharray="1 9.21" fill="none"/><path d="M0 -17L8 -5L6 13H-6L-8 -5Z" fill="#fff7dc"/><path id="windNeedle" d="M-8 -31L0 -45L8 -31L0 -34Z" fill="#ffca63"/><path id="tideNeedle" d="M-7 -21L0 -31L7 -21L0 -24Z" fill="#6edaff"/></svg><div><b id="bearing"></b><strong id="waterSpeed"></strong><span id="displacement"></span></div></div><div class="flows"><span id="breeze"></span><span id="tide"></span></div><div id="impact" hidden></div>'
+ document.body.append(instruments)
+ st.textContent+='#helm{position:fixed;right:24px;top:126px;width:224px;padding:12px;background:#10292bf0;border:1px solid #83ada766;border-radius:12px;pointer-events:none;color:#edf6ec;font:16px C;font-variant-numeric:tabular-nums}#helm>div:not([hidden]){display:flex;align-items:center;justify-content:space-between}#helm svg{width:90px;height:90px;stroke:none}#helm>div:first-child>div{min-width:94px;text-align:right}#helm strong{display:block;font:28px C}#helm b{color:#ffca63}#helm .flows{padding-top:8px;margin-top:8px;border-top:1px solid #56817e;color:#ffca63}#tide{color:#6edaff}#impact{margin-top:8px;color:#ffba83}body:has(#helm:not([hidden])) #readout{top:310px;max-width:235px;font-size:15px}@media(max-width:850px),(max-height:610px){#helm{right:10px;top:106px;transform:scale(.78);transform-origin:top right}body:has(#helm:not([hidden])) #readout{right:10px;top:253px;font-size:13px}}'
  function reportTools(){
  if(!snap)return
  let c=snap.crew,m=c.mill,g=c.gov,e=extra
@@ -596,8 +601,23 @@ const clouds=group(s),heavens=group(s)
  button.classList.toggle('on',!!e.kit[k]||g[k]===true||k==='workday'&&g.long||k==='market'&&g.market===e.partner||k==='embargo'&&g.embargo[e.partner])}}
  let k=e.kit,pos={x:me[3],z:me[5]},angle=r=>Math.round((r*180/Math.PI%360+360)%360)+'°'
  let lines=[]
- if(me[7]===1||me[7]===2){
- lines.push((k.anchor?'Anchored':k.autopilot?'Autopilot':'Helm')+' · '+e.speed+' m/s · '+angle(me[13]))
+ const sailing=me[7]===1||me[7]===2
+ instruments.hidden=!sailing||!!dialog||!e.boat
+ if(!instruments.hidden){
+ const {wx,wz,cx,cz}=e.flow
+ const relative=(x,z)=>'rotate('+((Math.atan2(x,-z)-me[13])*180/Math.PI)+')'
+ $('windNeedle').setAttribute('transform',relative(wx,wz))
+ $('tideNeedle').setAttribute('transform',relative(cx,cz))
+ $('bearing').textContent=(k.anchor?'ANCHORED':k.autopilot?'AUTO':'HELM')+'  '+String((Math.round(me[13]*180/Math.PI)%360+360)%360).padStart(3,'0')+'°'
+ $('waterSpeed').textContent=e.speed+' m/s'
+ $('displacement').textContent=e.boat.kg+' kg'+(k.sail?' · Sail up':'')
+ $('breeze').textContent='Wind '+Math.hypot(wx,wz).toFixed(1)+' m/s'
+ $('tide').textContent='Flow '+Math.hypot(cx,cz).toFixed(1)+' m/s'
+ const hit=e.boat.impact
+ $('impact').hidden=!hit
+ if(hit)$('impact').textContent='Impact Δv '+hit.dv.toFixed(1)+' m/s · '+(hit.spin>0?'↻ ':hit.spin<0?'↺ ':'')+Math.round(Math.abs(hit.spin)*180/Math.PI)+'°/s'
+ }
+ if(sailing){
  lines.push('T chart · P autopilot · J '+(k.anchor?'weigh':'drop')+' anchor')
  }
  if(c.built.some(b=>b.lifted===id))lines.push('Carrying a machine · U to place')
@@ -605,7 +625,7 @@ const clouds=group(s),heavens=group(s)
  if(c.harvests.length)lines.push('Crew · '+c.harvests.length+' gathering orders')
  if(k.compass)lines.push('Looking '+angle(yaw))
  if(k.meter)lines.push(e.speed+' m/s · '+Math.round(me[4])+' m altitude · '+Math.round(pos.x)+', '+Math.round(pos.z))
- if((k.weather||me[7]===1||me[7]===2)&&e.flow){
+ if(k.weather&&e.flow){
  let {wx,wz,cx,cz,wave}=e.flow
  lines.push('Wind '+angle(Math.atan2(wx,-wz))+' '+Math.hypot(wx,wz).toFixed(1)+' m/s · '+(k.sail?'Sail up':'Sail down'))
  lines.push('Current '+angle(Math.atan2(cx,-cz))+' '+Math.hypot(cx,cz).toFixed(1)+' m/s · Wave power '+wave)}
