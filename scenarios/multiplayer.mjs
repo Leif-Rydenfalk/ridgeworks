@@ -11,6 +11,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {setTimeout as pause} from 'node:timers/promises'
 import assert from 'node:assert/strict'
+if(process.argv.includes('--full-fleets'))process.env.RIDGE_ORBIT_V4='1'
 if(process.argv.includes('--crowd128')){
  process.env.RIDGE_TEST_PLAYERS='128'
  process.env.RIDGE_CLIENT_THREADS='4'
@@ -853,7 +854,7 @@ try{
  const seconds=(performance.now()-began)*.001
  const stream=mate.fast.slice(firstFast)
  const extraHz=stream.length/seconds,actualHz=extraHz+(mate.frames-firstFull)/seconds
- assert.ok(extraHz>30&&actualHz>40,'extra ship samples between full frames')
+ assert.ok(extraHz>30&&actualHz>40,'extra ship samples between full frames: '+extraHz.toFixed(1)+' Hz, total '+actualHz.toFixed(1)+' Hz')
  assert.ok(stream.every(d=>d.ships.some(([id,x,y,z,v,q])=>id===pilot.id&&x>=300&&x<=500&&y===600&&z===-400&&v===1&&q[1]===.6)))
  assert.ok(stream.some(d=>d.ships.find(row=>row[0]===pilot.id)[1]>Math.round(100*d.baseline.find(row=>row[0]===pilot.id)[2])),'movement delivered before next full frame')
  pilot.send('pose',pose)
@@ -1111,7 +1112,12 @@ try{
  for(const w of workers)w.postMessage({teams,pilots,begin})
  const samples=await Promise.all(results)
  if(mixed){
- for(const orbital of [false,true])report(samples.filter(r=>r.formation===orbital),count/2,orbital)
+ const failures=[]
+ for(const orbital of [false,true]){
+ try{report(samples.filter(r=>r.formation===orbital),count/2,orbital)}
+ catch(error){failures.push(error)}
+ }
+ if(failures.length)throw new AggregateError(failures,'mixed classroom timing failed')
  console.log('PASS',count,'simultaneous island and orbital clients sharing',new Set(teams.values()).size,'crew stores')
  }else report(samples,count)
  }finally{

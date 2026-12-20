@@ -1256,21 +1256,29 @@ function broadcast(){
  if(p.space){
  const format=p.compressFleet?'compressed':p.compactOrbit?'compact':'text'
  if(p.compactOrbit)packet.raw??=packFleet(packet.state)
- packet[format]??=p.compactOrbit?(p.compressFleet?orbitFrame:binaryFrame)(packet.raw):textFrame(serialize(packet.state))
- let bytes=packet[format]
+ let bytes
  if(p.fleetDiff){
  // Only patch against this crew's previous broadcast, and only if this
  // connection received it. A skipped send or crew change gets a full frame.
  if(!packet.version){
  packet.previous=crewFrames.get(c.id)
  packet.version=Symbol()
- crewFrames.set(c.id,{version:packet.version,raw:packet.raw})
+ packet.current={version:packet.version,raw:packet.raw,fullSize:packet.previous?.fullSize}
+ crewFrames.set(c.id,packet.current)
  }
  if(packet.previous&&sock.fleetVersion===packet.previous.version){
  packet.patch??=orbitFrame(fleetPatch(packet.raw,packet.previous.raw))
- if(packet.patch.length<bytes.length)bytes=packet.patch
+ // Avoid encoding a second full copy when the patch is already
+ // substantially smaller. Compare directly when membership shrinks.
+ if(!packet.compressed&&packet.patch.length<packet.previous.fullSize*.8&&packet.raw.length>=packet.previous.raw.length*.9)bytes=packet.patch
+ else{
+ packet.compressed??=orbitFrame(packet.raw)
+ if(packet.patch.length<packet.compressed.length)bytes=packet.patch
  }
  }
+ }
+ if(!bytes)bytes=packet[format]??=p.compactOrbit?(p.compressFleet?orbitFrame:binaryFrame)(packet.raw):textFrame(serialize(packet.state))
+ if(packet.current&&packet.compressed)packet.current.fullSize=packet.compressed.length
  if(p.compactOrbit?snapshot(sock,bytes):sock.sendFrame(bytes)){
  p.orbitReady=true;p.fleetTime=t;sock.fleetVersion=packet.version
  }
