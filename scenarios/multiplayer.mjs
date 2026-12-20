@@ -1,7 +1,8 @@
 // Node 22+. Separate disposable server process, actual WebSocket traffic, no browser.
 import {cranePlan,switchPlan} from '../rules/rover.mjs'
 import {systemLayout,surfaceSites,advanceSites} from '../rules/surface.mjs'
-import {isOrbitFrame,unpackOrbit,packControls,unpackMotion} from '../rules/snapshot.mjs'
+import {inflateRawSync} from 'node:zlib'
+import {expandFleet,isOrbitFrame,unpackOrbit,packPilotPose,packControls,unpackMotion} from '../rules/snapshot.mjs'
 import {Worker,workerData,parentPort} from 'node:worker_threads'
 import {fork,execFileSync} from 'node:child_process'
 import {once} from 'node:events'
@@ -12,12 +13,17 @@ import {setTimeout as pause} from 'node:timers/promises'
 import assert from 'node:assert/strict'
 const mixed=workerData?.mixed??process.argv.includes('--mixed')
 const formation=workerData?.formation??process.argv.includes('--formation')
+const serveClass=process.argv.includes('--class-host')
+const classAddress=process.env.RIDGE_CLASS_WORLD
+if(serveClass||classAddress)assert.ok(mixed&&!(serveClass&&classAddress),'use --mixed with either --class-host or RIDGE_CLASS_WORLD')
 const dir=mkdtempSync(join(tmpdir(),'ridge-session-'))
 let host,origin,clients=[]
+const beginGroup=parentPort&&once(parentPort,'message')
 async function start(profile='islands',slot=profile){
- host=fork(new URL('../host.mjs',import.meta.url),[],{cwd:dir,env:{...process.env,RIDGE_BIND:'127.0.0.1',RIDGE_PORT:'0',RIDGE_ORIGIN:'',RIDGE_SCENARIO:profile,RIDGE_SAVE:join(dir,slot+'.json')}})
- const [{port}]=await once(host,'message',{signal:AbortSignal.timeout(8000)})
- origin='http://127.0.0.1:'+port
+ const classroom=serveClass&&slot==='fleet'
+ host=fork(new URL('../host.mjs',import.meta.url),[],{cwd:dir,env:{...process.env,RIDGE_CLASS_PROBE:classroom?'disposable':'',RIDGE_BIND:classroom?'lan':'127.0.0.1',RIDGE_PORT:'0',RIDGE_ORIGIN:'',RIDGE_SCENARIO:profile,RIDGE_SAVE:join(dir,slot+'.json')}})
+ const [{port,host:address}]=await once(host,'message',{signal:AbortSignal.timeout(8000)})
+ origin='http://'+address+':'+port
 }
 async function flightWorld(){
  // Seed a disposable eight-crew campaign at rocket technology. Use the shared
@@ -33,8 +39,14 @@ async function flightWorld(){
  await start('islands','fleet')
 }
 async function stop(){
- for(let c of clients)c.ws.close()
+ // Let the WebSocket implementation drain its own handles before the
+ // worker exits. Terminating while a socket is writing can abort Node.
+ const closing=clients.filter(c=>c.ws.readyState!==3).map(({ws})=>new Promise(done=>{
+ ws.addEventListener('close',done,{once:true})
+ ws.close()
+ }))
  clients=[]
+ if(parentPort&&closing.length)await Promise.all(closing)
  if(host?.exitCode===null){
  const exit=once(host,'exit')
  host.kill('SIGTERM')
@@ -46,13 +58,15 @@ async function until(fn,label){
  throw Error('Timed out waiting for '+label)
 }
 async function connect(legacy=!!process.env.RIDGE_LEGACY,fastOrbit=false,cookie,format){
- let ws=new WebSocket(origin.replace('http','ws')+(fastOrbit?(fastOrbit==='text'?'/mp?patch&orbit':process.env.RIDGE_ORBIT_V2?'/mp?patch&orbit=2':'/mp?patch&orbit=3'):legacy?'/mp':format?'/mp?patch='+format:process.env.RIDGE_WIDE?'/mp?patch':process.env.RIDGE_V2?'/mp?patch=2':process.env.RIDGE_V3?'/mp?patch=3':'/mp?patch=4'),{headers:{Origin:origin,...(cookie?{Cookie:cookie}:{})}})
+ let ws=new WebSocket(origin.replace('http','ws')+(fastOrbit?(fastOrbit==='text'?'/mp?patch&orbit':process.env.RIDGE_ORBIT_V2?'/mp?patch&orbit=2' :process.env.RIDGE_ORBIT_V3?'/mp?patch&orbit=3':'/mp?patch&orbit=4'):legacy?'/mp':format?'/mp?patch='+format:process.env.RIDGE_WIDE?'/mp?patch':process.env.RIDGE_V2?'/mp?patch=2':process.env.RIDGE_V3?'/mp?patch=3':'/mp?patch=4'),{headers:{Origin:origin,...(cookie?{Cookie:cookie}:{})}})
  let c={ws,deltas:0,frames:0,bytes:0,gaps:[],send:(op,data={})=>ws.send(JSON.stringify({op,...data}))}
  ws.binaryType='arraybuffer';clients.push(c)
  ws.onmessage=({data})=>{
+ const wireBytes=Buffer.byteLength(data)
+ if(typeof data!=='string'&&fastOrbit)data=expandFleet(data,inflateRawSync)
  const packed=typeof data!=='string'&&isOrbitFrame(data)
  const d=typeof data==='string'?JSON.parse(data):packed?unpackOrbit(data,c.snap):unpackMotion(data,c.snap)
- if(d.id){c.resumed=d.resumed;c.awake=d.awake;c.saved=d.saved;c.id=d.id;c.rocks=d.rocks;c.motionHz=d.motionHz;c.controls=d.controls}
+ if(d.id){c.resumed=d.resumed;c.awake=d.awake;c.saved=d.saved;c.id=d.id;c.rocks=d.rocks;c.motionHz=d.motionHz;c.orbitHz=d.orbitHz;c.binaryPilot=d.pilotPose===1;c.controls=d.controls}
  if(d.orbitMotion!==undefined){
  if(packed&&new DataView(data).getUint16(0,true)===0x6003)c.flightPatches=(c.flightPatches||0)+1
  assert.ok(fastOrbit&&c.snap?.fleet,'fast poses require a subscribed pilot and an initial fleet')
@@ -62,7 +76,7 @@ async function connect(legacy=!!process.env.RIDGE_LEGACY,fastOrbit=false,cookie,
  if(c.measuring){
  const now=performance.now()
  if(c.time)c.gaps.push(now-c.time)
- c.time=now;c.frames++;c.bytes+=Buffer.byteLength(data);c.fastCount++
+ c.time=now;c.frames++;c.bytes+=wireBytes;c.fastCount++
  const remote=d.ships.find(row=>row[0]===c.follow)
  if(remote?.[4]===1){
  c.firstPose??=remote
@@ -110,7 +124,7 @@ async function connect(legacy=!!process.env.RIDGE_LEGACY,fastOrbit=false,cookie,
 
  if(c.time)c.gaps.push(now-c.time)
  if(d.people&&d.crew===c.snap?.crew)c.deltas++
- c.time=now;c.snap=d;c.frames++;c.bytes+=Buffer.byteLength(data)
+ c.time=now;c.snap=d;c.frames++;c.bytes+=wireBytes
  }}
  await until(()=>c.id||ws.readyState===3,'hello')
  assert.ok(c.id,'server closed before greeting')
@@ -910,17 +924,38 @@ try{
  assert.ok(!foe(scout))
  console.log('PASS shared patrol lock, two-pilot damage, defeat and save recovery')
  await stop()}
- if(parentPort){
+ if(serveClass){
+ await flightWorld()
+ assert.match(origin,/^http:\/\/192\.168\./,'no classroom network')
+ console.log('RIDGE_CLASS_WORLD='+origin)
+ const done=AbortSignal.timeout(180000)
+ const [reason]=await Promise.race([once(host,'message',{signal:done}).catch(()=>['expired']),once(host,'exit').then(()=>['unexpected exit'])])
+ console.log('Class world',reason)
+ assert.notEqual(reason,'unexpected exit')
+ }else if(parentPort){
  origin=workerData.origin
+ const finish=new Promise(done=>parentPort.on('message',message=>{
+ if(message.finish)done()
+ }))
+ try{
  const result=await crowd(workerData.count,workerData.offset)
- parentPort.postMessage(result)
- await once(parentPort,'message')
+ if(result)parentPort.postMessage(result)
+ await finish
+ }finally{parentPort.close()}
  }else{
- if(formation||mixed)await flightWorld();else await start()
+ if(classAddress){
+ const url=new URL(classAddress)
+ assert.ok(/^192\.168\.\d+\.\d+$/.test(url.hostname)&&url.protocol==='http:'&&url.origin===classAddress&&Number(url.port)>1024,'expected a temporary classroom address')
+ const response=await fetch(classAddress,{redirect:'error',signal:AbortSignal.timeout(8000)})
+ await response.body?.cancel()
+ assert.ok(response.ok&&response.headers.get('ridge-class-probe')==='disposable','refusing to join a live campaign')
+ origin=classAddress
+ }else if(formation||mixed)await flightWorld();else await start()
  // Only pin the disposable host and this driver. Apply to all existing
  // threads before creating client workers, which inherit the driver mask.
  const serverCPUs=process.env.RIDGE_HOST_CPUS,clientCPUs=process.env.RIDGE_CLIENT_CPUS
  if(serverCPUs||clientCPUs){
+ assert.ok(host,'use affinity only with a local server')
  assert.equal(process.platform,'linux','CPU isolation requires Linux taskset')
  const parse=list=>{
  assert.match(list??'',/^\d+(,\d+)*$/,'supply both CPU lists as comma-separated CPU numbers')
@@ -969,7 +1004,13 @@ try{
  console.log('PASS',count,'simultaneous island and orbital clients sharing',new Set(teams.values()).size,'crew stores')
  }else report(samples,count)
  }finally{
- await Promise.all(workers.map(w=>w.terminate()))
+ await Promise.all(workers.map(async w=>{
+ if(w.threadId===-1)return
+ const ended=new Promise(resolve=>w.once('exit',resolve))
+ w.postMessage({finish:true})
+ const deadline=setTimeout(()=>w.terminate(),20000)
+ try{await ended}finally{clearTimeout(deadline)}
+ }))
  }
  }
  }
@@ -990,7 +1031,8 @@ async function crowd(count,offset){
  let startTime,teams=new Map(clients.map(c=>[c.id,c.team%8])),pilots=formation?[...teams.keys()]:[]
  if(parentPort){
  parentPort.postMessage({teams:[...teams],pilots})
- const [sync]=await once(parentPort,'message')
+ const [sync]=await beginGroup
+ if(sync.finish)return
  teams=sync.teams;pilots=sync.pilots
  startTime=sync.begin;await pause(Math.max(0,startTime-performance.now()))
  }
@@ -1007,7 +1049,7 @@ async function crowd(count,offset){
  }
  const begin=startTime??performance.now(),iterations=Number(process.env.RIDGE_STEPS||30)
  assert.ok(Number.isInteger(iterations)&&iterations>=30)
- const rate=Number(process.env.RIDGE_INPUT_HZ||10)
+ const rate=Number(process.env.RIDGE_INPUT_HZ||(classAddress?clients[0].motionHz:10))
  assert.ok(Number.isInteger(rate)&&rate>=10&&rate<=60)
  const finish=begin+iterations*100
  let deadline=begin,commands=0
@@ -1015,7 +1057,12 @@ async function crowd(count,offset){
  const seconds=(performance.now()-begin)/1000
  commands++
  for(let c of clients){
- if(formation){c.send('pose',flightPose(c.team,seconds));continue}
+ if(formation){
+ const pose=flightPose(c.team,seconds)
+ if(c.binaryPilot&&!process.env.RIDGE_JSON_INPUT)c.ws.send(packPilotPose(pose))
+ else c.send('pose',pose)
+ continue
+ }
  const yaw=seconds*.5+(process.env.RIDGE_SPREAD?c.id%30*.14:0)
  if(c.controls&&!process.env.RIDGE_LEGACY&&!process.env.RIDGE_JSON_INPUT)c.ws.send(packControls('w',yaw))
  else c.send('move',{keys:'w',yaw})
@@ -1027,6 +1074,7 @@ async function crowd(count,offset){
  const elapsed=(performance.now()-begin)/1000
  const gaps=clients.flatMap(c=>c.gaps).sort((a,b)=>a-b)
  const slowest=Math.min(...clients.map(c=>c.frames))
+ if(classAddress)console.log('LAN group',offset,formation?'flight':'shore','min Hz',(slowest/elapsed).toFixed(1),'min sector Hz',formation?(Math.min(...clients.map(c=>c.flightPatches))/elapsed).toFixed(1):'-','p99 ms',Math.round(gaps[Math.floor(gaps.length*.99)]),'max queued input',Math.max(...clients.map(c=>c.ws.bufferedAmount)))
  if(formation){
  for(const c of clients){
  assert.ok(c.snap.fleet.length===pilots.length&&c.designs?.has(c.follow),'complete formation and remote hull')
@@ -1054,7 +1102,7 @@ async function crowd(count,offset){
  }
  assert.ok(slowest/elapsed>=10&&clients.every(c=>c.ws.readyState===1),'sustained at least ten updates/s per client')
  const simulated=formation?null:Math.min(...clients.map(c=>c.snap.t-c.startTime))
- return {formation,elapsed,commands,rate,slowest,gaps,simulated,worldGaps:formation?[]:clients.flatMap(c=>c.worldGaps),frames:clients.reduce((n,c)=>n+c.frames,0),target:formation?60:clients[0].motionHz,bytes:clients.reduce((n,c)=>n+c.bytes,0)}
+ return {formation,elapsed,commands,rate,slowest,gaps,simulated,worldGaps:formation?[]:clients.flatMap(c=>c.worldGaps),frames:clients.reduce((n,c)=>n+c.frames,0),target:formation?clients[0].orbitHz:clients[0].motionHz,bytes:clients.reduce((n,c)=>n+c.bytes,0)}
 }
 function flightPose(index,seconds){
  const angle=seconds*.6,s=Math.sin(angle),c=Math.cos(angle)
@@ -1064,7 +1112,7 @@ function flightPose(index,seconds){
 }
 function report(results,count,orbital=formation){
  const {rate,target}=results[0]
- if(orbital)assert.ok(results.every(r=>r.formation&&r.target===60),'all load workers must be in orbit')
+ if(orbital)assert.ok(results.every(r=>r.formation&&r.target===target&&[30,60].includes(target)),'all load workers must be in orbit')
  const sent=Math.min(...results.map(r=>r.commands/r.elapsed))
  const elapsed=Math.max(...results.map(r=>r.elapsed)),slowest=Math.min(...results.map(r=>r.slowest))
  const hz=Math.min(...results.map(r=>r.slowest/r.elapsed))
@@ -1080,5 +1128,5 @@ function report(results,count,orbital=formation){
  if(!orbital)console.log('Minimum world seconds received per real second',Math.min(...results.map(r=>r.simulated/r.elapsed)).toFixed(3))
  if(sent<rate*.8)console.log('Underdriven test, observed minimum updates/s',hz.toFixed(1),'p99 gap',Math.round(gaps[Math.floor(gaps.length*.99)]),'ms')
  assert.ok(sent>=rate*.8,'load driver fell below 80% of requested command rate')
- console.log('PASS',count,'loopback sockets,',elapsed.toFixed(2),'s, minimum snapshots',slowest,'minimum updates/s',hz.toFixed(1),'target',target,'p95 gap',Math.round(gaps[Math.floor(gaps.length*.95)]),'ms, p99',Math.round(gaps[Math.floor(gaps.length*.99)]),'ms, total snapshot KiB/s',Math.round(bandwidth/1024))
+ console.log('PASS',count,classAddress?'classroom LAN sockets,':'loopback sockets,',elapsed.toFixed(2),'s, minimum snapshots',slowest,'minimum updates/s',hz.toFixed(1),'target',target,'p95 gap',Math.round(gaps[Math.floor(gaps.length*.95)]),'ms, p99',Math.round(gaps[Math.floor(gaps.length*.99)]),'ms, total snapshot KiB/s',Math.round(bandwidth/1024))
 }

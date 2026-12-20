@@ -1,7 +1,21 @@
 import assert from 'node:assert/strict'
-import {flightBase,flightDelta,packFleet,isOrbitFrame,packOrbit,unpackOrbit,readControls,packControls,controlStream,withDistant,motionPatch,packMotion,unpackMotion} from '../rules/snapshot.mjs'
+import {packPilotPose,readPilotPose,flightBase,flightDelta,packFleet,isOrbitFrame,packOrbit,unpackOrbit,readControls,packControls,controlStream,withDistant,motionPatch,packMotion,unpackMotion} from '../rules/snapshot.mjs'
 import {WSConn,textFrame,binaryFrame,relayWrites} from '../ws.mjs'
 import {EventEmitter} from 'node:events'
+{
+ const pose={op:'pose',x:-6543.2345,y:.25,z:31,face:-1.234,pilot:true,docked:true,q:[0,0,0,1],velocity:[-2,120,0]}
+ const bytes=packPilotPose(pose)
+ assert.equal(bytes.length,45)
+ const offset=Buffer.concat([Buffer.of(1,2),bytes]).subarray(2)
+ const decoded=readPilotPose(offset)
+ assert.ok(Math.abs(decoded.x-pose.x)<.001)
+ assert.deepEqual(decoded,{...pose,x:Math.fround(pose.x),face:Math.fround(pose.face)})
+ const eva=packPilotPose({...pose,pilot:false,docked:false})
+ assert.equal(eva.length,17)
+ assert.ok(!readPilotPose(eva).pilot&&!readPilotPose(eva).docked)
+ for(const invalid of [bytes.subarray(1),packPilotPose({...pose,q:[0,0,0,0]}),packPilotPose({...pose,x:Infinity}),packPilotPose({...pose,velocity:[NaN,0,0]})])assert.equal(readPilotPose(invalid),undefined)
+ console.log('PASS binary flight and EVA controls, docking, sliced frames and invalid telemetry')
+}
 {
  const writes=[]
  const wire=Object.assign(new EventEmitter(),{setNoDelay(){},write(bytes){writes.push(bytes)}})

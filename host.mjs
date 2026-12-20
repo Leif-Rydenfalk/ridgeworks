@@ -2,7 +2,7 @@
 import {list,moveKit,runPlant,govern,equip,prepare,use,privateState} from './rules/index.mjs'
 import {programLine} from './rules/production.mjs'
 import {stages,fabricate,steelCost,projectPlan,chipPlan,yardSupply,setChipTarget} from './rules/chips.mjs'
-import {packFleet,packOrbit,flightBase,flightDelta,readControls,cruiseLimit,packMotion,motionPatch,withDistant} from './rules/snapshot.mjs'
+import {packFleet,packOrbit,flightBase,flightDelta,readPilotPose,readControls,cruiseLimit,packMotion,motionPatch,withDistant} from './rules/snapshot.mjs'
 import {makePatrols,advancePatrols,patrolHit,reroute,contacts,freshYard,describe,commission,scheduleShips,startQueued,yardNeeds,advanceYards,aimTarget} from './rules/orbital.mjs'
 import {tradeOrder,tradeView} from './rules/trade.mjs'
 import {voyagePorts,deckStatus,handleDeck,flow,sailing,order,labor,installCrane,supplyProject,stopProject,charter,freight,helm,berth,shipment,restock} from './rules/maritime.mjs'
@@ -16,6 +16,7 @@ import {checkpointSource,manifest,stow,settleCargo,minerals} from './rules/surfa
 import {randomBytes} from 'node:crypto'
 import {readFileSync,writeFileSync,renameSync,existsSync} from 'node:fs'
 import {listenWorld,binaryFrame,textFrame} from './ws.mjs'
+import {deflateRawSync} from 'node:zlib'
 import {networkInterfaces} from 'node:os'
 function beachHeight(a,x,z){
  let dx=x-a.x,dz=z-a.z,r=Math.sqrt(dx*dx+dz*dz),q=Math.atan2(dz,dx),u=r/a.radius
@@ -949,7 +950,8 @@ function orbitCommand(p,m){
  if(damagePilot(q)){p.work+=30;tell(p,'Rival ship disabled')}
  }
 }
-const tickHz=personal?240:120, motionHz=personal?120:60
+const classroom=!personal&&process.env.RIDGE_CLASSROOM==='1'
+const tickHz=personal?240:120, motionHz=personal?120:classroom?30:60,orbitHz=classroom?30:60
 let counter=0,seatsChanged=false
 // Reuse each socket's delivered sector baseline. New arrivals get a full row at the next world update.
 // Worker and vessel motion share the player clock between settlement updates.
@@ -976,6 +978,15 @@ function actorSample(region){
 // Full orbital state owns membership, construction and cargo. Between those
 // updates share only nearby poses, aiming and beams within a flight sector.
 let orbitBase
+// Deflate once per shared sector or crew. Never reuse a dictionary between
+// messages. Small frames keep their original tags.
+function orbitFrame(bytes){
+ if(bytes.length>=192){
+ const data=deflateRawSync(bytes,{level:2})
+ if(data.length+2<bytes.length)return binaryFrame(Buffer.concat([Buffer.of(4,96),data]))
+ }
+ return binaryFrame(bytes)
+}
 function orbitMotion(){
  const groups=new Map()
  for(const [id,sock] of peers){
@@ -984,8 +995,8 @@ function orbitMotion(){
  const x=Math.round(p.x/240)*240,y=Math.round(p.y/240)*240,z=Math.round(p.z/240)*240
  const key=x+','+y+','+z
  let sector=groups.get(key)
- if(!sector){sector={x,y,z,sockets:[],compact:[],delta:[],ships:[],guards:[]};groups.set(key,sector)}
- if(p.deltaOrbit&&orbitBase&&p.fleetTime===orbitBase.t)sector.delta.push(sock)
+ if(!sector){sector={x,y,z,sockets:[],compact:[],delta:[],compressed:[],ships:[],guards:[]};groups.set(key,sector)}
+ if(p.deltaOrbit&&orbitBase&&p.fleetTime===orbitBase.t)(p.compressFleet?sector.compressed:sector.delta).push(sock)
  else if(p.compactOrbit)sector.compact.push(sock)
  else sector.sockets.push(sock)
  }
@@ -1005,14 +1016,20 @@ function orbitMotion(){
  for(const yard of yards)for(const q of yard.ships)emit(q,'ships',haulerRow)
  const patrolRow=q=>[q.hp,q.lock?.id||0,q.beam?[q.beam.x,q.beam.y,q.beam.z]:null]
  for(const q of patrols)if(q.center&&q.hp>0)emit(q,'guards',patrolRow)
- for(const {sockets,compact,delta,ships,guards} of groups.values()){
+ for(const {sockets,compact,delta,compressed,ships,guards} of groups.values()){
  if(ships.length<=1&&!guards.length)continue
- if(delta.length){
+ if(delta.length||compressed.length){
  const patch=flightDelta(t,ships,guards,orbitBase)
  if(patch){
+ if(delta.length){
  const bytes=binaryFrame(patch)
  for(const sock of delta)sock.sendFrame(bytes)
- }else compact.push(...delta)
+ }
+ if(compressed.length){
+ const bytes=orbitFrame(patch)
+ for(const sock of compressed)sock.sendFrame(bytes)
+ }
+ }else compact.push(...delta,...compressed)
  }
  if(compact.length){
  const bytes=binaryFrame(packOrbit(t,ships,guards))
@@ -1213,8 +1230,8 @@ function broadcast(){
  }
  const packet=packets.get(key)
  if(p.space){
- const format=p.compactOrbit?'compact':'text'
- packet[format]??=p.compactOrbit?binaryFrame(packFleet(packet.state)):textFrame(serialize(packet.state))
+ const format=p.compressFleet?'compressed':p.compactOrbit?'compact':'text'
+ packet[format]??=p.compactOrbit?(p.compressFleet?orbitFrame:binaryFrame)(packFleet(packet.state)):textFrame(serialize(packet.state))
  if(sock.sendFrame(packet[format])){p.orbitReady=true;p.fleetTime=t}
  }
  else{
@@ -1804,18 +1821,25 @@ function connect(sock,url,profile){
  if(players.size>=512){sock.close(1008);return}
  const p=resume(profile)
  const options=new URL(url,'http://x').searchParams
- p.sparse=options.get('patch')==='4';p.roster=p.sparse||options.get('patch')==='3';p.short=p.roster||options.get('patch')==='2';p.patches=options.has('patch');p.fastOrbit=options.has('orbit');p.deltaOrbit=options.get('orbit')==='3';p.compactOrbit=p.deltaOrbit||options.get('orbit')==='2';peers.set(p.id,sock)
- sock.send(JSON.stringify({id:p.id,resumed:!!p.resumed,awake:p.awake,saved:!!p.profile,yaw:p.face,islands,resources,tech,recipes,rocks,personal,motionHz,orbitHz:60,controls:1,reach,prereq,stages,actions:list}))
+ p.sparse=options.get('patch')==='4';p.roster=p.sparse||options.get('patch')==='3';p.short=p.roster||options.get('patch')==='2';p.patches=options.has('patch');p.fastOrbit=options.has('orbit');p.compressFleet=options.get('orbit')==='4';p.deltaOrbit=p.compressFleet||options.get('orbit')==='3';p.compactOrbit=p.deltaOrbit||options.get('orbit')==='2';peers.set(p.id,sock)
+ sock.send(JSON.stringify({id:p.id,resumed:!!p.resumed,awake:p.awake,saved:!!p.profile,yaw:p.face,islands,resources,tech,recipes,rocks,personal,motionHz,orbitHz,pilotPose:1,controls:1,reach,prereq,stages,actions:list}))
  let n=0
  sock.on('message',(data,binary)=>{
  if(!sock.open||players.get(p.id)!==p||(!threaded&&++n>96))return
  if(binary){
- if(!p.space){const m=readControls(data);if(m)act(p,m)}
+ if(p.space){const pose=readPilotPose(data);if(pose)orbitCommand(p,pose)}
+ else{const m=readControls(data);if(m)act(p,m)}
  return
  }
  try{let m=JSON.parse(data);if(m.op==='flight'||p.space){if(!p.space)remember(p);orbitCommand(p,m)}else if(m.op==='orbit'&&p.mode===4&&crews[p.crew].tech>=5){sock.send('{"launch":true}')}else act(p,m)}catch{}
  })
- sock.on('close',()=>{leave(p);if(!players.size)checkpoint()})
+ sock.on('close',()=>{
+ leave(p)
+ if(!players.size){
+ checkpoint()
+ if(process.env.RIDGE_CLASS_PROBE==='disposable'&&process.connected)process.send('empty',()=>{})
+ }
+ })
  // The socket worker applies the input limit before forwarding messages.
  if(!threaded){
  const timer=setInterval(()=>{n=0},1000)
@@ -1835,7 +1859,7 @@ function pulse(){
  for(let i=0;i<tickHz/10&&now>=deadline;i++){
  step(1/tickHz);if(timings)timings.steps++;deadline+=period;counter++
  full ||= counter%(tickHz/10)===0
- orbitDue ||= counter%(tickHz/60)===0
+ orbitDue ||= counter%(tickHz/orbitHz)===0
  move ||= counter%(tickHz/motionHz)===0
  saveDue ||= counter%(tickHz*10)===0
  }
@@ -1856,9 +1880,15 @@ function pulse(){
  else setTimeout(pulse,Math.ceil(wait))
 }
 pulse()
-process.on('SIGTERM',()=>{
+function shutDown(){
  if(timings)console.log('Server ms',JSON.stringify({...timings,elapsed:performance.now()-profileStart,cpu:process.cpuUsage()}))
- checkpoint();process.exit(0)})
+ checkpoint();process.exit(0)
+}
+process.on('SIGTERM',shutDown)
+if(process.env.RIDGE_CLASS_PROBE==='disposable'&&process.send){
+ process.once('disconnect',shutDown)
+ setTimeout(shutDown,181000).unref()
+}
 listenWorld({host,port,personal,cookieName,days30,threaded},port=>{
  process.send?.({port,host});console.log('Ridgeworks on http://'+host+':'+port+'/')
 },connect,()=>{if(players.size)checkpoint()})

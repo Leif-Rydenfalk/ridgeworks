@@ -145,6 +145,7 @@ function serve({host,port,personal,cookieName,days30},ready,connect){
  if(token&&/^[a-f0-9]{64}$/.test(token))return createHash('sha256').update(token).digest('hex')
  }
  const server=http.createServer((req,res)=>{
+ if(process.env.RIDGE_CLASS_PROBE==='disposable'&&!personal)res.setHeader('Ridge-Class-Probe','disposable')
  const invitation=!personal&&/^\/\?crew=[0-7]$/.test(req.url)
  if(req.method!=='GET'||(req.url!=='/'&&!invitation)){res.writeHead(404);res.end();return}
  if(!personal&&!profileKey(req)){
@@ -206,6 +207,7 @@ function serveSockets(options){
  if(now-start>=1000){count=0;start=now}
  if(++count>96)return
  if(!binary)enqueue(id,data)
+ else if(data.length===17||data.length===45)enqueue(id,Uint8Array.from(data))
  else if(data.length===4)enqueue(id,data[0]|data[1]<<8|data[2]<<16|data[3]<<24)
  })
  sock.on('close',()=>{live.delete(id);enqueue(id,null)})
@@ -254,7 +256,8 @@ export function listenWorld(options,ready,connect,onFailure){
  for(let i=0;i<events.length;i+=2){
  const id=events[i],value=events[i+1],sock=live.get(id)
  if(value===null){sock?.close();continue}
- if(typeof value==='object'){
+ if(value instanceof Uint8Array)sock?.emit('message',value,true)
+ else if(typeof value==='object'){
  const channel=new Channel(id)
  live.set(id,channel)
  connect(channel,value.url,value.profile)

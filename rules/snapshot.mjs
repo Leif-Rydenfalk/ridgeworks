@@ -19,6 +19,30 @@ export function readControls(bytes){
  if(Math.abs(turn)>31416)return
  return {op:'move',keys:combinations[bytes[0]|bytes[1]<<8],yaw:turn/5000}
 }
+// World coordinates remain within 7 km. Float32 rounding there is below
+// a millimetre, finer than the centimetre fleet snapshots.
+export function packPilotPose(m){
+ const values=[m.x,m.y,m.z,m.face]
+ if(m.pilot)values.push(...m.velocity,...m.q)
+ const bytes=new Uint8Array(1+4*values.length)
+ bytes[0]=Number(!!m.pilot)+2*Number(!!m.docked)
+ const view=new DataView(bytes.buffer)
+ values.forEach((v,i)=>view.setFloat32(1+4*i,v,true))
+ return bytes
+}
+export function readPilotPose(bytes){
+ if(bytes[0]>3||bytes.length!==(bytes[0]&1?45:17))return
+ const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength)
+ const f=i=>view.getFloat32(1+i*4,true)
+ for(let i=0;i<(bytes.length-1)/4;i++)if(!Number.isFinite(f(i)))return
+ const m={op:'pose',pilot:!!(bytes[0]&1),docked:!!(bytes[0]&2),x:f(0),y:f(1),z:f(2),face:f(3)}
+ if(m.pilot){
+ m.velocity=[f(4),f(5),f(6)]
+ m.q=[f(7),f(8),f(9),f(10)]
+ if(Math.abs(Math.hypot(...m.q)-1)>=.01)return
+ }
+ return m
+}
 export function controlStream(){
  let previous,renew=0
  return (keys,yaw,now,force=false)=>{
@@ -34,6 +58,11 @@ const stride=26, writer=new TextEncoder(),reader=new TextDecoder()
 // Orbit uses centimetres and a signed quaternion. Non-pilot rows keep
 // their variable-length construction, targeting and beam fields in the tail.
 const orbitTag=0x6001,fleetTag=0x6002,deltaTag=0x6003,orbitStride=28
+export function expandFleet(buffer,inflate){
+ if(buffer.byteLength<2||new DataView(buffer).getUint16(0,true)!==0x6004)return buffer
+ const data=inflate(new Uint8Array(buffer,2))
+ return data.byteOffset===0&&data.byteLength===data.buffer.byteLength?data.buffer:data.buffer.slice(data.byteOffset,data.byteOffset+data.byteLength)
+}
 export function isOrbitFrame(buffer){
  const tag=buffer.byteLength>=12&&new DataView(buffer).getUint16(0,true)
  return tag===orbitTag||tag===fleetTag||tag===deltaTag

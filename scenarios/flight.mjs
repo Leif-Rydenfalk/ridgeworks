@@ -1,7 +1,16 @@
 // Test the actual game tick, physics, ship rendering graph and key bindings with no display.
 import assert from 'node:assert/strict'
 import {C,T,mergeGeometries,base,section,built,read} from './engine.mjs'
-import {cruiseLimit} from '../rules/snapshot.mjs'
+import {cruiseLimit,packPilotPose,readPilotPose,packFleet,expandFleet,unpackOrbit,isOrbitFrame} from '../rules/snapshot.mjs'
+import {inflateSync as inflateFleet} from 'three/examples/jsm/libs/fflate.module.js'
+import {deflateRawSync} from 'node:zlib'
+{
+ const f=packFleet({t:3,fleet:[[1,0,2,4,6,0,90,[0,0,0,1],3]],remaining:[1,2]})
+ const zipped=Uint8Array.of(4,96,...deflateRawSync(f))
+ assert.deepEqual(unpackOrbit(expandFleet(zipped.buffer,inflateFleet)),unpackOrbit(f.buffer))
+ assert.equal(expandFleet(f.buffer,inflateFleet),f.buffer)
+ console.log('PASS browser fleet decompression and uncompressed fallback')
+}
 import {systemLayout,surfaceSites,minerals} from '../rules/surface.mjs'
 import {cranePlan,combinePlan,tipperPlan,roverSpec,switchPlan,evaluateGate,trailPlan} from '../rules/rover.mjs'
 import {describe} from '../rules/orbital.mjs'
@@ -117,6 +126,12 @@ const scenario=`
  let packet=data=>socket.onmessage({data:JSON.stringify(data)})
  let hello={id:8,orbitHz:60,rocks:[{x:300,y:50,z:0,r:12}]}
  let fleetPacket={t:240,crystal:15,remaining:[22],yard:{count:0},fleet:[[8,0,0,2,0,0,100]]}
+ packet({...hello,pilotPose:1,orbitHz:30})
+ const outgoing=[]
+ socket.send=value=>outgoing.push(value)
+ spaceSend({op:'pose',x:2,y:3,z:4,face:0,docked:true,pilot:false})
+ assert.ok(readPilotPose(outgoing.pop()).docked)
+ assert.equal(orbitHz,30)
  packet(hello);packet(fleetPacket)
  {
  const oldEye=eye.clone(),oldVelocity=vel.clone(),wasFlying=piloting
@@ -413,4 +428,4 @@ const scenario=`
 `
 const code=source.replace(' requestAnimationFrame(render)\n}',scenario+'\n}')
 assert.notEqual(code,source)
-new Function('cranePlan','combinePlan','tipperPlan','roverSpec','switchPlan','evaluateGate','trailPlan','T','C','mergeGeometries','assert','describe','cruiseLimit','systemLayout','surfaceSites','minerals',harness+shared+code+'\nsandbox()')(cranePlan,combinePlan,tipperPlan,roverSpec,switchPlan,evaluateGate,trailPlan,T,C,mergeGeometries,assert,describe,cruiseLimit,systemLayout,surfaceSites,minerals)
+new Function('packPilotPose','readPilotPose','cranePlan','combinePlan','tipperPlan','roverSpec','switchPlan','evaluateGate','trailPlan','T','C','mergeGeometries','assert','describe','cruiseLimit','systemLayout','surfaceSites','minerals',harness+shared+code+'\nsandbox()')(packPilotPose,readPilotPose,cranePlan,combinePlan,tipperPlan,roverSpec,switchPlan,evaluateGate,trailPlan,T,C,mergeGeometries,assert,describe,cruiseLimit,systemLayout,surfaceSites,minerals)

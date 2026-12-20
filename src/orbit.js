@@ -1,6 +1,6 @@
 function sandbox(){
 let orbitalWS=null,spaceID=0,orbitActive=false,spaceOre=0,lastMsg=0,remoteShips=new Map(),oreBodies=[]
-let orbitHz=30,nextPose=0
+let orbitHz=30,nextPose=0,binaryPilot=false
 const designs=new Map()
 let confirmedHull=0,publication=0,published=null,sharedYard=null,freightNode=0,clockTarget=null,myCrew=0
 let shield=100
@@ -69,7 +69,7 @@ function glidePeers(dt,center){
  m.visible=m.position.distanceToSquared(center)>2.25
  }}
 function spaceSend(data){
- if(orbitalWS?.readyState===1)orbitalWS.send(JSON.stringify(data))
+ if(orbitalWS?.readyState===1)orbitalWS.send(binaryPilot&&data.op==='pose'?packPilotPose(data):JSON.stringify(data))
  else if(['prospect','replace','batchShips','commission','mine','surface','drill','reroute'].includes(data.op)&&scenario==='launch')toast('Waiting for the orbital link')}
 function correctPosition(at){
  let target=vec(...at)
@@ -86,12 +86,13 @@ function correctPosition(at){
 }
 function connectedSpace(){
  if(!location.host)return
- orbitalWS=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/mp?orbit=3')
+ orbitalWS=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/mp?orbit=4')
  let baseline
  orbitalWS.binaryType='arraybuffer'
  orbitalWS.onmessage=e=>{
- if(typeof e.data!=='string'&&!isOrbitFrame(e.data))return
- let d=typeof e.data==='string'?JSON.parse(e.data):unpackOrbit(e.data,baseline)
+ const payload=typeof e.data==='string'?e.data:expandFleet(e.data,inflateFleet)
+ if(typeof payload!=='string'&&!isOrbitFrame(payload))return
+ let d=typeof payload==='string'?JSON.parse(payload):unpackOrbit(payload,baseline)
  if(d.fleet)baseline=d
  if(Number.isInteger(d.payload)){capacity=d.capacity
  contents=(d.manifest||[0,0,0,0,d.payload]).map((n,i)=>n?n+' '+minerals[i]:'').filter(Boolean).join(' · ')
@@ -107,7 +108,7 @@ function connectedSpace(){
  if(d.patrolHit){if(d.disabled){score++;toast('Patrol disabled · +2 iron')}else toast('Patrol · '+d.remainingHP+' shield');return}
  if(d.down){stop();toast('Rescued at Juniper · cargo returned to deposits');return}
  if(d.id){
- orbitHz=d.orbitHz===60?60:30;nextPose=0
+ orbitHz=d.orbitHz===60?60:30;binaryPilot=d.pilotPose===1;nextPose=0
  spaceID=d.id
  if(!d.resumed){
  let crew=history.state?.ridgeCrew
