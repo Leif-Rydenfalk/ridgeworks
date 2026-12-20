@@ -3,7 +3,7 @@ import {dispatchOutpost} from './rules/production.mjs'
 import {list,moveKit,runPlant,govern,equip,prepare,use,privateState} from './rules/index.mjs'
 import {programLine} from './rules/production.mjs'
 import {stages,fabricate,steelCost,projectPlan,chipPlan,yardSupply,setChipTarget} from './rules/chips.mjs'
-import {packFleet,packOrbit,flightBase,flightDelta,readPilotPose,readControls,cruiseLimit,packMotion,motionPatch,withDistant} from './rules/snapshot.mjs'
+import {fleetPatch,packFleet,packOrbit,flightBase,flightDelta,readPilotPose,readControls,cruiseLimit,packMotion,motionPatch,withDistant} from './rules/snapshot.mjs'
 import {makePatrols,advancePatrols,patrolHit,reroute,contacts,freshYard,describe,commission,scheduleShips,startQueued,yardNeeds,advanceYards,aimTarget} from './rules/orbital.mjs'
 import {tradeOrder,tradeView} from './rules/trade.mjs'
 import {voyagePorts,deckStatus,handleDeck,flow,sailing,order,labor,installCrane,supplyProject,stopProject,charter,freight,helm,berth,shipment,restock} from './rules/maritime.mjs'
@@ -993,6 +993,7 @@ function actorSample(region){
 // Full orbital state owns membership, construction and cargo. Between those
 // updates share only nearby poses, aiming and beams within a flight sector.
 let orbitBase
+const crewFrames=new Map()
 // Deflate once per shared sector or crew. Never reuse a dictionary between
 // messages. Small frames keep their original tags.
 function shoreFrame(bytes){return bytes.length>=768?orbitFrame(bytes):binaryFrame(bytes)}
@@ -1254,8 +1255,25 @@ function broadcast(){
  const packet=packets.get(key)
  if(p.space){
  const format=p.compressFleet?'compressed':p.compactOrbit?'compact':'text'
- packet[format]??=p.compactOrbit?(p.compressFleet?orbitFrame:binaryFrame)(packFleet(packet.state)):textFrame(serialize(packet.state))
- if(p.compactOrbit?snapshot(sock,packet[format]):sock.sendFrame(packet[format])){p.orbitReady=true;p.fleetTime=t}
+ if(p.compactOrbit)packet.raw??=packFleet(packet.state)
+ packet[format]??=p.compactOrbit?(p.compressFleet?orbitFrame:binaryFrame)(packet.raw):textFrame(serialize(packet.state))
+ let bytes=packet[format]
+ if(p.fleetDiff){
+ // Only patch against this crew's previous broadcast, and only if this
+ // connection received it. A skipped send or crew change gets a full frame.
+ if(!packet.version){
+ packet.previous=crewFrames.get(c.id)
+ packet.version=Symbol()
+ crewFrames.set(c.id,{version:packet.version,raw:packet.raw})
+ }
+ if(packet.previous&&sock.fleetVersion===packet.previous.version){
+ packet.patch??=orbitFrame(fleetPatch(packet.raw,packet.previous.raw))
+ if(packet.patch.length<bytes.length)bytes=packet.patch
+ }
+ }
+ if(p.compactOrbit?snapshot(sock,bytes):sock.sendFrame(bytes)){
+ p.orbitReady=true;p.fleetTime=t;sock.fleetVersion=packet.version
+ }
  }
  else{
  // Legacy names belong to the exact delivered baseline, including
@@ -1846,7 +1864,7 @@ function connect(sock,url,profile){
  if(players.size>=512){sock.close(1008);return}
  const p=resume(profile)
  const options=new URL(url,'http://x').searchParams
- p.sparse=options.get('patch')==='4';p.roster=p.sparse||options.get('patch')==='3';p.short=p.roster||options.get('patch')==='2';p.patches=options.has('patch');p.fastOrbit=options.has('orbit');p.compressFleet=options.get('orbit')==='4';p.deltaOrbit=p.compressFleet||options.get('orbit')==='3';p.compactOrbit=p.deltaOrbit||options.get('orbit')==='2';peers.set(p.id,sock)
+ p.sparse=options.get('patch')==='4';p.roster=p.sparse||options.get('patch')==='3';p.short=p.roster||options.get('patch')==='2';p.patches=options.has('patch');p.fastOrbit=options.has('orbit');p.compressFleet=options.get('orbit')==='4';p.fleetDiff=p.compressFleet&&options.get('fleet')==='2';p.deltaOrbit=p.compressFleet||options.get('orbit')==='3';p.compactOrbit=p.deltaOrbit||options.get('orbit')==='2';peers.set(p.id,sock)
  if(!personal&&options.get('flow')==='1'&&(p.sparse||p.compressFleet))sock.flow={acked:0,pending:0}
  trackBelt()
  sock.send(JSON.stringify({flowControl:!!sock.flow,id:p.id,resumed:!!p.resumed,awake:p.awake,saved:!!p.profile,yaw:p.face,islands,resources,tech,recipes,rocks,personal,motionHz,orbitHz,pilotPose:1,jetPose:1,controls:1,reach,prereq,stages,actions:list}))

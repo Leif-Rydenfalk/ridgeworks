@@ -90,7 +90,7 @@ function correctPosition(at){
 }
 function connectedSpace(){
  if(!location.host)return
- orbitalWS=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/mp?orbit=4&flow=1')
+ orbitalWS=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/mp?orbit=4&flow=1&fleet=2')
  let baseline,receipt
  orbitalWS.binaryType='arraybuffer'
  orbitalWS.onmessage=e=>{

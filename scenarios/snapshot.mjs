@@ -1,7 +1,31 @@
 import assert from 'node:assert/strict'
-import {snapshotReceipt,packPilotPose,readPilotPose,flightBase,flightDelta,packFleet,isOrbitFrame,packOrbit,unpackOrbit,readControls,packControls,controlStream,withDistant,motionPatch,packMotion,unpackMotion} from '../rules/snapshot.mjs'
+import {deflateRawSync} from 'node:zlib'
+import {fleetPatch,snapshotReceipt,packPilotPose,readPilotPose,flightBase,flightDelta,packFleet,isOrbitFrame,packOrbit,unpackOrbit,readControls,packControls,controlStream,withDistant,motionPatch,packMotion,unpackMotion} from '../rules/snapshot.mjs'
 import {WSConn,textFrame,binaryFrame,relayWrites} from '../ws.mjs'
 import {EventEmitter} from 'node:events'
+{
+ const fleet=Array.from({length:64},(_,i)=>[i+1,i%8,i*5.1,20+i,-i*.5,i*.12,85+i%14,[0,Math.sin(i),0,Math.cos(i)],i+1])
+ const yard={iron:30,haulers:[],order:'Quartz'}
+ const first=packFleet({t:2,fleet,yard,remaining:[32,40]})
+ const client=unpackOrbit(first.buffer)
+ client.yard.iron=0
+ const next=packFleet({t:2.1,fleet:fleet.map(row=>row.map((v,j)=>j===2?v+.23:v)),yard,remaining:[32,40]})
+ const patch=fleetPatch(next,first)
+ const size=b=>deflateRawSync(b,{level:2}).length
+ assert.ok(isOrbitFrame(patch.buffer))
+ assert.ok(size(patch)<size(next)/2)
+ const second=unpackOrbit(patch.buffer,client)
+ assert.deepEqual(second,unpackOrbit(next.buffer))
+ assert.equal(client.yard.iron,0)
+ const changed=packFleet({t:2.2,fleet:fleet.slice(1),yard:{iron:9,haulers:[[-3,7,14]]},remaining:[29,40]})
+ const third=fleetPatch(changed,next)
+ assert.throws(()=>unpackOrbit(third.buffer,client),/baseline/)
+ assert.throws(()=>unpackOrbit(third.buffer),/baseline/)
+ assert.deepEqual(unpackOrbit(third.buffer,second),unpackOrbit(changed.buffer))
+ const restored=unpackOrbit(changed.buffer)
+ assert.deepEqual(unpackOrbit(fleetPatch(next,changed).buffer,restored),second)
+ console.log('PASS 64 moving ships compressed fleet bytes',size(next),'patch',size(patch),'cargo, roster and missed baseline recovery')
+}
 {
  const socket={readyState:1,send:bytes=>acks.push(bytes[0]|bytes[1]<<8)},acks=[]
  const receive=snapshotReceipt(socket)

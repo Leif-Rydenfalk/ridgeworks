@@ -36,7 +36,7 @@ async function start(profile='islands',slot=profile){
  const [{port,host:address}]=await once(host,'message',{signal:AbortSignal.timeout(8000)})
  origin='http://'+address+':'+port
 }
-async function flightWorld(){
+async function flightWorld(slot='fleet'){
  // Seed a disposable eight-crew campaign at rocket technology. Use the shared
  // world's normal tick rate and save loader, without touching a live save.
  await start('islands','seed')
@@ -46,8 +46,8 @@ async function flightWorld(){
  c.tech=5;c.known=[1,2,3,4,5];c.stock[4]=80+c.id
  save.yards[c.id].delivered=40+c.id
  }
- writeFileSync(join(dir,'fleet.json'),JSON.stringify(save),{flag:'wx'})
- await start('islands','fleet')
+ writeFileSync(join(dir,slot+'.json'),JSON.stringify(save),{flag:'wx'})
+ await start('islands',slot)
 }
 async function stop(){
  // Let the WebSocket implementation drain its own handles before the
@@ -69,7 +69,7 @@ async function until(fn,label){
  throw Error('Timed out waiting for '+label)
 }
 async function connect(legacy=!!process.env.RIDGE_LEGACY,fastOrbit=false,cookie,format,hold=false){
- let ws=new WebSocket(origin.replace('http','ws')+(fastOrbit?(fastOrbit==='text'?'/mp?patch&orbit':process.env.RIDGE_ORBIT_V2?'/mp?patch&orbit=2' :process.env.RIDGE_ORBIT_V3?'/mp?patch&orbit=3':'/mp?patch&orbit=4'):legacy?'/mp':format?'/mp?patch='+format:process.env.RIDGE_WIDE?'/mp?patch':process.env.RIDGE_V2?'/mp?patch=2':process.env.RIDGE_V3?'/mp?patch=3':'/mp?patch=4')+(process.env.RIDGE_UNPACED||legacy&&!fastOrbit?'':'&flow=1'),{headers:{Origin:origin,...(cookie?{Cookie:cookie}:{})}})
+ let ws=new WebSocket(origin.replace('http','ws')+(fastOrbit?(fastOrbit==='text'?'/mp?patch&orbit':process.env.RIDGE_ORBIT_V2?'/mp?patch&orbit=2' :process.env.RIDGE_ORBIT_V3?'/mp?patch&orbit=3':process.env.RIDGE_ORBIT_V4?'/mp?patch&orbit=4':'/mp?patch&orbit=4&fleet=2'):legacy?'/mp':format?'/mp?patch='+format:process.env.RIDGE_WIDE?'/mp?patch':process.env.RIDGE_V2?'/mp?patch=2':process.env.RIDGE_V3?'/mp?patch=3':'/mp?patch=4')+(process.env.RIDGE_UNPACED||legacy&&!fastOrbit?'':'&flow=1'),{headers:{Origin:origin,...(cookie?{Cookie:cookie}:{})}})
  let c={ws,hold,received:0,compressed:0,deltas:0,frames:0,bytes:0,gaps:[],send:(op,data={})=>ws.send(JSON.stringify({op,...data}))}
  ws.binaryType='arraybuffer';clients.push(c)
  ws.onmessage=({data})=>{
@@ -78,6 +78,9 @@ async function connect(legacy=!!process.env.RIDGE_LEGACY,fastOrbit=false,cookie,
  c.received++
  const raw=expandFleet(data,inflateRawSync)
  if(raw!==data)c.compressed++
+ const tag=new DataView(raw).getUint16(0,true)
+ if(tag===0x6005)c.fleetPatches=(c.fleetPatches||0)+1
+ if(tag===0x6002)c.fullFleets=(c.fullFleets||0)+1
  data=raw
  if(!c.hold)c.receipt?.()
  }
@@ -165,6 +168,22 @@ try{
  await until(()=>slow.received>=36&&slow.snap.t>stale&&slow.snap.people.some(r=>r[0]===fast.id&&r[10]),'fresh delta after backpressure')
  assert.ok(slow.inventory>=1)
  console.log('PASS paused browser bounded to sixteen snapshots, invalid credit ignored, independent legacy peer and delta recovery')
+ await stop()
+ }
+ if(!process.env.RIDGE_UNPACED&&!process.env.RIDGE_ORBIT_V2&&!process.env.RIDGE_ORBIT_V3&&!process.env.RIDGE_ORBIT_V4){
+ await flightWorld('delayed')
+ const delayed=await connect(false,true,undefined,undefined,true),live=await connect(false,true)
+ delayed.send('flight');live.send('flight')
+ await until(()=>delayed.received===16&&delayed.snap?.fleet&&live.fleetPatches>0,'flight window fills')
+ const oldTime=delayed.snap.t,oldFull=delayed.fullFleets,oldPatch=delayed.fleetPatches||0
+ await until(()=>live.snap.t>oldTime+.4,'other pilot continues')
+ assert.equal(delayed.received,16)
+ delayed.hold=false
+ for(let i=0;i<16;i++)delayed.receipt()
+ await until(()=>delayed.fullFleets>oldFull&&delayed.fleetPatches>oldPatch,'resume with a full fleet then differences')
+ assert.equal(delayed.snap.crystal,80)
+ assert.equal(delayed.snap.yard.delivered,40)
+ console.log('PASS stalled pilot gets fresh crew fleet and resumes patches alongside a live pilot')
  await stop()
  }
  {
@@ -839,6 +858,7 @@ try{
  assert.ok(stream.some(d=>d.ships.find(row=>row[0]===pilot.id)[1]>Math.round(100*d.baseline.find(row=>row[0]===pilot.id)[2])),'movement delivered before next full frame')
  pilot.send('pose',pose)
  await until(()=>mate.snap.fleet.find(q=>q[0]===pilot.id)[2]===3,'return after flight sample')
+ if(!process.env.RIDGE_ORBIT_V2&&!process.env.RIDGE_ORBIT_V3&&!process.env.RIDGE_ORBIT_V4)assert.ok(mate.fleetPatches>0,'crew fleet patches active')
  assert.ok(!pilot.fast)
  console.log('PASS nearby flight stream',actualHz.toFixed(1),'updates/s including',extraHz.toFixed(1),'additional samples/s with legacy pilot')
  pilot.send('pose',{...pose,x:7010})

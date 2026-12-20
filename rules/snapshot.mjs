@@ -58,7 +58,7 @@ export function controlStream(){
 const stride=26, writer=new TextEncoder(),reader=new TextDecoder()
 // Orbit uses centimetres and a signed quaternion. Non-pilot rows keep
 // their variable-length construction, targeting and beam fields in the tail.
-const orbitTag=0x6001,fleetTag=0x6002,deltaTag=0x6003,orbitStride=28
+const orbitTag=0x6001,fleetTag=0x6002,deltaTag=0x6003,fleetPatchTag=0x6005,orbitStride=28
 // Ordered WebSocket messages let us acknowledge eight decoded snapshots at
 // a time. Only binary server messages consume credit, including the shore
 // frames a pilot may receive while switching realms.
@@ -76,7 +76,7 @@ export function expandFleet(buffer,inflate){
 }
 export function isOrbitFrame(buffer){
  const tag=buffer.byteLength>=12&&new DataView(buffer).getUint16(0,true)
- return tag===orbitTag||tag===fleetTag||tag===deltaTag
+ return tag===orbitTag||tag===fleetTag||tag===deltaTag||tag===fleetPatchTag
 }
 export function packFleet({t,fleet,...state}){
  const ships=fleet.map(row=>{
@@ -186,8 +186,33 @@ function readFlightDelta(view,count,base){
  }
  return {orbitMotion:view.getFloat64(4,true),ships,guards}
 }
+// Ordered fleet messages use byte differences before compression. Keep the
+// original wire image separate from gameplay objects that can be mutated.
+const fleetWire=Symbol('fleetWire')
+export function fleetPatch(bytes,prior){
+ const out=new Uint8Array(bytes.length+8)
+ const view=new DataView(out.buffer)
+ out.set(bytes.subarray(0,12))
+ view.setUint16(0,fleetPatchTag,true)
+ out.set(prior.subarray(4,12),12)
+ const end=Math.min(bytes.length,prior.length)
+ for(let i=12;i<end;i++)out[i+8]=bytes[i]-prior[i]
+ out.set(bytes.subarray(end),end+8)
+ return out
+}
+function restoreFleet(view,base){
+ const prior=base?.[fleetWire]
+ if(!prior||new DataView(prior.buffer).getFloat64(4,true)!==view.getFloat64(12,true))throw Error('Missing fleet patch baseline')
+ const out=new Uint8Array(view.byteLength-8)
+ out.set(new Uint8Array(view.buffer,0,12))
+ new DataView(out.buffer).setUint16(0,fleetTag,true)
+ out.set(new Uint8Array(view.buffer,20),12)
+ for(let i=12,end=Math.min(prior.length,out.length);i<end;i++)out[i]+=prior[i]
+ return out.buffer
+}
 export function unpackOrbit(buffer,base){
  const view=new DataView(buffer),count=view.getUint16(2,true),ships=new Array(count)
+ if(view.getUint16(0,true)===fleetPatchTag)return unpackOrbit(restoreFleet(view,base))
  if(view.getUint16(0,true)===deltaTag)return readFlightDelta(view,count,base)
  const full=view.getUint16(0,true)===fleetTag
  let at=12,guards=[]
@@ -205,7 +230,11 @@ export function unpackOrbit(buffer,base){
  const [vessels,patrols]=JSON.parse(reader.decode(new Uint8Array(buffer,at)))
  ships.push(...vessels);guards=patrols
  }
- if(full)return {...guards,t:view.getFloat64(4,true),fleet:ships}
+ if(full){
+ const result={...guards,t:view.getFloat64(4,true),fleet:ships}
+ Object.defineProperty(result,fleetWire,{value:new Uint8Array(buffer)})
+ return result
+ }
  return {orbitMotion:view.getFloat64(4,true),ships,guards}
 }
 export function packMotion(rows,metadata){
