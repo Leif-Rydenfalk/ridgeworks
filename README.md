@@ -103,6 +103,8 @@ The four mounts and three sail and steering options give 128 layouts. Hover over
 
 With every float fitted, the raft is 4.08 m wide and carries twelve crates. Leave clearance beside piers. Move the outer crates off a side before removing its floats.
 
+Use **Crew blueprints → Test cargo** to load virtual 24 kg crates into either rack. The diagram shows float positions from above and the waterline from behind. Try loading six crates on the port side of a four-float raft, then move three to starboard. The lean changes while the cargo mass stays the same. The preview uses the sailing model in calm water without passengers or ballast. The experiment spends no timber or cargo.
+
 **Save raft blueprint** records the sail, centerboard, rudder and each float position while anchored. Open **Vehicles → Crew blueprints** from land to see your team's designs. The elected leader can order copies up to the five-raft limit. A helper or robot gathers missing timber and builds each empty raft at home, after any active tribe project. Each costs eight wood plus its fitted parts. Stopping returns timber from unfinished construction. A blocked launch stops the batch and returns the last payment. Completed boats stay afloat.
 
 The rig stays with the raft when the pilot changes or the tribe sends it on a trade voyage. Automated cargo routes use a separate fleet.

@@ -880,7 +880,23 @@ const clouds=group(s),heavens=group(s)
  #rigging p{font-size:14px;line-height:1.3;margin:7px 0}
  #menu #rigging button{font:16px C;margin:0;padding:7px 12px;background:#ffbc48;color:#142627}
  #menu #rigging button:disabled{opacity:.5}
- #raftPlans .floats,#rigging .floats{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+ #menu[data-page=blueprints]{width:min(730px,95vw);background:#10262d;padding:18px 22px}
+ #menu[data-page=blueprints]>button:first-of-type{float:right}
+ #menu[data-page=blueprints] h2{margin:10px 0}
+ #raftPlans h3{font:23px C;margin:12px 0 3px}
+ #raftPlans .raftBench{display:grid;grid-template-columns:1.12fr 1fr;gap:15px;background:#153740;border:1px solid #3f646b;border-radius:12px;padding:10px;margin:10px 0}
+ .deckStudy{display:flex;align-items:center;background:#102e37;border-radius:7px}
+ .deckStudy svg{width:100%;height:auto;fill:none;stroke:none;font-family:B,sans-serif}
+ .trimLab{align-self:center}
+ .trimLab output{display:block;color:#91e4dc;margin-top:8px;font:17px C}
+ .trimLab .racks>div{display:flex;align-items:center;gap:6px;margin:6px 0}
+ .trimLab .racks span{flex:1}
+ #menu .trimLab button{margin:0;min-width:36px;padding:6px 9px;background:#244a55}
+ #menu .trimLab button:disabled{opacity:.46}
+ #menu .trimLab .racks>div:last-child button{flex:1;white-space:nowrap}
+ #menu #raftPlans .orderRaft{background:#ffbe56;color:#12262b}
+ @media(max-width:620px){#raftPlans .raftBench{grid-template-columns:1fr}.deckStudy svg{max-height:160px}#menu[data-page=blueprints]{padding:12px}}
+ #rigging .floats{display:grid;grid-template-columns:1fr 1fr;gap:6px}
  #menu #rigging .floats button{padding:9px 4px;background:#183739;color:#d8f8ed;border:1px dashed #78b6ab;justify-content:center}
  #menu #rigging .floats button[aria-pressed=true]{background:#85e3c4;color:#122d32;border:1px solid #a5ecce}
  #rigging output{display:block;color:#ffd985;font:16px C;line-height:1.4;margin:8px 0}
@@ -1498,6 +1514,73 @@ const clouds=group(s),heavens=group(s)
  el.refreshLines=update
  load()
  }
+ // Preview only. Simulated crates never leave the warehouse.
+ function raftBench(parent,rig,load){
+ const layout=floatLayout(rig),capacity=layout.capacity
+ const part=document.createElement('section')
+ part.className='raftBench'
+ parent.append(part)
+ part.innerHTML='<div class="deckStudy"></div><div class="trimLab"><b>Test cargo · calm water</b><div class="racks"></div><output aria-live="polite"></output></div>'
+ const illustration=part.firstElementChild,rows=part.querySelector('.racks'),reading=part.querySelector('output')
+ const choices=[]
+ function control(row,label,caption,change,blocked){
+ const button=document.createElement('button')
+ button.textContent=caption;button.type='button';button.setAttribute('aria-label',label)
+ button.onclick=()=>{change();render()}
+ choices.push(()=>button.disabled=blocked())
+ row.append(button)
+ }
+ for(const side of [0,1]){
+ const name=side?'Starboard':'Port',row=document.createElement('div')
+ const status=document.createElement('span')
+ row.append(status);rows.append(row)
+ choices.push(()=>status.textContent=name+'  '+load[side]+'/'+capacity[side])
+ control(row,'Remove '+name.toLowerCase()+' crate','−',()=>load[side]--,()=>!load[side])
+ control(row,'Add '+name.toLowerCase()+' crate','+',()=>load[side]++,()=>load[side]>=capacity[side])
+ }
+ const actions=document.createElement('div')
+ rows.append(actions)
+ for(const side of [0,1])control(actions,side?'Shift one to starboard':'Shift one to port',side?'Starboard →':'← Port',
+ ()=>{load[1-side]--;load[side]++},()=>!load[1-side]||load[side]>=capacity[side])
+ function render(){
+ for(const update of choices)update()
+ const raft={type:1,rig,bays:load.map(n=>Array(n).fill(1))}
+ const angle=cargoRoll(raft)*180/pi,clearance=.34-sinkage(raft)
+ const lean=Math.abs(angle)<.05?'Level':Math.abs(angle).toFixed(1)+'° to '+(angle>0?'port':'starboard')
+ reading.textContent=lean+' · '+Math.round(clearance*100)+' cm at centre · '+24*(load[0]+load[1])+' kg cargo'
+ // Stern view uses the same roll sign as the hull, with screen y down.
+ let diagram='<svg viewBox="0 0 300 182" role="img" aria-label="Raft seen from above and behind. Floats fitted: ' + (floats.filter(f=>rig&f.bit).map(f=>f.label).join(", ")||"none") + '">'
+ diagram+='<path d="M138 8v166" stroke="#39616a" stroke-width="1"/><g fill="#a8d6da" text-anchor="middle" font-size="12"><text x="68" y="17">BOW ↑</text><text x="218" y="17">STERN VIEW</text></g>'
+ diagram+='<rect x="28" y="28" width="80" height="128" rx="9" fill="#825135"/>'
+ for(let j=0;j<6;j++)diagram+='<rect x="'+(30+j*13)+'" y="30" width="11" height="124" rx="5" fill="'+(j%2?'#deac68':'#f1c688')+'"/>'
+ diagram+='<path d="M28 56h80M28 128h80" stroke="#835334" stroke-width="4"/>'
+ const crate=(x,y,count)=>'<g transform="translate('+x+' '+y+')"><rect x="-8" y="-8" width="16" height="16" rx="2" fill="'+(count?'#ffae43':'#102e3750')+'" stroke="'+(count?'#793d1b':'#fff6cd')+'" stroke-width="1.4"/>'+(count?'<text y="5" font-size="14" text-anchor="middle" fill="#462e1c">'+count+'</text>':'')+'</g>'
+ for(const f of floats){
+ const x=f.side?118:18,y=f.forward>0?56:128
+ const fitted=rig&f.bit
+ diagram+='<rect x="'+(x-10)+'" y="'+(y-21)+'" width="20" height="42" rx="9" fill="'+(fitted?'#67dec8':'none')+'" stroke="#7cdbcd" stroke-dasharray="'+(fitted?'none':'3 4')+'"/>'
+ if(fitted)diagram+=crate(x,y,Number(load[f.side]>4+layout.racks[f.side].indexOf(f)))
+ }
+ for(const side of [0,1])for(let i=0;i<2;i++)diagram+=crate(side?89:47,48+i*20,Number(load[side]>i)+Number(load[side]>i+2))
+ diagram+='<g transform="translate(0 37)"><path d="M40 78L68 48L97 78Z" fill="#fff4db"/><path d="M68 45v44" stroke="#67442f" stroke-width="4"/>'
+ if(rig&1)diagram+='<path d="M39 89l20-10h37Z" fill="#d46437"/>'
+ diagram+='</g>'
+ if(rig&2)for(const x of [28,104])diagram+='<rect x="'+x+'" y="84" width="4" height="22" fill="#168e87"/>'
+ if(rig&4)diagram+='<rect x="64" y="146" width="8" height="30" rx="3" fill="#95502e"/>'
+ diagram+='<g transform="translate(219 '+(132-clearance*34)+') rotate('+(-angle)+')">'
+ diagram+='<rect x="-46" width="92" height="13" fill="#cd9156" rx="5"/><path d="M0 0v-80" stroke="#bb834b" stroke-width="4"/><path d="M3 -77L31 -26H3Z" fill="#fff4db"/>'
+ if(rig&1)diagram+='<path d="M-3 -73L-32 -30H-3Z" fill="#f6ab4e"/>'
+ if(rig&2)for(const x of [-46,43])diagram+='<rect x="'+x+'" y="12" width="4" height="24" fill="#dca974"/>'
+ for(const side of [0,1]){
+ const sign=side?1:-1
+ if(layout.racks[side].length)diagram+='<rect x="'+(sign*58-10)+'" y="-1" width="20" height="16" rx="8" fill="#67dec8"/>'
+ for(let i=0;i<Math.min(2,Math.ceil(load[side]/2));i++)diagram+='<rect x="'+(sign*23-9)+'" y="'+(-16*(i+1))+'" width="18" height="15" rx="2" fill="#ffae43"/>'
+ if(load[side]>4)diagram+='<rect x="'+(sign*58-8)+'" y="-16" width="16" height="15" rx="2" fill="#ffae43"/>'
+ }
+ illustration.innerHTML=diagram+'</g><path fill="#269cc1" fill-opacity=".55" d="M145 132h148v34H145Z"/><path stroke="#77d8e7" d="M145 132h148"/></svg>'
+ }
+ render()
+ }
  function tradePanel(el,preselect){
  const c=snap.crew
  const panel=document.createElement('section')
@@ -1776,6 +1859,7 @@ const clouds=group(s),heavens=group(s)
  const status=document.createElement('p'),plans=document.createElement('section')
  plans.id='raftPlans';el.append(status,plans)
  let last='',chosen=extra.boat?.rig,count=1
+ const samples=new Map()
  el.refreshPlans=()=>{
  const c=snap.crew,q=c.raftOrder,list=c.raftPlans||[],leader=c.leader===id
  const site=c.sites.find(b=>b.tech===1),jobs=c.jobs[0]+c.jobs[2]+c.robots
@@ -1806,13 +1890,9 @@ const clouds=group(s),heavens=group(s)
  }
  add('h3','Design '+(list.indexOf(chosen)+1)+' · '+(8+layout.parts.length)+' crates · '+cost+' wood each')
  add('p',rigParts.filter(r=>chosen&r.bit).map(r=>r.label).join(' · ')||'Standard sailing rig')
- const grid=add('div','');grid.className='floats'
- for(const f of floats){
- const tile=document.createElement('span');tile.textContent=(chosen&f.bit?'● ':'○ ')+f.label
- tile.style.cssText='padding:10px;background:'+(chosen&f.bit?'#156660':'#213444')+';color:white'
- grid.append(tile)
- }
- add('p','● Fitted float   ○ Empty mount · Copies launch empty at the home shore.')
+ if(!samples.has(chosen))samples.set(chosen,[0,0])
+ raftBench(plans,chosen,samples.get(chosen))
+ add('p','Mint floats add one slot each. Shift test crates to level the deck. Copies launch empty.')
  if(leader)add('button','Trade this design',()=>openPanel('trade',chosen))
  const revision=c.raftRevision||0
  if(q){
@@ -1825,7 +1905,7 @@ const clouds=group(s),heavens=group(s)
  count=Math.min(count,c.raftBerths)
  for(let n=1;n<=c.raftBerths;n++)add('button',n+'×',()=>{count=n;el.refreshPlans()}).disabled=n===count
  add('p','Workers gather missing timber and build one raft at a time.'+(jobs?'':' Recruit a helper or assign a robot to get started.'))
- add('button','Order '+count+' for '+cost*count+' wood',()=>send('printRaft',{revision,rig:chosen,n:count}))
+ add('button','Order '+count+' for '+cost*count+' wood',()=>send('printRaft',{revision,rig:chosen,n:count})).className='orderRaft'
  }
  el.refreshPlans();return
  }
