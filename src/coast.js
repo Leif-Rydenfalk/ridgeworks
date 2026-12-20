@@ -930,13 +930,7 @@ const clouds=group(s),heavens=group(s)
  function reportTools(){
  if(!snap)return
  let c=snap.crew,m=c.mill,g=c.gov,e=extra
- if($('chain')){
- let lines=['White rocks give quartz. Dark rocks give coal. Each batch uses shared power.']
- world.stages.forEach(([name,input,n,out,qty,power,lesson,extra],i)=>{
- let units=c.built.filter(b=>b.k===27+i)
- let state=units.some(b=>!b.off&&b.busy)?'running':!units.length?'unbuilt':units.every(b=>b.off)?'paused':'waiting for '+(units.find(b=>!b.off)?.wait||'next cycle')
- lines.push((i+1)+'  '+name+'  ·  '+c.parts[input]+' '+input+' → '+c.parts[out]+' '+out+'  ·  '+state)})
- $('chain').textContent=lines.join('\n')}
+ $('chain')?.refresh(c)
  if($('summary')){
  let leader=snap.members.find(a=>a[0]===g.deputy)
  let items=world.resources.map((r,i)=>r+' '+c.stock[i]).join(' · ')
@@ -1096,7 +1090,87 @@ const clouds=group(s),heavens=group(s)
  line((delegate?'Workers build here using shared supplies.':'Switch to crew to assign construction.')+' • '+c.sites.length+' queued · '+c.completed+' finished')
  line('Shift-click a resource for a worker to collect. '+c.harvests.length+' pending.')
  }
+ st.textContent+=`
+ #chain{background:#12343b;padding:16px;border-radius:12px;margin:12px 0}
+ #chain>b,#chain .dispatch{color:#79f2cf}
+ #chain h2{margin:4px 0 10px}
+ #chain .levels{display:flex;flex-wrap:wrap;gap:5px}
+ #chain .levels button{font:15px B;margin:0;padding:8px}
+ #chain button[aria-pressed=true]{background:#78efd0;color:#10282e;opacity:1}
+ #chain .materials{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin-bottom:12px}
+ #chain .materials div{display:grid;gap:3px;background:#0c252c;padding:8px;border-radius:7px}
+ #chain strong{font:22px B;color:#8eeed9}
+ #chain small,#chain span{font:15px C}
+ #chain .stations>div{display:grid;grid-template-columns:1.4fr 1fr 1fr;align-items:center;gap:6px;padding:7px 0;border-top:1px solid #ffffff21}
+ #chain .stations b{font:16px B}
+ #chain .stations small{text-align:right;color:#87edce}
+ #chain .short small,#chain .short strong{color:#ffd083}
+ #chain p{font:16px/1.3 C;margin:10px 0 4px}
+ `
+ function chipBoard(el){
+ const board=document.createElement('section')
+ board.id='chain'
+ board.innerHTML='<b>ROCK TO CPU</b><h2></h2><div class="levels"></div><p class="dispatch"></p><div class="materials"></div><div class="stations"></div><p>Choose a stock level to send workers for missing inputs. An automated tribe project pauses targeted chip production. Machines stop at whole batches and restart when CPUs are used. Continuous runs without a target or automatic collection.</p>'
+ el.append(board)
+ const levels=board.querySelector('.levels'),materials=board.querySelector('.materials')
+ const robot=document.createElement('button'),counts=document.createElement('small')
+ robot.textContent='Build robot · 1 CPU + 1 board + 1 steel'
+ robot.onclick=()=>send('action',{action:'processor'})
+ board.append(robot,counts)
+ const buttons=[0,...cpuTargets].map(target=>{
+ const b=document.createElement('button')
+ b.textContent=target?'Keep '+target:'Continuous'
+ levels.append(b);return b
+ })
+ const supplies=['Quartz','Coal','Copper','Power'].map(label=>{
+ const tile=document.createElement('div')
+ tile.innerHTML='<small>'+label+'</small><strong></strong><span></span>'
+ materials.append(tile);return tile
+ })
+ const stations=world.stages.map(([name,input,n,out,qty,power,lesson,extra],i)=>{
+ const row=document.createElement('div')
+ row.innerHTML='<b></b><span></span><small></small>'
+ row.firstChild.textContent=(i+1)+' · '+name
+ row.title=lesson
+ board.querySelector('.stations').append(row);return row
+ })
+ let previous
+ board.refresh=c=>{
+ const {target=0,revision=0,status}=c.chips||{}
+ const key=JSON.stringify([c.id,c.leader,c.chips,c.autoBuild,c.parts,c.robots,c.mill.steel,c.mill.boards,c.mill.power,c.mill.coal,c.stock[2],c.known,c.built.filter(b=>b.k>=27).map(b=>[b.k,b.off,b.wait,b.busy])])
+ if(previous===key)return
+ previous=key
+ const plan=chipPlan(c,target||c.parts.CPU+2)
+ robot.disabled=!c.parts.CPU||!c.mill.boards||!c.mill.steel
+ counts.textContent=' '+c.robots+' robots · '+c.mill.boards+' boards · '+c.mill.steel+' steel'
+ board.querySelector('h2').textContent=c.parts.CPU+(target?' / '+target:'')+' CPUs in stock'
+ buttons.forEach((b,i)=>{
+ const n=cpuTargets[i-1]||0
+ b.disabled=c.leader!==id||!c.known.includes(3)||target===n
+ b.setAttribute('aria-pressed',String(n===target))
+ b.onclick=()=>send('chips',{revision,target:n})
+ })
+ const note=target?(c.autoBuild?'Crew busy on tribe project':c.parts.CPU>=target?'Stock ready':!plan.missing.some(Boolean)?'Materials ready':status&&status!=='Stock ready'&&status!=='Materials ready'?status:'Checking supplies'):'Preview · next two CPUs'
+ board.querySelector('.dispatch').textContent=note+(!c.known.includes(3)?' · Build a workshop':c.leader!==id?' · Leader sets the target':'')
+ supplies.forEach((tile,i)=>{
+ const k=[6,5,2][i],gap=plan.missing[k]
+ tile.children[1].textContent=i===3?plan.power:plan.have[k]+' / '+plan.immediate[k]
+ tile.children[2].textContent=i===3?'total needed':gap?'need '+gap:'on hand'
+ tile.classList.toggle('short',!!gap)
+ })
+ stations.forEach((row,i)=>{
+ const [,input,n,out,,,,extra]=world.stages[i]
+ const units=c.built.filter(b=>b.k===27+i),active=units.filter(b=>!b.off)
+ const need=c.parts[input]<n?input:extra==='coal'&&!c.mill.coal?'coal':extra==='copper'&&!c.stock[2]?'copper':''
+ const state=target&&!plan.batches[i]?'Supplied':!units.length?'Unbuilt':!active.length?'Paused':target&&c.autoBuild?'Project first':active.every(b=>b.wait==='controller')?'Rule hold':need?'Needs '+need:active.some(b=>b.busy)?'Running':active.some(b=>b.wait==='power')?'Needs power':'Ready'
+ row.children[1].textContent=c.parts[out]+' '+out
+ row.lastChild.textContent=state+(target&&plan.batches[i]?' · '+plan.batches[i]+(plan.batches[i]===1?' batch':' batches'):'')
+ row.classList.toggle('short',!!plan.batches[i]&&!['Ready','Running'].includes(state))
+ })
+ }
+ }
  function toolMenu(btn,line,el){
+ if(tab==='Chip factory')chipBoard(el)
  line('Expedition','h2');laborControls(btn,line,'tools')
  let info=document.createElement('div');info.id='summary';info.style.whiteSpace='pre-line';el.append(info)
  for(let name of new Set(world.actions.map(a=>a.page))){
@@ -1107,7 +1181,7 @@ const clouds=group(s),heavens=group(s)
  line('In our world each step works on the first try. In real life pure silicon and tiny circuits take special tools and many steps.')
  for(let [i,[name,input,n,out,qty,,lesson,extra]] of world.stages.entries()){
  btn(n+' '+input+(extra?' + '+extra:'')+' → '+qty+' '+out,()=>send('refine',{n:i}))}
- let chain=document.createElement('div');chain.id='chain';chain.style.cssText='white-space:pre-line;font:16px/1.5 B;margin:10px 0';el.append(chain)}
+ line('White rocks give quartz. Dark rocks give coal. Hover over each station above to see how the material changes.')}
  let grid=document.createElement('div');grid.className='tasks';el.append(grid)
  for(let action of world.actions.filter(a=>a.page===tab)){
  let b=document.createElement('button');b.dataset.task=action.id;b.textContent=action.title

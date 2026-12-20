@@ -1,5 +1,5 @@
 import {evaluateGate} from './rover.mjs'
-import {fabricate,stages} from './chips.mjs'
+import {fabricate,stages,chipPlan} from './chips.mjs'
 import {carried} from './harbor.mjs'
 import {order,output} from './maritime.mjs'
 // One controller per machine type across a crew's islands. Read the same
@@ -93,6 +93,9 @@ export function runPlant(c,world){
  m.capacity=40*count(14);m.foodCap=500+200*count(10)
  m.generation=active.reduce((n,b)=>n+output(b),0)
  let energy=m.power+m.generation
+ const plan=c.chips?.target?chipPlan(c):null
+ // Machines may be built in any order. Only completed batches use quota.
+ const reserve=plan&&!c.autoBuild?plan.immediate:null
  const priority=k=>[[15,19,20,16,17],[20,17,19,16],[16,17,22]][m.priority].indexOf(k)
  for(let b of active.sort((x,y)=>(priority(x.k)<0?9:priority(x.k))-(priority(y.k)<0?9:priority(y.k)))){
  let a=islands[b.source]
@@ -104,7 +107,18 @@ export function runPlant(c,world){
  rule.out=out
  if(!out){b.wait='controller';continue}
  }
- if(stages[b.k-27]){energy-=fabricate(c,b,energy);continue}
+ if(stages[b.k-27]){
+ const i=b.k-27
+ if(plan&&c.autoBuild){b.wait='tribe project';continue}
+ if(plan&&!plan.batches[i]){b.wait='stock target';continue}
+ const used=fabricate(c,b,energy)
+ if(used&&plan){
+ plan.batches[i]--
+ if(i===0)plan.immediate[5]--
+ if(i===4)plan.immediate[2]--
+ }
+ energy-=used;continue
+ }
  switch(b.k){
  case 8:for(let p of group)if(dist(b,p)<5)p.water=p.kit.flask?8:2;break
  case 9:if(++b.charge>=4){b.busy=true;c.food+=m.compost?7:3;if(m.compost)m.compost--;b.charge=0};break
@@ -112,15 +126,16 @@ export function runPlant(c,world){
  case 12:{
  // A small batch of pit charcoal is less efficient than a dedicated kiln.
  const timber=c.known.includes(5)&&m.steel<4&&c.stock[0]>=23&&!count(11)
- if((m.coal||m.fuel||timber)&&c.stock[1]){
+ const coal=m.coal>(reserve?.[5]||0)
+ if((coal||m.fuel||timber)&&c.stock[1]){
  c.stock[1]--
- if(m.coal)m.coal--
+ if(coal)m.coal--
  else if(m.fuel)m.fuel--
  else c.stock[0]-=3
  m.steel++;b.busy=true}
  break}
  case 15:if(energy>=1&&active.some(x=>x.k===3&&dist(a,x)<a.radius)){c.food+=3;energy--;b.busy=true}break
- case 16:if(energy>=2&&c.stock[2]&&m.steel>4){m.steel--;c.stock[2]--;m.boards++;energy-=2;b.busy=true}break
+ case 16:if(energy>=2&&c.stock[2]>(reserve?.[2]||0)&&m.steel>4){m.steel--;c.stock[2]--;m.boards++;energy-=2;b.busy=true}break
  case 17:if(energy>=2&&a?.ore>0){a.ore--;c.stock[a.tier]++;energy-=2;b.busy=true}break
  case 18:if(c.stock[0]>=3){c.stock[0]-=3;m.planks+=6;b.busy=true}break
  case 19:{let p=group.find(p=>p.hp<100&&dist(p,b)<14);if(p&&c.food){c.food--;p.hp=Math.min(100,p.hp+20);b.busy=true}}break

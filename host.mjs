@@ -1,7 +1,7 @@
 // Ridgeworks shared archipelago
 import {list,moveKit,runPlant,govern,equip,prepare,use,privateState} from './rules/index.mjs'
 import {programLine} from './rules/production.mjs'
-import {stages,fabricate,steelCost,projectPlan} from './rules/chips.mjs'
+import {stages,fabricate,steelCost,projectPlan,chipPlan,setChipTarget} from './rules/chips.mjs'
 import {packFleet,packOrbit,flightBase,flightDelta,readControls,cruiseLimit,packMotion,motionPatch,withDistant} from './rules/snapshot.mjs'
 import {makePatrols,advancePatrols,patrolHit,reroute,contacts,freshYard,describe,commission,advanceYards,aimTarget} from './rules/orbital.mjs'
 import {tradeOrder,tradeView} from './rules/trade.mjs'
@@ -280,6 +280,10 @@ function act(p,m){
  delete p.suggestion
  return act(p,{op:'destination',n:arg})
  }
+ if(m.op==='chips'){
+ const error=setChipTarget(c,p,m)
+ return tell(p,error||(m.target?'Maintaining '+m.target+' CPUs':'Continuous production resumed'))
+ }
  if(m.op==='line'){
  const error=programLine(c,p,arg,m.rule,m.revision)
  return tell(p,error||(m.rule?'Factory rule saved · next production turn':'Automatic control removed'))
@@ -459,6 +463,7 @@ function act(p,m){
  if(c.leader!==p.id||arg!==c.project||typeof m.enabled!=='boolean')return
  if(!m.enabled){stopProject(c);return tell(p,'Crew released · paid jobs continue')}
  if(!arg||c.known.includes(arg))return
+ if(!c.autoBuild)stopProject(c)
  c.autoBuild=true;c.dispatch='Checking supplies'
  return}
  if(m.op==='project'){
@@ -599,7 +604,14 @@ function runwayHeight(p){
 }
 function step(dt){
  let old=t;t+=dt;advanceSites(sitesOnPlanets,worlds,t);spaceBattle(dt);for(let c of crews){if(c.routes.length||c.exchange&&!c.exchange.closed)freight(c,dt,islands,beachHeight,crews,t);if(c.hands.length||c.jobs[0]+c.jobs[2]+c.robots)labor(c,dt,t,islands,gatherAt,beachHeight,crews)
- if(c.autoBuild&&Math.floor(t)!==Math.floor(old))dispatch(c)
+ if(Math.floor(t)!==Math.floor(old)){
+ if(c.autoBuild)dispatch(c)
+ else if(c.chips?.target){
+ const plan=chipPlan(c)
+ const status=supplyProject(c,plan,islands,t)
+ c.chips.status=plan.missing.some(Boolean)?status:plan.power?'Materials ready':'Stock ready'
+ }
+ }
  }if(Math.floor(t/6)!==Math.floor(old/6))economy()
  const aircraft=[]
  for(let p of players.values()){
@@ -1570,6 +1582,18 @@ if(process.argv.includes('--test')){
  Object.assign(team,state)
  check(workUntil(1800,()=>team.known.includes(5)&&!team.autoBuild),'saved workers sail, forge and finish rocket project')
  check(team.hulls.map(b=>b.type).join(',')==='1,4,5'&&team.completed===4,'raft, workshop, plane and rocket paid once')
+ // The CPU planner hands its workers to a tribe project without
+ // abandoning a loaded boat or consuming its cargo twice.
+ team.stock=[4,6,0,0,0];team.mill.coal=1;team.parts.quartz=2
+ team.robots=1
+ act(captain,{op:'chips',revision:0,target:6})
+ check(workUntil(360,()=>team.hands.some(w=>w.boat&&w.load===2&&w.kind===2)),'CPU worker sails home with two copper')
+ act(captain,{op:'project',n:2})
+ act(captain,{op:'autoBuild',enabled:true,n:2})
+ for(const k of [27,28,29,30,31,32,24,24,24,24,24,24,24,24])team.built.push({x:0,z:0,source:6,k})
+ check(team.autoBuild&&workUntil(360,()=>team.known.includes(2)),'finish motorboat during CPU order')
+ check(team.stock[2]===2&&team.parts.quartz===2&&team.parts.CPU===0,'project pauses line and preserves copper cargo')
+ check(workUntil(60,()=>team.parts.CPU===6)&&team.stock[2]===0&&team.parts.wafer===1,'CPU automation resumes after construction')
  leave(captain)
  const sailor=player(5);sailor.awake=true
  const trial=(rig,heading,keys,hz)=>{

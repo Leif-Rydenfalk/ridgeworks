@@ -90,10 +90,10 @@ export function supplyProject(c,plan,islands,t){
  const available=c.hands.filter((w,i)=>i<c.robots+c.jobs[2]+c.jobs[0]&&active(w))
  for(const w of c.routes)if(!w.off&&!w.driver&&w.load)need[islands[w.target].tier]-=w.load
  for(const w of c.hands){
- if(w.load&&w.kind<6)need[w.kind]-=w.load
+ if(w.load&&w.kind<need.length)need[w.kind]-=w.load
  if(!w.supply)continue
  const q=w.supply,a=islands[q.island]
- if(!active(w)||need[q.kind]<=0||!allowed(a)||a.empty[q.node]>t||reserved.has(claim(q))||(q.node<18&&!a.ore)){
+ if(!active(w)||q.kind>=need.length||need[q.kind]<=0||!allowed(a)||a.empty[q.node]>t||reserved.has(claim(q))||(q.node<18&&!a.ore)){
  delete w.supply;continue}
  reserved.add(claim(q));need[q.kind]-=q.qty
  }
@@ -105,23 +105,24 @@ export function supplyProject(c,plan,islands,t){
  const home=islands[c.id]
  const fields=islands.filter(a=>allowed(a)&&(a.id===c.id||a.tier&&c.known.includes(1)))
  fields.sort((a,b)=>Math.hypot(a.x-home.x,a.z-home.z)-Math.hypot(b.x-home.x,b.z-home.z))
- const names=['timber','iron','copper','titanium','crystal','coal']
+ const names=['timber','iron','copper','titanium','crystal','coal','quartz']
  let blocked
  for(const w of available){
  if(w.load||w.supply||w.trip)continue
  search:for(let kind=0;kind<need.length;kind++){
  if(need[kind]<=0)continue
  for(const a of fields){
- if(kind===5?a!==home:kind!==a.tier||!a.ore)continue
- for(let node=kind===5?18:0;node<(kind===5?53:18);node+=kind===5?8:1){
+ const rock=kind===5||kind===6
+ if(rock?a!==home:kind!==a.tier||!a.ore)continue
+ for(let node=kind===6?22:rock?18:0;node<(rock?53:18);node+=rock?8:1){
  if(a.empty[node]>t||reserved.has(a.id+':'+node))continue
- const qty=Math.min(need[kind],kind===5?4:Math.min(5,a.ore))
+ const qty=Math.min(need[kind],rock?4:Math.min(5,a.ore))
  w.supply={kind,island:a.id,node,qty}
  delete w.node
  reserved.add(claim(w.supply));need[kind]-=qty
  break search
  }}
- blocked??=fields.some(a=>a.tier===kind)||kind===5?'Waiting for '+names[kind]+' to replenish':'Claim '+(kind===1?'an ':'a ')+names[kind]+' island or negotiate a treaty'
+ blocked??=fields.some(a=>a.tier===kind)||kind>=5?'Waiting for '+names[kind]+' to replenish':'Claim '+(kind===1?'an ':'a ')+names[kind]+' island or negotiate a treaty'
  }}
  const trips=c.hands.filter(w=>w.supply||w.load)
  if(!trips.length)return blocked||'Waiting for delivery'

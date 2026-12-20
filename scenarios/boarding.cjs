@@ -10,16 +10,20 @@ let host
 async function main(){
  host=startHost()
  let [{port}]=await once(host,'message')
- if(process.env.RIDGE_HARBOR){
+ if(process.env.RIDGE_HARBOR||process.env.RIDGE_CHIPS){
  const stopped=once(host,'exit')
  host.kill()
  await stopped
  const save=join(dir,'test.json'),fixture=JSON.parse(readFileSync(save,'utf8'))
  const crew=fixture.crews[0]
+ if(process.env.RIDGE_CHIPS){
+ crew.parts.quartz=0;crew.mill.coal=0
+ }else{
  crew.built=crew.built.filter(b=>b.k!==2)
  for(const b of crew.hulls){
  if(b.type===1)b.z-=50
  if(b.type===4||b.type===2)Object.assign(b,{x:b.type===4?-5.5:2.7,z:-161.3,r:Math.PI/2})
+ }
  }
  writeFileSync(save,JSON.stringify(fixture))
  host=startHost()
@@ -359,6 +363,38 @@ async function main(){
  assert.deepEqual(cargo.filter(Boolean),[3,4])
  assert.deepEqual(errors,[])
  console.log('PASS browser mine and return, 4 crystal debited from asteroid and banked at Juniper')
+ return
+ }
+ if(process.env.RIDGE_CHIPS){
+ page.setDefaultTimeout(90000)
+ await page.goto('http://127.0.0.1:'+port)
+ await page.locator('#info').filter({hasText:'Board Motorboat'}).waitFor()
+ const factory=async()=>{
+ await press('b')
+ await page.getByRole('button',{name:'Rock to CPU',exact:true}).click()
+ }
+ await factory()
+ const board=page.locator('#chain')
+ const keep=board.getByText('Keep 6',{exact:true})
+ await keep.click()
+ await board.getByText('0 / 6 CPUs in stock',{exact:true}).waitFor()
+ await board.locator('.dispatch').filter({hasText:'hauling'}).waitFor()
+ const button=await keep.elementHandle()
+ await shot('materials')
+ await board.getByText('6 / 6 CPUs in stock',{exact:true}).waitFor({timeout:150000})
+ await board.getByText('Stock ready',{exact:true}).waitFor()
+ await shot('chip-stock')
+ assert.ok(await button.evaluate(b=>b.isConnected&&b.disabled))
+ await page.waitForTimeout(7100)
+ assert.equal(await board.locator('h2').textContent(),'6 / 6 CPUs in stock')
+ await board.getByRole('button',{name:/Build robot/}).click()
+ await board.filter({hasText:'4 robots'}).waitFor()
+ await board.getByText('7 / 6 CPUs in stock',{exact:true}).waitFor()
+ await board.getByText('Continuous',{exact:true}).click()
+ await board.locator('button[aria-pressed="true"]').filter({hasText:'Continuous'}).waitFor()
+ await board.locator('h2').filter({hasText:/^\d+ CPUs in stock$/}).waitFor()
+ assert.deepEqual(errors,[])
+ console.log('PASS browser crew mining, CPU inventory control, robot assembly and automatic replacement')
  return
  }
  if(process.env.RIDGE_LINES){

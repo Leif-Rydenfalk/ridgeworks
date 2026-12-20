@@ -40,6 +40,33 @@ export function projectPlan(world,c,target=c.project||world.tech.findIndex((_,i)
  const resource=immediate.findIndex((n,k)=>n>have[k])
  return {target,next,steps,waiting,totals,have,missing,steel,smelt,immediate,resource,short:resource<0?0:immediate[resource]-have[resource]}
 }
+// Work backwards through whole batches. One ingot yields three wafers,
+// so downstream stock can remove several upstream batches at once.
+export const cpuTargets=[2,6,12,24,48]
+export function chipPlan(c,target=c.chips?.target||0){
+ const batches=[],immediate=[0,0,0,0,0,0,0]
+ let need=target,power=0
+ for(let i=stages.length-1;i>=0;i--){
+ const [,input,n,out,qty,cost,,extra]=stages[i]
+ const runs=Math.ceil(Math.max(0,need-c.parts[out])/qty)
+ batches[i]=runs;power+=runs*cost
+ if(extra)immediate[extra==='coal'?5:2]+=runs
+ need=runs*n
+ if(input==='quartz')immediate[6]=need
+ }
+ const have=[...c.stock,c.mill.coal,c.parts.quartz]
+ const missing=immediate.map((n,i)=>Math.max(0,n-have[i]))
+ return {batches,immediate,have,missing,power}
+}
+export function setChipTarget(c,p,m){
+ if(p.id!==c.leader)return 'Only the elected leader can change CPU stock targets'
+ if(!c.known.includes(3))return 'Build a workshop first'
+ if(m.revision!==(c.chips?.revision??0))return 'Stock target changed · check the factory'
+ if(m.target!==0&&!cpuTargets.includes(m.target))return 'Choose a CPU stock target'
+ if(!c.autoBuild)for(const w of c.hands)delete w.supply
+ c.chips={target:m.target,revision:m.revision+1}
+ return ''
+}
 export function prepareChips(c){
  c.parts??={quartz:0}
  for(let row of stages)c.parts[row[3]]??=0
