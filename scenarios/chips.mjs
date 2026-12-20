@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {prepare,runPlant,use} from '../rules/index.mjs'
+import {programLine,sampleRule,readMeter} from '../rules/production.mjs'
 import {stages,projectPlan} from '../rules/chips.mjs'
 {
  const world={tech:['Camp','Raft','Boat','Shop','Plane','Rocket'],prereq:[[],[1],[1],[3],[3,4]],recipes:[[8],[4,6],[6,4,6],[4,6,4,5],[4,10,6,6,5]]}
@@ -53,3 +54,42 @@ c.mill.boards=c.mill.steel=1
 assert.equal(use('processor',q),'')
 assert.equal(c.robots,1);assert.equal(c.parts.CPU,1)
 console.log('PASS quartz to CPU to labor robot, coal, power and copper shortages and restart')
+{
+ let crew={id:0,leader:7,known:[3],built:[{k:12},{k:12}],stock:[24,7,0,0,0]}
+ prepare(crew)
+ const leader={id:7},line={gate:18,inputs:[['iron','>=',7],['steel','<',8]]}
+ crew.mill.coal=20
+ assert.ok(programLine(crew,{id:8},12,line,0))
+ assert.ok(programLine(crew,leader,12,{...line,gate:23},0))
+ assert.ok(programLine(crew,leader,12,{gate:19,inputs:[['iron','>=',-1],['foo','<',3]]},0))
+ assert.equal(programLine(crew,leader,12,line,0),'')
+ assert.ok(programLine(crew,leader,12,null,0))
+ runPlant(crew,q)
+ assert.deepEqual([crew.stock[1],crew.mill.coal,crew.mill.steel],[6,19,1])
+ assert.ok(crew.built[0].busy&&!crew.built[1].busy&&crew.built[1].wait==='controller')
+ const memory={gate:22,inputs:[['steel','<',2],['steel','>=',4]]}
+ assert.equal(programLine(crew,leader,12,memory,1),'')
+ runPlant(crew,q);assert.equal(crew.mill.steel,3)
+ crew=JSON.parse(JSON.stringify(crew))
+ runPlant(crew,q);assert.equal(crew.mill.steel,4)
+ crew.mill.steel=2;runPlant(crew,q);assert.equal(crew.mill.steel,2)
+ crew.built[0].off=true;crew.mill.steel=1;runPlant(crew,q)
+ assert.equal(crew.mill.steel,2);assert.equal(crew.built[0].busy,false)
+ assert.equal(programLine(crew,leader,12,null,2),'')
+ runPlant(crew,q);assert.equal(crew.mill.steel,3)
+ crew.routes=[{load:3,crane:{hook:4}},{load:1}];crew.wharves={8:5,24:3}
+ assert.deepEqual(['ashore','aboard','on hook'].map(key=>readMeter(crew,key)),[8,4,4])
+ for(const gate of [18,19,21,22])assert.equal(sampleRule(crew,{gate,inputs:[['ashore','>=',8],['aboard','>=',4]]}).out,[18,19].includes(gate))
+ crew.built=[{k:9,charge:0}];crew.food=1
+ const fruit={gate:18,inputs:[['food','<',4],['wood','>=',0]]}
+ assert.equal(programLine(crew,leader,9,fruit,0),'')
+ for(let n=1;n<=4;n++){
+ runPlant(crew,q)
+ assert.equal(crew.built[0].charge,n%4)
+ assert.equal(crew.built[0].busy,n===4)
+ }
+ runPlant(crew,q)
+ assert.equal(crew.food,4);assert.equal(crew.built[0].wait,'controller')
+ console.log('PASS controlled orchard growth, harvest and automatic hold')
+ console.log('PASS shared floor, competing furnaces, reset-dominant latch, restart, pause, shipping meters and leader permissions')
+}

@@ -1,5 +1,40 @@
+import {evaluateGate} from './rover.mjs'
 import {fabricate,stages} from './chips.mjs'
 import {order,output} from './maritime.mjs'
+// One controller per machine type across a crew's islands. Read the same
+// inventory that the next batch can spend, after any earlier station ran.
+export const machineNames={9:'Orchard',11:'Charcoal kiln',12:'Blast furnace',15:'Irrigation pump',16:'Electronics bench',17:'Power drill',18:'Sawmill',19:'Clinic',20:'Defense tower',21:'Reclaimer',22:'Charging dock',...Object.fromEntries(stages.map(([name],i)=>[27+i,name]))}
+const raw=['wood','iron','copper','titanium','crystal']
+export const readings=[...raw,'coal','fuel','steel','boards','planks','scrap','power','food','robots','quartz',...stages.map(row=>row[3]),'ashore','aboard','on hook']
+export function readMeter(c,key){
+ const i=raw.indexOf(key)
+ if(i>=0)return c.stock[i]
+ if(key==='food'||key==='robots')return c[key]
+ if(key==='ashore')return Object.values(c.wharves||{}).reduce((n,q)=>n+q,0)
+ if(key==='aboard'||key==='on hook')return (c.routes||[]).reduce((n,w)=>n+(key==='aboard'?w.load:w.crane?.hook||0),0)
+ return c.mill[key]??c.parts[key]??0
+}
+export function sampleRule(c,rule){
+ const vals=rule.inputs.map(([key,op,n])=>{
+ const value=readMeter(c,key)
+ return op==='<'?value<n:value>=n})
+ return {vals,out:evaluateGate({k:rule.gate,out:rule.out},vals)}
+}
+export function programLine(c,p,k,rule,revision){
+ if(p.id!==c.leader)return 'Only the elected leader can change factory rules'
+ if(!c.known.includes(3))return 'Research Workshop first'
+ if(!Number.isInteger(k)||!Object.hasOwn(machineNames,k))return 'Choose a production line'
+ if(revision!==(c.lineRevision?.[k]||0))return 'Rule changed · reload the line'
+ if(rule!==null){
+ if(![18,19,21,22].includes(rule?.gate)||!Array.isArray(rule.inputs)||rule.inputs.length!==2||
+ !rule.inputs.every(a=>Array.isArray(a)&&a.length===3&&readings.includes(a[0])&&['<','>='].includes(a[1])&&Number.isInteger(a[2])&&a[2]>=0&&a[2]<=9999))return 'Check both sensor settings'
+ }
+ c.lines??={};c.lineRevision??={}
+ if(rule===null)delete c.lines[k]
+ else c.lines[k]={gate:rule.gate,inputs:rule.inputs.map(a=>a.slice()),out:false}
+ c.lineRevision[k]=revision+1
+ return ''
+}
 // Production, farming and settlement. Local units exchange with the tribe on each six-second turn.
 export function production(add){
  const station=(id,title,tip,cost,k)=>add(id,'Structures',title,tip,cost,({p,c,a,height,dist,delegate})=>{
@@ -52,6 +87,7 @@ export function production(add){
 }
 export function runPlant(c,world){
  const {t,islands,monsters,dist,group}=world
+ for(const b of c.built)if(b.off){b.busy=false;delete b.wait}
  const m=c.mill,active=c.built.filter(b=>!b.off),count=k=>active.filter(b=>b.k===k).length
  m.capacity=40*count(14);m.foodCap=500+200*count(10)
  m.generation=active.reduce((n,b)=>n+output(b),0)
@@ -60,10 +96,17 @@ export function runPlant(c,world){
  for(let b of active.sort((x,y)=>(priority(x.k)<0?9:priority(x.k))-(priority(y.k)<0?9:priority(y.k)))){
  let a=islands[b.source]
  b.busy=false
+ const rule=c.lines?.[b.k]
+ if(b.wait==='controller')delete b.wait
+ if(rule){
+ const {out}=sampleRule(c,rule)
+ rule.out=out
+ if(!out){b.wait='controller';continue}
+ }
  if(stages[b.k-27]){energy-=fabricate(c,b,energy);continue}
  switch(b.k){
  case 8:for(let p of group)if(dist(b,p)<5)p.water=p.kit.flask?8:2;break
- case 9:if(++b.charge>=4){c.food+=m.compost?7:3;if(m.compost)m.compost--;b.charge=0};break
+ case 9:if(++b.charge>=4){b.busy=true;c.food+=m.compost?7:3;if(m.compost)m.compost--;b.charge=0};break
  case 11:if(c.stock[0]>=2){c.stock[0]-=2;m.fuel+=3;b.busy=true}break
  case 12:{
  // A small batch of pit charcoal is less efficient than a dedicated kiln.

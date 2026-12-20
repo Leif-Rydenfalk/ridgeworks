@@ -91,6 +91,14 @@ To ship a rover, open Build → Cargo routes. A crew can charter one sailboat pe
 
 On an ore island with a rover, the boat waits for rover deliveries at the wharf. The route panel shows ore ashore and aboard. Each standard boat carries up to eight units back to the home inventory. Camp-to-boat loading is automatic. Hand gathering and worker assignments retain their existing delivery rules.
 
+### Factory controls
+
+Open Build → Factory controls after researching Workshop. Everyone can preview sensor values. The elected leader can save one rule for each machine type across the crew's islands. Machines check it in production order every six seconds, so two furnaces will see different stock levels if the first burns a batch. A rule grants permission to run. Materials, power and manual pauses still apply.
+
+To keep six iron available for boats, select Blast furnace. Set A to steel below 12, B to iron at least 7 and choose AND. When iron falls to six, the next furnace waits. Clear rule restores normal operation.
+
+OR allows either signal. XOR requires exactly one. Latch starts on A and stops on B, with B taking priority. Try A below four steel and B at least twelve steel. The furnace stays on between these limits until it reaches twelve. The latch survives restarts and resets when you edit the rule. The battery sensor reads stored power before the production turn. Ashore, aboard and on hook sum cargo across the crew's sailing routes.
+
 ### Wind cranes on sailing routes
 
 After Workshop research, open Build → Cargo routes. Six wood and two steel install a wind crane at a claimed ore island and reinforce that route's boat for sixteen units. The crane takes wharf stock first. A stationed rover supplies the wharf. Without one, the crew can collect from the deposit. Wind and suspended mass set the winch speed. Try four versus sixteen per trip and compare the last trip's deliveries per minute. Watch opens a camera at a nearby crane. Escape returns to the player.

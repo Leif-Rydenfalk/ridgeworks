@@ -9,7 +9,7 @@ const host=fork(resolve('host.mjs'),[],{cwd:dir,env:{...process.env,RIDGE_SCENAR
 async function main(){
  const [{port}]=await once(host,'message')
  const browser=await chromium.launch({executablePath:process.env.CHROME||'/usr/bin/google-chrome',args:['--enable-unsafe-swiftshader']})
- const page=await browser.newPage({deviceScaleFactor:process.env.RIDGE_PATROL||process.env.RIDGE_SAMPLE||process.env.RIDGE_SORTIE ? .48 : process.env.RIDGE_CHASSIS||process.env.RIDGE_BELT||process.env.RIDGE_FREIGHT ? .55 : 1,viewport:{width:1152,height:720}})
+ const page=await browser.newPage({deviceScaleFactor:process.env.RIDGE_PATROL||process.env.RIDGE_SAMPLE||process.env.RIDGE_SORTIE ? .48 : process.env.RIDGE_CHASSIS||process.env.RIDGE_BELT||process.env.RIDGE_FREIGHT ? .55 : process.env.RIDGE_LINES ? .6 : 1,viewport:{width:1152,height:720}})
  const errors=[]
  page.on('pageerror',e=>{console.error(e);errors.push(e.message)})
  const shot=name=>page.screenshot({path:join(dir,name+'.jpg'),quality:80})
@@ -169,6 +169,37 @@ async function main(){
  assert.deepEqual(cargo.filter(Boolean),[3,4])
  assert.deepEqual(errors,[])
  console.log('PASS browser mine and return, 4 crystal debited from asteroid and banked at Juniper')
+ return
+ }
+ if(process.env.RIDGE_LINES){
+ page.setDefaultTimeout(90000)
+ await page.goto('http://127.0.0.1:'+port)
+ await page.locator('#info').filter({hasText:'Board Motorboat'}).waitFor()
+ const panel=async()=>{
+ await press('b');await page.getByRole('button',{name:'Factory controls',exact:true}).click()
+ await page.getByLabel('Production line').selectOption('12')
+ }
+ await panel()
+ await page.getByLabel('Threshold A').fill('0')
+ await page.locator('#preview').filter({hasText:'Hold batch'}).waitFor()
+ await page.getByRole('button',{name:'Apply rule'}).click()
+ await page.locator('#lineStatus').filter({hasText:'Rule active'}).waitFor()
+ await page.locator('#machineState').filter({hasText:'1 held by rule'}).waitFor()
+ await shot('line')
+ await press('Escape');await panel()
+ assert.equal(await page.getByLabel('Threshold A').inputValue(),'0')
+ await page.getByLabel('Logic gate').selectOption('22')
+ await page.getByLabel('Threshold A').fill('50')
+ await page.getByLabel('Sensor B').selectOption('steel')
+ await page.getByLabel('Threshold B').fill('60')
+ await page.locator('#preview').filter({hasText:'Allow batch'}).waitFor()
+ await page.getByRole('button',{name:'Apply rule'}).click()
+ await page.locator('#lineStatus').filter({hasText:'Rule active'}).waitFor()
+ await shot('latch')
+ await page.getByRole('button',{name:'Clear rule'}).click()
+ await page.locator('#lineStatus').filter({hasText:'No rule installed'}).waitFor()
+ assert.deepEqual(errors,[])
+ console.log('PASS browser factory preview, furnace hold, retained rule, latch and removal')
  return
  }
  if(process.env.RIDGE_FREIGHT){

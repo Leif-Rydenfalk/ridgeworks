@@ -473,6 +473,27 @@ const clouds=group(s),heavens=group(s)
  st.textContent=`body{overscroll-behavior:none}header button{width:auto;padding:0 14px;font:19px C}#wide{font-size:27px}#stock,#route,#cross{position:fixed;pointer-events:none}#stock{top:84px;right:24px;padding:10px 14px;background:#132226e8;border-radius:9px;font:16px/1.55 B;text-align:right}#route{transform:translate(-50%,-50%);font:19px C;text-shadow:0 2px 3px #123,0 0 5px #123}#cross{left:50%;top:50%;transform:translate(-50%,-50%);font-size:22px;text-shadow:0 1px 3px #123}nav button{height:60px;font:18px C;padding-bottom:8px;width:clamp(62px,8vw,115px)}nav button i{position:static;font-size:13px;color:#ffbf52}#info{bottom:83px;padding:6px 12px}#menu{z-index:7;width:min(550px,92vw)}#menu h2{margin-top:14px}#menu button{display:inline-flex;width:auto;margin:3px;font-size:17px}#menu input{font:16px B;width:130px;padding:7px;border-radius:5px}#menu p{margin:6px 0}#toast{z-index:9}canvas:focus{outline:none}#roster{max-height:25vh;overflow:auto} @media(max-width:760px){#stock{font-size:12px;top:55px;right:10px}header button{font-size:15px;padding:0 7px}#info{bottom:80px}#keys{display:none}}`
  st.textContent+=`
  .voyage [hidden]{display:none!important}
+ #menu[data-page=lines]{width:min(570px,94vw);background:#102527;padding:22px}
+ #menu[data-page=lines]>button:first-of-type{float:right}
+ #menu[data-page=lines] h2{margin:14px 0 8px;font-size:28px}
+ #logic{margin-top:12px;border:1px solid #406260;border-radius:12px;padding:16px;background:#193635}
+ #logic label{display:flex;align-items:center;justify-content:space-between;gap:10px;font:20px C}
+ #logic select,#menu #logic input{min-width:0;width:100%;border-radius:6px;border:1px solid #597675;color:white;background:#102727;padding:9px 6px;font:16px B}
+ #logic #machine{width:60%;font:20px C;color:#ffca70}
+ #logic .sense{display:grid;grid-template-columns:18px 1fr 54px 80px 95px;gap:8px;align-items:center;margin:9px 0}
+ #logic .combine,#logic .buttons,#logic .preview{display:flex;align-items:center;gap:9px}
+ #logic .combine{border-top:1px solid #456565;padding-top:12px;font:14px B;color:#d1e3df}
+ #logic #gate{width:95px;flex-shrink:0}
+ #logic .preview{justify-content:space-between;font:19px C;background:#0e2729;padding:11px 14px;margin:13px 0 9px;border-radius:7px}
+ #logic output{font:18px C;text-align:right}
+ #logic [data-lit=true]{color:#73f1c1}
+ #logic [data-lit=false]{color:#ffbe71}
+ #menu #logic button{margin:0;padding:8px 10px}
+ #menu #applyLine{background:#ffbc48;color:#132527}
+ #menu #logic button:disabled{opacity:.46;cursor:default}
+ #logic #lineStatus,#logic #machineState{font-size:13px;margin:9px 0;color:#b7d4ce}
+ #lineList button{color:#9de8d2}
+ @media(max-width:520px){#menu[data-page=lines]{padding:12px}#logic{padding:10px}#logic .sense{grid-template-columns:14px 1fr 44px 55px 64px;gap:4px}#logic output{font-size:14px}#menu #logic button{padding:6px;font-size:15px}#logic select{font-size:14px}}
  #menu[data-page=routes]{width:min(540px,94vw)}
  .voyage{background:#214044;border:1px solid #4c7375;border-radius:12px;padding:12px 14px;margin:10px 0}
  .voyage strong{font:22px C;text-transform:capitalize}
@@ -765,16 +786,120 @@ const clouds=group(s),heavens=group(s)
  function vehicleRoster(){
  return [...snap.parked,...snap.ships].filter(b=>b.crew===me[2]&&b.transfer==null&&!b.reserved)
  }
+ function lineEditor(el){
+ el.insertAdjacentHTML('beforeend',`<h2>Factory controls</h2>
+ <p>One rule runs every machine of this type across your islands. Each machine checks the current stock before starting a batch.</p>
+ <div id="lineList"></div>
+ <section id="logic">
+ <label>Production line<select id="machine" aria-label="Production line"></select></label>
+ <p id="machineState"></p>
+ <div id="meters"></div>
+ <div class="combine"><select id="gate" aria-label="Logic gate"><option value="18">AND</option><option value="19">OR</option><option value="21">XOR</option><option value="22">Latch</option></select><span id="explain"></span></div>
+ <div class="preview">Preview <strong id="preview"></strong></div>
+ <div class="buttons"><button id="applyLine">Apply rule</button><button id="removeLine">Clear rule</button><button id="reloadLine">Reload</button></div>
+ <p id="lineStatus" role="status"></p>
+ </section>`)
+ const machine=$('machine'),gate=$('gate'),meters=$('meters')
+ const names={fuel:'Charcoal',power:'Battery',boards:'Circuit boards',ashore:'Ore at wharves',aboard:'Ore on boats','on hook':'Ore on hooks'}
+ const rows=['A','B'].map(letter=>{
+ const row=document.createElement('div')
+ row.className='sense'
+ row.innerHTML='<b>'+letter+'</b><select aria-label="Sensor '+letter+'"></select><select aria-label="Comparison '+letter+'"><option value="&gt;=">≥</option><option value="&lt;">&lt;</option></select><input aria-label="Threshold '+letter+'" type="number" min="0" max="9999" step="1" required><output></output>'
+ const [,key,op,n,out]=row.children
+ for(const name of readings)key.add(new Option(names[name]||name[0].toUpperCase()+name.slice(1),name))
+ meters.append(row)
+ return {key,op,n,out}
+ })
+ const defaults={
+ 9:['food',80],11:['fuel',12,'wood',10],12:['steel',12,'iron',7],15:['food',80],16:['boards',10,'copper',5],
+ 17:['iron',60],18:['planks',24,'wood',11],19:['food',9999,'food',5],20:['power',9999],21:['scrap',9999],22:['iron',80]
+ }
+ const built=k=>snap.crew.built.filter(b=>b.k===+k)
+ const kinds=Object.keys(machineNames).sort((a,b)=>Number(!!built(b).length)-Number(!!built(a).length))
+ for(const k of kinds)machine.add(new Option(machineNames[k],k))
+ if(built(12).length)machine.value='12'
+ let revision,dirty=false,waiting=false,listing='',timer
+ const pending=new Set()
+ const signatureOf=rule=>rule?JSON.stringify([rule.gate,rule.inputs]):'clear'
+ function read(){
+ return {gate:+gate.value,inputs:rows.map(r=>[r.key.value,r.op.value,r.n.valueAsNumber])}
+ }
+ function load(){
+ const c=snap.crew,k=machine.value
+ const stage=world.stages[k-27]
+ const [product,target,key='wood',floor=0]=defaults[k]||[stage?.[3],12,stage?.[1],stage?.[2]]
+ const rule=c.lines?.[k]||{gate:18,inputs:[[product,'<',target],[key,'>=',floor]]}
+ gate.value=rule.gate
+ rows.forEach((r,i)=>{const [key,op,n]=rule.inputs[i];r.key.value=key;r.op.value=op;r.n.value=n})
+ revision=c.lineRevision?.[k]||0;dirty=waiting=false;pending.clear();clearTimeout(timer)
+ update()
+ }
+ function update(){
+ const c=snap.crew,k=machine.value,rule=c.lines?.[k],current=c.lineRevision?.[k]||0
+ const changed=revision!==current,allowed=c.leader===id&&c.known.includes(3)
+ // Rendering can lag behind the network. Only acknowledge the revision and
+ // exact settings submitted by this editor, even after a delayed reply.
+ if(changed){
+ clearTimeout(timer)
+ if(!dirty&&!pending.size)return load()
+ if(revision+1===current&&pending.has(signatureOf(rule))){
+ if(signatureOf(rule)===signatureOf(read())||(!rule&&!dirty))return load()
+ revision=current;pending.clear();waiting=false;dirty=true
+ return update()
+ }
+ waiting=false
+ }
+ const line=built(k),paused=line.filter(b=>b.off).length,held=line.filter(b=>!b.off&&b.wait==='controller').length
+ $('machineState').textContent=line.length?line.length+' built · '+line.filter(b=>!b.off&&b.busy).length+' active last turn · '+held+' held by rule · '+paused+' paused':'No machines built yet. You can plan this line in advance.'
+ if(k==='9'&&line.length)$('machineState').textContent+=' · Growth '+line.map(b=>(b.charge||0)+'/4').join(', ')
+ const saved=Object.keys(c.lines||{}),signature=saved.join(',')
+ if(listing!==signature){
+ listing=signature
+ const list=$('lineList');list.replaceChildren()
+ for(const type of saved){
+ const b=document.createElement('button');b.textContent=machineNames[type];b.onclick=()=>{machine.value=type;load()};list.append(b)
+ }}
+ for(const field of el.querySelectorAll('#logic select,#logic input,#reloadLine,#lineList button')){
+ if(field.disabled!==waiting)field.disabled=waiting
+ }
+ const draft=read(),valid=rows.every(r=>r.n.validity.valid)
+ const {vals,out}=sampleRule(c,{...draft,out:!dirty&&rule?.out})
+ rows.forEach((r,i)=>{
+ r.out.textContent=readMeter(c,r.key.value)+' · '+(r.n.validity.valid?(vals[i]?'ON':'OFF'):'?')
+ r.out.dataset.lit=!!(r.n.validity.valid&&vals[i])
+ })
+ $('explain').textContent=({18:'Run when both sensors are on.',19:'Run when either sensor is on.',21:'Run when exactly one is on.',22:'A starts the line. B stops it and wins a tie. Otherwise keep the previous state.'})[draft.gate]
+ $('preview').textContent=!valid?'Check thresholds':out?'Allow batch':'Hold batch'
+ $('preview').dataset.lit=!!(valid&&out)
+ $('applyLine').disabled=!allowed||!valid||waiting||changed||!!rule&&!dirty
+ $('removeLine').disabled=!allowed||!rule||waiting||changed
+ $('lineStatus').textContent=!c.known.includes(3)?'Research Workshop to apply rules.':!allowed?'Only the elected leader can save rules.':changed?'Changed by another player. Reload to see the current rule.':waiting?'Saving…':!valid?'Enter whole numbers from 0 to 9999.':dirty?'Unsaved changes · applying resets latch memory.':rule?'Rule active · checked every 6 seconds.':'No rule installed · showing a suggested setting.'
+ }
+ function submit(rule){
+ clearTimeout(timer);pending.add(signatureOf(rule));waiting=true
+ if(!rule)dirty=false
+ update()
+ send('line',{n:+machine.value,revision,rule})
+ timer=setTimeout(()=>{if(waiting&&dialog==='lines'&&el.refreshLines===update){waiting=false;update()}},4000)
+ }
+ $('applyLine').onclick=()=>submit(read())
+ $('removeLine').onclick=()=>submit(null)
+ $('reloadLine').onclick=machine.onchange=load
+ gate.onchange=meters.oninput=()=>{dirty=true;update()}
+ el.refreshLines=update
+ load()
+ }
  function openPanel(which){
  dockView=null
  if(which)placement=null
- release();if(which)document.exitPointerLock?.();freeLook=false;dialog=which;let el=$('menu');el.refreshHauling=null;el.refreshFerries=null;el.hidden=!which;el.dataset.page=which
+ release();if(which)document.exitPointerLock?.();freeLook=false;dialog=which;let el=$('menu');el.refreshHauling=null;el.refreshLines=null;el.refreshFerries=null;el.hidden=!which;el.dataset.page=which
  if(!which){focusGame();return}
  el.innerHTML='<b>RIDGEWORKS  /  '+which.toUpperCase()+'</b>'
  function btn(name,fn){let b=document.createElement('button');b.textContent=name;b.onclick=fn;el.append(b)}
  function line(text,type='p'){let p=document.createElement(type);p.textContent=text;el.append(p)}
  btn('Return · Esc',()=>openPanel(''))
  if(['tools','build'].includes(which)&&!snap)return line('Waiting for the server…')
+ if(which==='lines'){lineEditor(el);return}
  if(which==='tools'){toolMenu(btn,line,el);return}
  function ferryPanel(){
  const panel=document.createElement('section');el.append(panel)
@@ -900,6 +1025,7 @@ const clouds=group(s),heavens=group(s)
  btn('Vehicles & research',()=>openPanel('craft'))
  btn('Cargo routes',()=>openPanel('routes'))
  line('Production','h2')
+ btn('Factory controls',()=>openPanel('lines'))
  btn('Rock to CPU',()=>{tab='Chip factory';openPanel('tools')})
  btn('Lift or place a machine · U',()=>{send('lift');openPanel('')})
  btn('Machines and marine generators',()=>{tab='Marine power';openPanel('tools')})
@@ -1040,7 +1166,7 @@ const clouds=group(s),heavens=group(s)
  onkeydown=e=>{
  let k=e.key.toLowerCase()
  if(dockView){dockView=null;if(k==='escape')return}
- if(e.target instanceof HTMLInputElement&&k!=='escape')return
+ if((e.target instanceof HTMLInputElement||dialog==='lines')&&k!=='escape')return
  if(!awake&&!dialog&&!e.ctrlKey&&!e.altKey){wake();if(k==='enter'||k===' '){e.preventDefault();return}}
  if(k==='escape'&&freeLook){freeLook=false;return}
  if(k==='tab'||k===' ')e.preventDefault()
@@ -1085,7 +1211,8 @@ const clouds=group(s),heavens=group(s)
  if(d.private){extra=d.private;return}
  if(d.notice)return toast(d.notice)
  if(d.launch){goScenario('launch');return}
- const before=me?.[7];snap=d;snapshotAt=performance.now();me=d.people.find(p=>p[0]===id);if(!me)return
+ const before=me?.[7],priorCrew=snap?.crew;snap=d;snapshotAt=performance.now();me=d.people.find(p=>p[0]===id);if(!me)return
+ if(dialog==='lines'&&priorCrew!==snap.crew)$('menu').refreshLines?.()
  if(before&&!me[7]){first=oldFirst;zoom=oldZoom;pitch=-.18;$('cross').hidden=!first}
  if(me[7]&&!before){$('toast').hidden=true;oldFirst=first;oldZoom=zoom;placement=null;yaw=me[13];lastBearing=yaw;pitch=-.14;locator=0
  if(me[7]>=3){first=false;zoom=me[7]===5?7:me[7]===3?13:19;pitch=-.29;

@@ -1,5 +1,6 @@
 // Ridgeworks shared archipelago
 import {list,moveKit,runPlant,govern,equip,prepare,use,privateState} from './rules/index.mjs'
+import {programLine} from './rules/production.mjs'
 import {stages,fabricate,steelCost,projectPlan} from './rules/chips.mjs'
 import {packFleet,packOrbit,readControls,cruiseLimit,packMotion,motionPatch,withDistant} from './rules/snapshot.mjs'
 import {makePatrols,advancePatrols,patrolHit,reroute,contacts,freshYard,describe,commission,advanceYards,aimTarget} from './rules/orbital.mjs'
@@ -208,6 +209,10 @@ function act(p,m){
  if(Number.isFinite(m.yaw))p.face=m.yaw%(Math.PI*2)
  p.keys=typeof m.keys==='string'?m.keys.slice(0,14):'';p.last=t;return}
  let c=crews[p.crew],a=nearby(p),near=distance(a,p)<a.radius+4&&p.y<6,arg=Number.isInteger(m.n)?m.n:-1
+ if(m.op==='line'){
+ const error=programLine(c,p,arg,m.rule,m.revision)
+ return tell(p,error||(m.rule?'Factory rule saved · next production turn':'Automatic control removed'))
+ }
  if(m.op==='destination'){
  if(!islands[arg])return
  const {x,z,tier}=islands[arg]
