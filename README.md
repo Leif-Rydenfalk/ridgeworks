@@ -97,6 +97,8 @@ The four mounts and three sail and steering options give 128 layouts. Hover over
 
 With every float fitted, the raft is 4.08 m wide and carries twelve crates. Leave clearance beside piers. Move the outer crates off a side before removing its floats.
 
+**Save raft blueprint** records the sail, centerboard, rudder and each float position while anchored. Open **Vehicles → Crew blueprints** from land to see your team's designs. The elected leader can order copies up to the five-raft limit. A helper or robot gathers missing timber and builds each empty raft at home, after any active tribe project. Each costs eight wood plus its fitted parts. Stopping returns timber from unfinished construction. A blocked launch stops the batch and returns the last payment. Completed boats stay afloat.
+
 The rig stays with the raft when the pilot changes or the tribe sends it on a trade voyage. Automated cargo routes use a separate fleet.
 
 Boarding your own parked boat within 10 metres of the island's shoreline keeps it moored while you load up or invite a navigator. Press W or S to cast off. Engaging autopilot, cruise or drift also releases the line. Press J to switch to an anchor. Throttle alone cannot raise a manually dropped anchor.

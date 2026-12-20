@@ -94,6 +94,7 @@ async function connect(legacy=!!process.env.RIDGE_LEGACY,fastOrbit=false,cookie,
  if(Number.isInteger(d.payload)){c.load=d.payload;c.manifest=d.manifest}
  if(d.impulse)c.impulse=d.impulse
  if(d.patrolHit)c.hit=d
+ if(d.raftRejected)c.raftRejected=d.notice
  if(d.design){c.designs??=new Map();c.designs.set(d.design,d)}
  if(d.people||d.fleet){
  if(d.people&&!c.snap)c.initial=d
@@ -309,9 +310,34 @@ try{
  }
  await until(()=>rigger.deck?.capacity?.join()==='6,6','expanded racks')
  assert.equal(rigger.deck.revision,4)
+ observer.send('saveRaft',{id,n:121})
+ rigger.send('saveRaft',{id,n:120})
+ await pause(240)
+ assert.ok(!observer.snap.crew.raftPlans)
+ assert.equal(observer.raftRejected,'Anchor your sailing raft first')
+ assert.equal(rigger.raftRejected,'Check your fitted parts again')
+ for(let i=0;i<2;i++)rigger.send('saveRaft',{id,n:121})
+ await until(()=>observer.snap.crew.raftPlans?.length,'crew blueprint')
+ assert.deepEqual(observer.snap.crew.raftPlans,[121])
+ const copies={n:2,rig:121,revision:0}
+ observer.send('printRaft',copies)
+ rigger.send('printRaft',{...copies,n:5})
+ rigger.send('printRaft',{...copies,rig:127})
+ await pause(240)
+ assert.ok(!observer.snap.crew.raftOrder)
+ rigger.send('printRaft',copies);rigger.send('printRaft',copies)
+ await until(()=>observer.snap.crew.raftRevision===1,'one accepted batch')
  await stop();await start('midgame','refit')
  const dock=await connect()
  await until(()=>dock.snap?.parked.some(b=>b.id===id&&b.rig===121&&b.deckRevision===4),'refit survives restart')
+ assert.deepEqual(dock.snap.crew.raftPlans,[121])
+ await until(()=>dock.snap.crew.raftRevision===2,'workers finish after restart')
+ const launches=()=>dock.snap.parked.filter(b=>b.id!==id&&b.crew===0&&b.type===1&&b.rig===121)
+ await until(()=>launches().length===2,'two matching boats')
+ dock.send('printRaft',copies)
+ await pause(250)
+ assert.equal(dock.snap.crew.raftRevision,2)
+ console.log('PASS crew blueprint access, stale batch, restart and two exact launches')
  console.log('PASS shared rig, owner check, furl, duplicate float orders and persistent wing sail with twelve slots')
  await stop()
  }

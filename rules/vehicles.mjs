@@ -1,9 +1,9 @@
 import {stopDrums} from './rover.mjs'
-import {cutsPier} from './harbor.mjs'
+import {cutsPier,blocksRail} from './harbor.mjs'
 // One hull per construction order. Technology alone never occupies a seat.
 export const hullTypes=[1,2,4,5]
 export const reach=3.8
-export function launchHull(c,type,home,height,crews=[c]){
+export function launchHull(c,type,home,height,crews=[c],rig){
  const plane=type>=4
  const x0=type===5?-17:plane?20:type===1?-5.5:3
  const z0=plane?-10:-home.radius-3.5
@@ -14,7 +14,11 @@ export function launchHull(c,type,home,height,crews=[c]){
  if(crews.some(w=>[...w.hulls,...(w.routes||[])].some(b=>!b.atSea&&Math.hypot(b.x-x,b.z-z)<(plane||b.type===4?10:5))))continue
  if(c.built.some(b=>!b.atSea&&Math.hypot(b.x-x,b.z-z)<(plane?5:2.5)))continue
  const hull={id:c.hulls.length+1,type,x,z,y:plane?y:.34,r:angle,driver:0}
+ if(type===1&&rig!==undefined)hull.rig=rig
  if((!plane||type===4)&&crews.some(w=>w.built.some(b=>b.k===2&&cutsPier(b,hull))))continue
+ if(hull.rig!==undefined){
+ if(crews.some(w=>[...w.hulls,...(w.routes||[])].some(o=>blocksRail(hull,o))))continue
+ }
  c.hulls.push(hull)
  return hull
  }

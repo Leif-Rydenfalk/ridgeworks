@@ -6,7 +6,7 @@ import {packFleet,packOrbit,flightBase,flightDelta,readControls,cruiseLimit,pack
 import {makePatrols,advancePatrols,patrolHit,reroute,contacts,freshYard,describe,commission,scheduleShips,startQueued,yardNeeds,advanceYards,aimTarget} from './rules/orbital.mjs'
 import {tradeOrder,tradeView} from './rules/trade.mjs'
 import {voyagePorts,deckStatus,handleDeck,flow,sailing,order,labor,installCrane,supplyProject,stopProject,charter,freight,helm,berth,shipment,restock} from './rules/maritime.mjs'
-import {flightMass,carried,cutsPier,deckHeight,landing,harborContacts,payloadKg,sinkage,driftYaw,mass,refit,rudderGain} from './rules/harbor.mjs'
+import {flightMass,carried,cutsPier,deckHeight,landing,harborContacts,payloadKg,sinkage,driftYaw,mass,refit,raftWood,rudderGain} from './rules/harbor.mjs'
 import {parking,bookFerry,recall} from './rules/ferry.mjs'
 import {reaperPlan,cutDeposit,haul,setHauling,loadRover,unloadRover,trailPlan,roverSpec,roverObstacles,driveRover,depot,loadSize} from './rules/rover.mjs'
 import {recoveryPower,requestLift,advanceLift,hullTypes,reach,launchHull,clearStarterLane,board,trackHull,park,embark,detach,followPilot,passHelm} from './rules/vehicles.mjs'
@@ -182,7 +182,7 @@ function nearby(p){
  p.nearest={node,x:p.x,z:p.z,safe2:(next-first)**2/4}
  return node
 }
-function tell(p,text){if(peers.get(p.id)?.open)peers.get(p.id).send(JSON.stringify({notice:text}))}
+function tell(p,text,details){if(peers.get(p.id)?.open)peers.get(p.id).send(JSON.stringify({notice:text,...details}))}
 function members(id){return [...players.values()].filter(x=>x.awake&&x.crew===id)}
 function elect(c){
  let group=members(c.id),count=id=>Object.values(c.votes).filter(x=>x===id).length
@@ -273,6 +273,34 @@ function act(p,m){
  driver.privateAt=undefined
  const mate=players.get(driver.hull.passenger)
  if(mate)mate.privateAt=undefined
+ return
+ }
+ if(m.op==='saveRaft'){
+ const b=p.hull
+ if(p.mode!==1||!b||b.type!==1||b.id<1||b.driver!==p.id||!c.hulls.includes(b)||!p.kit.anchor)return tell(p,'Anchor your sailing raft first',{raftRejected:true})
+ if(b.id!==m.id||(b.rig||0)!==arg)return tell(p,'Check your fitted parts again',{raftRejected:true})
+ c.raftPlans??=[]
+ if(c.raftPlans.includes(arg))return tell(p,'Design already saved')
+ c.raftPlans.push(arg)
+ return tell(p,'Raft blueprint saved')
+ }
+ if(m.op==='printRaft'){
+ if(p.id!==c.leader)return tell(p,'Only the elected leader can order rafts')
+ if(m.revision!==(c.raftRevision||0))return tell(p,'The raft order has changed')
+ if(c.raftOrder){
+ if(arg!==0)return tell(p,'Finish the current raft order first')
+ const site=c.sites.find(b=>b.rig!==undefined&&b.tech===1)
+ if(site){c.stock[0]+=site.paid[0];c.sites.splice(c.sites.indexOf(site),1)}
+ delete c.raftOrder;c.raftRevision++
+ c.raftStatus=site?'Stopped · unused timber returned':'Stopped'
+ if(!c.autoBuild)for(const w of c.hands)delete w.supply
+ return
+ }
+ if(!c.raftPlans?.includes(m.rig)||arg<1||!c.known.includes(1))return tell(p,'Choose a saved raft')
+ if(c.sites.some(b=>b.tech===1)||c.hulls.filter(b=>b.type===1).length+arg>5)return tell(p,'Check available raft berths')
+ c.raftOrder={rig:m.rig,total:arg,left:arg}
+ c.raftRevision=m.revision+1
+ c.raftStatus='Checking timber'
  return
  }
  if(m.op==='refit'){
@@ -510,6 +538,7 @@ function act(p,m){
  return}
  if(m.op==='research'){
  let tier=arg>=1&&arg<=5?arg:tech.findIndex((n,i)=>i>0&&!c.known.includes(i))
+ if(tier===1&&c.raftOrder)return tell(p,'Finish the raft order first')
  if((c.known.includes(tier)&&!hullTypes.includes(tier))||c.sites.some(b=>b.tech===tier))return
  let steel=steelCost[tier]||0
  if(c.mill.steel<steel)return tell(p,'Smelt '+steel+' steel in Craft or a blast furnace')
@@ -561,13 +590,21 @@ function act(p,m){
  }
  if(m.op==='trade'&&crews[arg])return tell(p,tradeOrder(c,m,crews,islands,t,p.tradeIdentity)||'Trade updated')
 }
-function queueTech(c,tier){
- const home=islands[c.id],cost=recipes[tier-1],steel=steelCost[tier]
+function dispatchRaft(c,fields=islands,now=t){
+ const q=c.raftOrder,site=c.sites.find(b=>b.tech===1)
+ const timber=raftWood(q.rig)
+ const status=supplyProject(c,{immediate:[site?0:timber],have:c.stock},fields,now)
+ if(site||c.stock[0]<timber||c.gov.strike>now){c.raftStatus=status;return}
+ c.raftStatus=queueTech(c,1,q.rig)||'Building raft'
+}
+function queueTech(c,tier,rig){
+ const home=islands[c.id],cost=rig===undefined?recipes[tier-1]:[raftWood(rig)],steel=steelCost[tier]
  if(c.sites.some(b=>b.tech===tier))return 'Already queued'
  if(c.hulls.filter(b=>b.type===tier).length>=5)return 'Five of this design already built'
  if(c.mill.steel<steel||cost.some((n,i)=>n>c.stock[i]))return 'Waiting for supplies'
  const q={x:home.x+2,z:home.z-home.radius+10,source:c.id,r:0,tech:tier,paid:cost,steel}
  q.y=beachHeight(home,q.x,q.z)
+ if(rig!==undefined)q.rig=rig
  const error=order(c,q,true)
  if(error)return error
  c.mill.steel-=steel;cost.forEach((n,i)=>c.stock[i]-=n)
@@ -642,6 +679,7 @@ function step(dt){
  let old=t;t+=dt;advanceSites(sitesOnPlanets,worlds,t);spaceBattle(dt);for(let c of crews){if(c.routes.length||c.exchange&&!c.exchange.closed)freight(c,dt,islands,beachHeight,crews,t);if(c.hands.length||c.jobs[0]+c.jobs[2]+c.robots)labor(c,dt,t,islands,gatherAt,beachHeight,crews)
  if(Math.floor(t)!==Math.floor(old)){
  if(c.autoBuild)dispatch(c)
+ else if(c.raftOrder)dispatchRaft(c)
  else{
  const y=yards[c.id]
  if(y.batch)startQueued(c,y,targetsForFleet)
@@ -1101,7 +1139,7 @@ function broadcast(){
  }
  return {...view,bill,needs,status,stock:[c.stock[1],c.mill.steel,c.parts.CPU]}
  })
- const crewView=crews.map(({hands,routes,hulls,exchange,...c})=>({...c,schedule:schedules[c.id],freight:orders[c.id],ports:voyagePorts(crews[c.id],islands),manualOre:hulls.reduce((s,b)=>s+carried(b),0),seats:seats[c.id],trade:tradeView(crews[c.id],crews,islands),belt:belt[c.id],operations:operations[c.id],owned:islands.filter(a=>a.owner===c.id&&a.tier).map(a=>a.id),routes:routes.map(w=>({target:w.target,targetStock:w.targetStock,reserve:w.reserve,revision:w.revision,load:w.load,off:w.off,deliveries:w.deliveries,ferry:w.ferry,batch:w.batch||8,crane:w.crane&&{swing:w.crane.swing,lift:w.crane.lift,capacity:w.crane.capacity,hook:w.crane.hook,cycles:w.crane.cycles},lastRun:w.lastRun,state:shipment(w),kg:payloadKg(w)}))}))
+ const crewView=crews.map(({hands,routes,hulls,exchange,...c})=>({...c,raftBerths:5-hulls.filter(b=>b.type===1).length,schedule:schedules[c.id],freight:orders[c.id],ports:voyagePorts(crews[c.id],islands),manualOre:hulls.reduce((s,b)=>s+carried(b),0),seats:seats[c.id],trade:tradeView(crews[c.id],crews,islands),belt:belt[c.id],operations:operations[c.id],owned:islands.filter(a=>a.owner===c.id&&a.tier).map(a=>a.id),routes:routes.map(w=>({target:w.target,targetStock:w.targetStock,reserve:w.reserve,revision:w.revision,load:w.load,off:w.off,deliveries:w.deliveries,ferry:w.ferry,batch:w.batch||8,crane:w.crane&&{swing:w.crane.swing,lift:w.crane.lift,capacity:w.crane.capacity,hook:w.crane.hook,cycles:w.crane.cycles},lastRun:w.lastRun,state:shipment(w),kg:payloadKg(w)}))}))
  const serialize=JSON.stringify
  const crewText=crewView.map(v=>serialize(v)),memberText=rosters.map(v=>serialize(v))
  const ranks=serialize(ranking),decks=serialize(deckPlans)
@@ -1629,8 +1667,30 @@ if(process.argv.includes('--test')){
  check(first.kit.anchor&&distance(first,anchored)<.001,'throttle does not weigh a manually dropped anchor')
  fit(1,0);fit(1,0);fit(2,1);fit(4,3);fit(128,7)
  check(raft.rig===7&&free.stock[0]===budget-7&&mass(first)===324,'rig adds 64 kg and stale orders cost nothing')
+ act(first,{op:'saveRaft',id:raft.id,n:7})
  fit(4,7);fit(1,3);fit(2,2)
  check(!raft.rig&&free.stock[0]===budget,'salvage returns exact timber')
+ const print=(n,revision)=>act(first,{op:'printRaft',rig:7,n,revision})
+ free.stock[0]=0;print(2,0);dispatchRaft(free)
+ check(!free.sites.length&&free.hands.some(w=>w.supply?.kind===0),'assign timber gathering for a saved raft')
+ {
+ const apprentice=structuredClone(free),forest=structuredClone(islands)
+ apprentice.stock[0]=0;apprentice.hands=[];apprentice.food=10
+ const start=forest[5].ore
+ for(let i=0;i<10000&&apprentice.raftOrder;i++){
+ labor(apprentice,.05,t+i*.05,forest,gatherAt,beachHeight,[apprentice])
+ if(i%20===0&&apprentice.raftOrder)dispatchRaft(apprentice,forest,t+i*.05)
+ }
+ check(!apprentice.raftOrder&&apprentice.hulls.length===3&&apprentice.hulls.slice(1).every(b=>b.rig===7)&&start-forest[5].ore===30+apprentice.stock[0]+apprentice.hands.reduce((n,w)=>n+(w.load||0),0),'one beach helper harvests and accounts for all timber in two matching rafts')
+ }
+ free.stock[0]=30;dispatchRaft(free)
+ check(free.stock[0]===15&&free.sites[0].rig===7,'reserve only one fitted raft after original changes')
+ print(0,1);print(0,1)
+ check(free.stock[0]===30&&!free.sites.length&&!free.raftOrder,'cancel returns timber exactly once')
+ print(2,2);dispatchRaft(free)
+ for(let i=0;i<400&&free.raftOrder;i++)labor(free,.05,t,islands,gatherAt,()=>2,crews)
+ check(!free.raftOrder&&free.stock[0]===30&&free.hulls.length===1&&free.raftStatus.includes('blocked'),'landlocked launch stops the batch and restores timber')
+ free.stock[0]=budget
  act(first,{op:'research',n:2});check(free.known[1]===2,'motorboat craft')
  free.mill.coal=2;free.parts.quartz=2;act(first,{op:'refine',n:6})
  for(let n=0;n<6;n++)act(first,{op:'refine',n})

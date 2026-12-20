@@ -98,9 +98,10 @@ const layouts=Array.from({length:16},(_,mask)=>{
  return {parts,racks,capacity:racks.map(r=>4+r.length)}
 })
 export const floatLayout=bits=>layouts[(bits>>3)&15]
+export const raftWood=bits=>8+[...rigParts,...floats].reduce((n,r)=>n+((bits&r.bit)?r.wood:0),0)
 export const rigWeight=bits=>rigParts.reduce((kg,r)=>kg+((bits&r.bit)?r.kg:0),12*floatLayout(bits).parts.length)
 export const rudderGain=b=>b?.rig&4?1.45:1
-function blocksRail(next,other){
+export function blocksRail(next,other){
  if(other.atSea)return false
  if(other.type!==4)return other.type<=2&&overlap(hull(next),hull(other))
  if(Math.hypot(next.x-other.x,next.z-other.z)>10)return false

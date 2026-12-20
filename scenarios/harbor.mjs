@@ -7,6 +7,14 @@ import {helm,handleDeck,deckStatus} from '../rules/maritime.mjs'
 import {embark,passHelm,park,board,trackHull,launchHull} from '../rules/vehicles.mjs'
 import {freight} from '../rules/maritime.mjs'
 const sea={x:0,z:80,radius:20},deep=()=>-5
+{
+ const pier={k:2,x:-2.5,z:60,r:0},yard={built:[pier],hulls:[]}
+ const first={x:-5.5,z:56.5,r:0,type:1}
+ assert.ok(!cutsPier(pier,first)&&cutsPier(pier,{...first,rig:16}))
+ const copy=launchHull(yard,1,sea,deep,[yard],16)
+ assert.ok(copy&&copy.rig===16&&!cutsPier(pier,copy))
+ console.log('PASS blueprint launch checks fitted rails against a pier before choosing a berth')
+}
 const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-6,a+' != '+b)
 function pilot(id,type,x,z,r=0){
  const hull={driver:0,type,x,z,r,y:.4}

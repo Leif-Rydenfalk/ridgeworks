@@ -880,7 +880,7 @@ const clouds=group(s),heavens=group(s)
  #rigging p{font-size:14px;line-height:1.3;margin:7px 0}
  #menu #rigging button{font:16px C;margin:0;padding:7px 12px;background:#ffbc48;color:#142627}
  #menu #rigging button:disabled{opacity:.5}
- #rigging .floats{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+ #raftPlans .floats,#rigging .floats{display:grid;grid-template-columns:1fr 1fr;gap:6px}
  #menu #rigging .floats button{padding:9px 4px;background:#183739;color:#d8f8ed;border:1px dashed #78b6ab;justify-content:center}
  #menu #rigging .floats button[aria-pressed=true]{background:#85e3c4;color:#122d32;border:1px solid #a5ecce}
  #rigging output{display:block;color:#ffd985;font:16px C;line-height:1.4;margin:8px 0}
@@ -1663,7 +1663,7 @@ const clouds=group(s),heavens=group(s)
  if(selected<0)selected=0
  el.refreshVoyage=paint;paint()
  }
- function openPanel(which){
+ function openPanel(which,pendingRig){
  dockView=null
  if(which)placement=null
  release();if(which)document.exitPointerLock?.();freeLook=false;dialog=which;let el=$('menu');el.refreshLift=null;el.refreshTrade=null;el.refreshBuild=null;el.refreshHauling=null;el.refreshLines=null;el.refreshFerries=null;el.hidden=!which;el.dataset.page=which
@@ -1732,8 +1732,72 @@ const clouds=group(s),heavens=group(s)
  }
  el.refreshDeck();return
  }
+ if(which==='blueprints'){
+ line('Crew raft blueprints','h2')
+ btn(me[7]===1?'Raft workshop':'Vehicles',()=>openPanel(me[7]===1?'rig':'vehicles'))
+ const status=document.createElement('p'),plans=document.createElement('section')
+ plans.id='raftPlans';el.append(status,plans)
+ let last='',chosen=extra.boat?.rig,count=1
+ el.refreshPlans=()=>{
+ const c=snap.crew,q=c.raftOrder,list=c.raftPlans||[],leader=c.leader===id
+ const site=c.sites.find(b=>b.tech===1),jobs=c.jobs[0]+c.jobs[2]+c.robots
+ const stage=q?(c.autoBuild?'Tribe project first':c.raftStatus):c.raftStatus
+ let summary=c.stock[0]+' wood · '+jobs+' helpers · '+c.raftBerths+' free berths'+(stage?' · '+stage:'')
+ if(site&&q)summary+=' · '+Math.floor(site.progress*100)+'%'
+ if(status.textContent!==summary)status.textContent=summary
+ const key=[c.raftRevision,c.raftBerths,leader,!!site,chosen,count,...list].join()
+ if(last===key)return
+ last=key;plans.replaceChildren()
+ function add(type,text,click){
+ const node=document.createElement(type);node.textContent=text
+ if(click)node.onclick=click
+ plans.append(node);return node
+ }
+ if(pendingRig!==undefined){
+ if(!list.includes(pendingRig))return add('p','Waiting for the crew to confirm this design…')
+ chosen=pendingRig;pendingRig=undefined
+ }
+ if(!list.length)return add('p','Board a sailing raft, drop anchor and save its fitted parts in the raft workshop.')
+ if(q)chosen=q.rig
+ if(!list.includes(chosen))chosen=list.at(-1)
+ const cost=raftWood(chosen),layout=floatLayout(chosen)
+ if(!q&&list.length>1){
+ const pick=add('select','');pick.setAttribute('aria-label','Raft design')
+ for(const n of list)pick.add(new Option('Design '+(list.indexOf(n)+1)+' · '+raftWood(n)+' wood',n,false,n===chosen))
+ pick.onchange=()=>{chosen=Number(pick.value);el.refreshPlans()}
+ }
+ add('h3','Design '+(list.indexOf(chosen)+1)+' · '+(8+layout.parts.length)+' crates · '+cost+' wood each')
+ add('p',rigParts.filter(r=>chosen&r.bit).map(r=>r.label).join(' · ')||'Standard sailing rig')
+ const grid=add('div','');grid.className='floats'
+ for(const f of floats){
+ const tile=document.createElement('span');tile.textContent=(chosen&f.bit?'● ':'○ ')+f.label
+ tile.style.cssText='padding:10px;background:'+(chosen&f.bit?'#156660':'#213444')+';color:white'
+ grid.append(tile)
+ }
+ add('p','● Fitted float   ○ Empty mount · Copies launch empty at the home shore.')
+ const revision=c.raftRevision||0
+ if(q){
+ add('h3',(q.total-q.left)+' of '+q.total+' launched · '+q.left+' left')
+ if(leader)add('button','Stop and reclaim unbuilt timber',()=>send('printRaft',{revision,n:0}))
+ return
+ }
+ if(!leader)return add('p','The elected leader can order copies.')
+ if(site||!c.raftBerths)return add('p',site?'Wait for the current raft to launch.':'All five raft berths are occupied.')
+ count=Math.min(count,c.raftBerths)
+ for(let n=1;n<=c.raftBerths;n++)add('button',n+'×',()=>{count=n;el.refreshPlans()}).disabled=n===count
+ add('p','Workers gather missing timber and build one raft at a time.'+(jobs?'':' Recruit a helper or assign a robot to get started.'))
+ add('button','Order '+count+' for '+cost*count+' wood',()=>send('printRaft',{revision,rig:chosen,n:count}))
+ }
+ el.refreshPlans();return
+ }
  if(which==='rig'){
  line('Raft workshop','h2')
+ btn('Save raft blueprint',()=>{
+ const b=extra.boat
+ if(!b||!extra.kit.anchor)return toast('Drop anchor before saving')
+ send('saveRaft',{id:b.id,n:b.rig});openPanel('blueprints',b.rig)
+ })
+ btn('Crew blueprints',()=>openPanel('blueprints'))
  const panel=document.createElement('section');panel.id='rigging';el.append(panel)
  let previous=''
  el.refreshRig=()=>{
@@ -1743,10 +1807,15 @@ const clouds=group(s),heavens=group(s)
  const anchor=!!extra.kit.anchor,wood=snap.crew.stock[0]
  const bays=extra.deck?.bays||[[],[]],ballast=!!extra.kit.ballast
  const passenger=snap.crew.seats?.find(s=>s.pilot===id)?.navigator
- const key=[b.id,b.rig,b.kg,wood,anchor,ballast,passenger,extra.deck?.revision].join()
- if(previous===key)return
+ // Timber deliveries must not destroy the hovered or focused controls.
+ const key=[b.id,b.rig,b.kg,wood>=2,wood>=3,anchor,ballast,passenger,extra.deck?.revision].join()
+ const stock=b.kg+' kg afloat · '+wood+' wood in stock'
+ if(previous===key&&panel.firstElementChild){
+ if(panel.firstElementChild.textContent!==stock)panel.firstElementChild.textContent=stock
+ return
+ }
  previous=key
- panel.innerHTML='<span>'+b.kg+' kg afloat · '+wood+' wood in stock</span>'
+ panel.innerHTML='<span>'+stock+'</span>'
  if(!anchor){
  const drop=document.createElement('button');drop.textContent='Drop anchor to fit parts'
  drop.onclick=()=>send('action',{action:'anchor'});panel.append(document.createElement('br'),drop)
@@ -1825,6 +1894,7 @@ const clouds=group(s),heavens=group(s)
  }}
  if(which==='vehicles'&&me){
  line('Board a vehicle','h2')
+ btn('Crew blueprints',()=>openPanel('blueprints'))
  line('Choose a seat to walk there. Move to cancel.')
  const range=b=>Math.hypot(me[3]-b.x,me[5]-b.z)
  el.roster=vehicleListKey()
@@ -2224,6 +2294,7 @@ const clouds=group(s),heavens=group(s)
  return}
  if(d.private){extra=d.private;if(dialog==='rig')$('menu').refreshRig?.();if(dialog==='deck')$('menu').refreshDeck?.();return}
  if(d.notice){
+ if(dialog==='blueprints'&&d.raftRejected)openPanel('rig')
  if(dialog==='rig'){
  const note=$('rigging')?.querySelector('.rigNote')
  if(note)note.textContent=d.notice
@@ -2239,12 +2310,14 @@ const clouds=group(s),heavens=group(s)
  if(before!==me[7])fleetButton.textContent=me[7]===1?'Raft workshop':'Vehicles'
  if(dialog==='deck'&&![1,2,6].includes(me[7]))openPanel('')
  if(dialog==='rig'&&me[7]!==1)openPanel('')
+ if(dialog==='rig'&&priorCrew?.stock[0]!==snap.crew.stock[0])$('menu').refreshRig?.()
  if(dialog==='tribe'){
  if(priorCrew?.leader!==snap.crew.leader||priorCrew?.id!==snap.crew.id)openPanel('tribe')
  else if(priorMembers!==snap.members||JSON.stringify(priorCrew.votes)!==JSON.stringify(snap.crew.votes))$('menu').refreshRoster?.()
  }
  if(dialog==='tribe'&&priorCrew!==snap.crew)$('menu').refreshShipOrders?.(snap.crew.schedule)
  if(dialog==='tribe'&&priorCrew!==snap.crew)$('menu').refreshFreight?.(snap.crew.freight)
+ if(dialog==='blueprints'&&priorCrew!==snap.crew)$('menu').refreshPlans?.()
  if(dialog==='trade'&&priorCrew!==snap.crew)$('menu').refreshTrade?.()
  if(dialog==='build'&&priorCrew!==snap.crew)$('menu').refreshBuild?.()
  if(dialog==='routes'&&(priorCrew!==snap.crew||priorParked!==snap.parked))$('menu').refreshFerries?.()
@@ -2338,7 +2411,7 @@ const clouds=group(s),heavens=group(s)
  if(now>nextAction){nextAction=now+90
  if(keys.has('e')&&(me[7]===5||!me[7]&&!clickMine()))send('gather');if((me[7]<3||me[7]===6)&&keys.has(' '))send('shoot')}
  if(dialog==='deck'&&extra.deck?.anchored&&painted&&now<=lastUI)return
- const editor=dialog==='trade'||dialog==='routes'||dialog==='lines'||dialog==='build'
+ const editor=dialog==='blueprints'||dialog==='trade'||dialog==='routes'||dialog==='lines'||dialog==='build'
  if(editor&&painted&&now<=lastUI)return
  const sample=historyBuffer.sample(now),people=snap.people.map(sample)
  const rider=sample(me)
