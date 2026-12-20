@@ -229,6 +229,20 @@ function resume(key){
 function leave(p){
  restoreOre(p)
  releaseHull(p);lower(p);remember(p);if(p.profile)activeProfiles.delete(p.profile);players.delete(p.id);peers.delete(p.id);let c=crews[p.crew];delete c.votes[p.id];elect(c)}
+function freightOrder(c,p,m){
+ if(c.tech<5||c.leader!==p.id)return tell(p,'Only a crew leader with rockets can request ore')
+ const prior=c.freight
+ if(m.revision!==(prior?.revision??0))return tell(p,'Freight order changed · review the board')
+ const revision=m.revision+1
+ if(m.cancel===true&&prior?.kind){
+ c.freight={revision}
+ return tell(p,prior.done===prior.goal?'Delivery cleared':'Request closed · ships keep their routes')
+ }
+ if(prior?.kind&&prior.done<prior.goal)return tell(p,'Close the current request first')
+ if(![1,2,3,4].includes(m.kind)||![3,6,12,24].includes(m.goal))return
+ c.freight={revision,kind:m.kind,goal:m.goal,done:0}
+ tell(p,'Requested '+m.goal+' '+minerals[m.kind]+' at Juniper')
+}
 function act(p,m){
  if(!m||typeof m!=='object')return
  if(m.op==='wake'){p.awake=true;return}
@@ -237,6 +251,7 @@ function act(p,m){
  if(Number.isFinite(m.yaw))p.face=m.yaw%(Math.PI*2)
  p.keys=typeof m.keys==='string'?m.keys.slice(0,14):'';p.last=t;return}
  let c=crews[p.crew],a=nearby(p),near=distance(a,p)<a.radius+4&&p.y<6,arg=Number.isInteger(m.n)?m.n:-1
+ if(m.op==='freight')return freightOrder(c,p,m)
  if(m.op==='deck'){
  const driver=p.pilotId?players.get(p.pilotId):p
  if(!driver||driver!==p&&driver.hull?.passenger!==p.id)return
@@ -759,6 +774,7 @@ function orbitCommand(p,m){
  return}
  if(!p.space)return
  const yard=yards[c.id]
+ if(m.op==='freight')return freightOrder(c,p,m)
  if(m.op==='abandon'){
  if(p.hold.length){restoreOre(p);sendHold(p);tell(p,'Cargo returned to its deposits')}
  return}
@@ -977,7 +993,19 @@ function broadcast(){
  const seats=crews.map(()=>[])
  for(const p of land)if(p.hull?.id>0&&(p.mode===1||p.mode===2))
  seats[p.crew].push({pilot:p.id,navigator:p.hull.passenger,suggestion:p.suggestion})
- const crewView=crews.map(({hands,routes,hulls,exchange,...c})=>({...c,ports:voyagePorts(crews[c.id],islands),manualOre:hulls.reduce((s,b)=>s+carried(b),0),seats:seats[c.id],trade:tradeView(crews[c.id],crews,islands),belt:belt[c.id],operations:operations[c.id],owned:islands.filter(a=>a.owner===c.id&&a.tier).map(a=>a.id),routes:routes.map(w=>({target:w.target,targetStock:w.targetStock,reserve:w.reserve,revision:w.revision,load:w.load,off:w.off,deliveries:w.deliveries,ferry:w.ferry,batch:w.batch||8,crane:w.crane&&{swing:w.crane.swing,lift:w.crane.lift,capacity:w.crane.capacity,hook:w.crane.hook,cycles:w.crane.cycles},lastRun:w.lastRun,state:shipment(w),kg:payloadKg(w)}))}))
+ const orders=crews.map(c=>{
+ if(c.tech<5)return
+ const order=c.freight||{revision:0}
+ let flying=0
+ if(order.kind)for(const s of yards[c.id].ships)
+ if(s.role==='cargo'&&s.load&&(targetsForFleet[s.node]?.kind||4)===order.kind)flying+=s.load
+ return {...order,flying,leader:c.leader}
+ })
+ for(const p of pilots){
+ const order=orders[p.crew]
+ if(order?.kind&&p.hold.length)order.flying+=manifest(p)[order.kind]
+ }
+ const crewView=crews.map(({hands,routes,hulls,exchange,...c})=>({...c,freight:orders[c.id],ports:voyagePorts(crews[c.id],islands),manualOre:hulls.reduce((s,b)=>s+carried(b),0),seats:seats[c.id],trade:tradeView(crews[c.id],crews,islands),belt:belt[c.id],operations:operations[c.id],owned:islands.filter(a=>a.owner===c.id&&a.tier).map(a=>a.id),routes:routes.map(w=>({target:w.target,targetStock:w.targetStock,reserve:w.reserve,revision:w.revision,load:w.load,off:w.off,deliveries:w.deliveries,ferry:w.ferry,batch:w.batch||8,crane:w.crane&&{swing:w.crane.swing,lift:w.crane.lift,capacity:w.crane.capacity,hook:w.crane.hook,cycles:w.crane.cycles},lastRun:w.lastRun,state:shipment(w),kg:payloadKg(w)}))}))
  const serialize=JSON.stringify
  const crewText=crewView.map(v=>serialize(v)),memberText=rosters.map(v=>serialize(v))
  const ranks=serialize(ranking),decks=serialize(deckPlans)
@@ -997,7 +1025,7 @@ function broadcast(){
  lastDesigns=designs
  const designFrames=new Map()
  const surface=pilots.length?sitesOnPlanets.map(r=>[r.left,r.owner,r.bin]):[]
- const yardViews=yards.map((y,i)=>({belt:belt[i],haulers:y.ships.filter(s=>s.role==='cargo').map(s=>[s.id,s.pending??s.node,s.load]),operations:operations[i],iron:crews[i].stock[1],steel:crews[i].mill.steel,cpu:crews[i].parts.CPU,delivered:y.delivered,lost:y.lost,replace:y.replace,count:y.ships.length}))
+ const yardViews=yards.map((y,i)=>({freight:orders[i],belt:belt[i],haulers:y.ships.filter(s=>s.role==='cargo').map(s=>[s.id,s.pending??s.node,s.load]),operations:operations[i],iron:crews[i].stock[1],steel:crews[i].mill.steel,cpu:crews[i].parts.CPU,delivered:y.delivered,lost:y.lost,replace:y.replace,count:y.ships.length}))
  for(let [id,sock] of peers){
  if(sock.bufferedAmount>128000)continue
  const p=players.get(id),c=crews[p.crew]

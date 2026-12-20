@@ -27,7 +27,7 @@ async function main(){
  port=ready.port
  }
  const browser=await chromium.launch({executablePath:process.env.CHROME||'/usr/bin/google-chrome',args:['--enable-unsafe-swiftshader']})
- const page=await browser.newPage({deviceScaleFactor:process.env.RIDGE_HARBOR ? .7 : process.env.RIDGE_AIR||process.env.RIDGE_LIFT||process.env.RIDGE_PATROL||process.env.RIDGE_SAMPLE||process.env.RIDGE_SORTIE ? .48 : process.env.RIDGE_CHASSIS||process.env.RIDGE_BELT||process.env.RIDGE_FREIGHT ? .55 : process.env.RIDGE_LINES||process.env.RIDGE_STOCK||process.env.RIDGE_TRADE||process.env.RIDGE_PASSENGER||process.env.RIDGE_RIG||process.env.RIDGE_DECK||process.env.RIDGE_HELM ? .6 : 1,viewport:{width:1152,height:720}})
+ const page=await browser.newPage({deviceScaleFactor:process.env.RIDGE_HARBOR ? .7 : process.env.RIDGE_AIR||process.env.RIDGE_LIFT||process.env.RIDGE_PATROL||process.env.RIDGE_SAMPLE||process.env.RIDGE_COPPER||process.env.RIDGE_SORTIE ? .48 : process.env.RIDGE_CHASSIS||process.env.RIDGE_BELT||process.env.RIDGE_FREIGHT ? .55 : process.env.RIDGE_LINES||process.env.RIDGE_STOCK||process.env.RIDGE_TRADE||process.env.RIDGE_PASSENGER||process.env.RIDGE_RIG||process.env.RIDGE_DECK||process.env.RIDGE_HELM ? .6 : 1,viewport:{width:1152,height:720}})
  const errors=[]
  page.on('pageerror',e=>{console.error(e);errors.push(e.message)})
  const shot=name=>page.screenshot({path:join(dir,name+'.jpg'),quality:80})
@@ -185,7 +185,8 @@ async function main(){
  console.log('PASS browser shared island reload and crew roster')
  return
  }
- if(process.env.RIDGE_SAMPLE){
+ if(process.env.RIDGE_SAMPLE||process.env.RIDGE_COPPER){
+ const copper=!!process.env.RIDGE_COPPER,ore=copper?'copper':'iron'
  page.setDefaultTimeout(90000)
  const cargo=[],unloaded=[]
  page.on('websocket',socket=>socket.on('framereceived',({payload})=>{
@@ -194,6 +195,16 @@ async function main(){
  if(packet.manifest)cargo.push(packet.manifest)
  if(packet.notice?.startsWith('Unloaded'))unloaded.push(packet.notice)
  }))
+ if(copper){
+ await page.goto('http://127.0.0.1:'+port)
+ await page.locator('#info').filter({hasText:'Board Motorboat'}).waitFor()
+ await press('Tab')
+ const board=page.locator('#menu .freight')
+ for(const label of ['crystal','iron','Request ore'])await board.getByText(label,{exact:true}).click()
+ await board.filter({hasText:'0/3 copper'}).waitFor()
+ await shot('shore-order')
+ await page.goto('about:blank')
+ }
  await page.goto('http://127.0.0.1:'+port+'/#launch')
  const choose=async name=>{
  await page.locator('#atlasbtn').click()
@@ -201,15 +212,21 @@ async function main(){
  }
  const panel=text=>page.locator('#panel').filter({hasText:text}).waitFor({timeout:360000})
  await page.locator('#goal').filter({hasText:'Flight assist'}).waitFor()
+ if(copper){
+ await press('k')
+ await page.locator('#colony .freight').getByText('Find copper').click()
+ await page.locator('#goal').filter({hasText:'copper'}).waitFor()
+ }else{
  await choose('Saffron')
  await page.locator('#goal').filter({hasText:'Saffron'}).waitFor()
+ }
  await page.locator('#goal').filter({hasText:'Flight assist'}).waitFor({timeout:360000})
  await panel('Exit to mine')
  await press('f')
  await page.keyboard.down('w')
  try{await panel('Y mine')}finally{await page.keyboard.up('w')}
  await press('y')
- await page.locator('#panel').filter({hasText:'3 iron · 18 kg cargo'}).waitFor({timeout:20000})
+ await page.locator('#panel').filter({hasText:'3 '+ore+' · 18 kg cargo'}).waitFor({timeout:20000})
  await shot('sample')
  await press('f')
  await panel('Hold 3/4')
@@ -218,11 +235,16 @@ async function main(){
  await panel('Hold 0/4')
  await page.locator('#goal').filter({hasText:'Flight assist'}).waitFor()
  await shot('landed')
- assert.ok(cargo.some(row=>row[1]===3))
- assert.deepEqual(unloaded,['Unloaded 3 iron at Juniper'])
+ if(copper){
+ await press('k')
+ await page.locator('#colony .freight').filter({hasText:'Delivered · 3/3 copper'}).waitFor()
+ await shot('copper-receipt')
+ }
+ assert.ok(cargo.some(row=>row[copper?2:1]===3))
+ assert.deepEqual(unloaded,['Unloaded 3 '+ore+' at Juniper'])
  assert.deepEqual(cargo.at(-1),[0,0,0,0,0])
  assert.deepEqual(errors,[])
- console.log('PASS browser Saffron iron EVA, reboard, 18 kg shipment and Juniper unloading')
+ console.log('PASS browser '+ore+' EVA, reboard, 18 kg shipment and Juniper unloading')
  return
  }
  if(process.env.RIDGE_SORTIE){
@@ -245,6 +267,12 @@ async function main(){
  await page.goto('http://127.0.0.1:'+port+'/#launch')
  await waitForFlight(()=>hullReady&&belt?.[1]===30)
  const start=belt[0]
+ await press('k')
+ const board=page.locator('#colony .freight')
+ await board.getByText('Request ore',{exact:true}).click()
+ await board.getByText('Mine & return',{exact:true}).waitFor()
+ await shot('freight-order')
+ await press('k')
  await page.locator('#atlasbtn').click()
  await page.locator('#sortie').check()
  await shot('chart')
@@ -255,6 +283,11 @@ async function main(){
  await waitForFlight(()=>cargo.at(-1)===0&&belt[0]===start+4&&belt[1]===26,360000)
  await page.locator('#goal').filter({hasText:'Flight assist'}).waitFor()
  await shot('home')
+ await press('k')
+ await board.filter({hasText:'Delivered · 3/3 crystal at Juniper · 0 in transit'}).waitFor()
+ await shot('receipt')
+ await board.getByText('Clear receipt').click()
+ await board.filter({hasText:'Request a delivery'}).waitFor()
  assert.deepEqual(cargo.filter(Boolean),[3,4])
  assert.deepEqual(errors,[])
  console.log('PASS browser mine and return, 4 crystal debited from asteroid and banked at Juniper')

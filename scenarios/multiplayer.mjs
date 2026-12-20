@@ -10,6 +10,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {setTimeout as pause} from 'node:timers/promises'
 import assert from 'node:assert/strict'
+const mixed=workerData?.mixed??process.argv.includes('--mixed')
 const formation=workerData?.formation??process.argv.includes('--formation')
 const dir=mkdtempSync(join(tmpdir(),'ridge-session-'))
 let host,origin,clients=[]
@@ -114,7 +115,7 @@ async function connect(legacy=!!process.env.RIDGE_LEGACY,fastOrbit=false,cookie,
  return c
 }
 try{
- if(!parentPort&&!formation&&!process.argv.includes('--load')){
+ if(!parentPort&&!mixed&&!formation&&!process.argv.includes('--load')){
  {
  // Two people take opposing runways on the water. All movement after
  // loading the fixture goes through the live host and normal controls.
@@ -631,6 +632,9 @@ try{
  assert.equal(newcomer.snap.parked.find(b=>b.type===6).design.cells.length,27)
  assert.ok(truck(newcomer).controller&&truck(newcomer).hauling)
  console.log('PASS restored boat position, modified Trail chassis and controller')
+ newcomer.send('freight',{revision:0,kind:1,goal:3})
+ await until(()=>newcomer.snap.crew.freight.kind===1,'island freight board')
+ newcomer.send('freight',{revision:0,cancel:true})
  newcomer.send('flight')
  await until(()=>newcomer.snap?.yard?.count===1&&newcomer.designs?.has(copy[0]),'restore active convoy')
  assert.deepEqual(newcomer.designs.get(copy[0]).cells,cells)
@@ -640,6 +644,9 @@ try{
  const prospector=await connect()
  prospector.send('flight')
  await until(()=>prospector.snap?.remaining,'asteroid chart')
+ prospector.send('freight',{revision:1,cancel:true})
+ const dock=await connect()
+ await until(()=>dock.snap?.crew.freight?.revision===1,'shore dispatch')
  const ore=prospector.snap.remaining[1],crystals=prospector.snap.crystal
  prospector.send('hull',{cells})
  const rock=prospector.rocks[1]
@@ -670,6 +677,8 @@ try{
  prospector.send('pose',{...mining,x:0,y:6,z:0})
  await until(()=>prospector.load===0&&prospector.snap.crystal===crystals+4,'banked cargo')
  console.log('PASS asteroid capture speed, hold capacity, ore conservation and unloading')
+ assert.equal(dock.snap.crew.freight.done,0,'crystals cannot fill an iron order')
+ assert.equal(newcomer.snap.yard.freight.kind,1,'stale and unauthorized cancellation refused')
  const surveyor=await connect()
  surveyor.send('flight')
  await until(()=>surveyor.snap?.surface?.length===33,'surface sharing')
@@ -689,8 +698,13 @@ try{
  surveyor.send('pose',{...pose,velocity:[21,0,0]})
  await pause(130)
  assert.equal(surveyor.load,3)
+ assert.equal(dock.snap.crew.freight.flying,3)
+ assert.equal(dock.snap.crew.freight.done,0)
  surveyor.send('pose',{...pose,velocity:[0,0,0]})
  await until(()=>surveyor.load===0&&newcomer.snap.yard.iron===iron+3,'iron cargo landed')
+ await until(()=>dock.snap.crew.freight.done===3&&newcomer.snap.yard.freight.done===3,'shared freight receipt')
+ assert.equal(dock.snap.crew.freight.flying,0)
+ console.log('PASS island request and pilot delivery, permission, material and arrival checks')
  console.log('PASS surface ore remains aboard until slow Juniper approach')
  // A second independent surveyor is still at the vein.
  const second=await connect()
@@ -703,7 +717,7 @@ try{
  miner.send('pose',foot)
  miner.send('drill',{node:0})
  }
- await until(()=>clients.every(a=>a.snap.surface[0][1]===0),'crew drill')
+ await until(()=>clients.every(a=>a===dock?a.snap.crew.operations.some(q=>q.node===0):a.snap.surface[0][1]===0),'crew drill')
  assert.equal(second.route,40)
  assert.equal(newcomer.snap.yard.steel,steel-2)
  assert.equal(newcomer.snap.yard.cpu,cpu-1)
@@ -711,6 +725,7 @@ try{
  const returning=await connect()
  returning.send('flight')
  await until(()=>returning.snap?.surface?.[0]?.[2]>0,'restored working drill')
+ assert.equal(returning.snap.yard.freight.done,3,'delivery survives a restart')
  assert.deepEqual(returning.snap.surface[0],[44,0,1])
  console.log('PASS shared vein, concurrent drill order billed once, saved production')
  const wing=await connect(false,'text')
@@ -750,7 +765,7 @@ try{
  parentPort.postMessage(result)
  await once(parentPort,'message')
  }else{
- if(formation)await flightWorld();else await start()
+ if(formation||mixed)await flightWorld();else await start()
  // Only pin the disposable host and this driver. Apply to all existing
  // threads before creating client workers, which inherit the driver mask.
  const serverCPUs=process.env.RIDGE_HOST_CPUS,clientCPUs=process.env.RIDGE_CLIENT_CPUS
@@ -774,23 +789,34 @@ try{
  }
  console.log('Isolated host CPUs',serverCPUs,'client CPUs',clientCPUs)
  }
- const count=Number(process.env.RIDGE_TEST_PLAYERS||32),threads=Number(process.env.RIDGE_CLIENT_THREADS||1)
+ const count=Number(process.env.RIDGE_TEST_PLAYERS||32),threads=Number(process.env.RIDGE_CLIENT_THREADS||(mixed?2:1))
  assert.ok(Number.isInteger(count)&&count>=2&&count<=512)
  assert.ok(Number.isInteger(threads)&&threads>=1&&threads<=Math.min(count,16))
+ if(mixed)assert.ok(!formation&&threads>=2&&threads%2===0&&count>=4&&count%2===0,'mixed needs even clients and threads, without --formation')
  if(threads===1)report([await crowd(count,0)],count)
  else{
  // Keep every client connected through the slowest worker's last sample.
  const workers=Array.from({length:threads},(_,i)=>{
  const offset=Math.floor(count*i/threads)
- return new Worker(new URL(import.meta.url),{workerData:{formation,origin,offset,count:Math.floor(count*(i+1)/threads)-offset}})
+ return new Worker(new URL(import.meta.url),{workerData:{mixed,base:mixed&&i>=threads/2?count/2:0,formation:mixed?i>=threads/2:formation,origin,offset,count:Math.floor(count*(i+1)/threads)-offset}})
  })
  try{
- const teams=new Map((await Promise.all(workers.map(async w=>(await once(w,'message'))[0]))).flat())
+ const groups=await Promise.all(workers.map(async w=>(await once(w,'message'))[0]))
+ const teams=new Map(groups.flatMap(g=>g.teams)),pilots=groups.flatMap(g=>g.pilots)
+ if(mixed){
+ assert.equal(pilots.length,count/2)
+ const shore=[...teams].filter(([id])=>!pilots.includes(id)).map(([,team])=>team)
+ assert.deepEqual(pilots.map(id=>teams.get(id)).sort(),shore.sort(),'balanced crews across realms')
+ }
  assert.equal(teams.size,count)
  const results=workers.map(async w=>(await once(w,'message'))[0])
  const begin=performance.now()+150
- for(const w of workers)w.postMessage({teams,begin})
- report(await Promise.all(results),count)
+ for(const w of workers)w.postMessage({teams,pilots,begin})
+ const samples=await Promise.all(results)
+ if(mixed){
+ for(const orbital of [false,true])report(samples.filter(r=>r.formation===orbital),count/2,orbital)
+ console.log('PASS',count,'simultaneous island and orbital clients sharing',new Set(teams.values()).size,'crew stores')
+ }else report(samples,count)
  }finally{
  await Promise.all(workers.map(w=>w.terminate()))
  }
@@ -802,7 +828,7 @@ async function crowd(count,offset){
  for(let i=0;i<count;i+=16)await Promise.all(Array.from({length:Math.min(16,count-i)},async(_,j)=>{
  const c=formation?await connect(false,process.env.RIDGE_ORBIT_TEXT?'text':true):await connect()
  if(formation){
- c.team=offset+i+j
+ c.team=offset+i+j-(workerData?.base||0)
  c.send('join',{n:c.team%8});c.send('flight')
  c.send('hull',{cells:[[0,0,0,1,0],[0,0,1,2,2],[0,1,0,9,0]]})
  c.send('pose',flightPose(c.team,0))
@@ -810,15 +836,15 @@ async function crowd(count,offset){
  }))
  if(formation)await until(()=>clients.every(c=>c.snap?.fleet?.some(q=>q[0]===c.id&&q[8]===1)),'flight formation launch')
  else await until(()=>clients.every(c=>c.snap?.crew.id===c.team&&c.snap.people.some(p=>p[0]===c.id&&p[10])),'awake on assigned island')
- let startTime,teams=new Map(clients.map(c=>[c.id,c.team]))
+ let startTime,teams=new Map(clients.map(c=>[c.id,c.team%8])),pilots=formation?[...teams.keys()]:[]
  if(parentPort){
- parentPort.postMessage([...teams])
+ parentPort.postMessage({teams:[...teams],pilots})
  const [sync]=await once(parentPort,'message')
- teams=sync.teams
+ teams=sync.teams;pilots=sync.pilots
  startTime=sync.begin;await pause(Math.max(0,startTime-performance.now()))
  }
  if(formation){
- const ids=[...teams.keys()]
+ const ids=pilots
  for(const c of clients){
  c.follow=ids[(ids.indexOf(c.id)+1)%ids.length]
  c.frames=c.bytes=c.time=c.fastCount=0;c.gaps=[];c.measuring=true
@@ -852,7 +878,7 @@ async function crowd(count,offset){
  const slowest=Math.min(...clients.map(c=>c.frames))
  if(formation){
  for(const c of clients){
- assert.ok(c.snap.fleet.length===teams.size&&c.designs?.has(c.follow),'complete formation and remote hull')
+ assert.ok(c.snap.fleet.length===pilots.length&&c.designs?.has(c.follow),'complete formation and remote hull')
  assert.ok(c.fastCount>elapsed*10&&c.moved&&c.turned&&!c.correction,'moving and rotating remote pilot')
  }
  }else{
@@ -865,6 +891,11 @@ async function crowd(count,offset){
  for(const c of clients){
  assert.ok(c.inventory>=2,'private inventory continues updating')
  assert.ok(c.snap.members.every(([id])=>teams.get(id)===c.team),'crew roster isolated')
+ if(mixed){
+ assert.equal(c.snap.crew.stock[4],80+c.team,'shore and orbit share crystal stores')
+ assert.deepEqual(new Set(c.snap.members.map(([id])=>id)),new Set([...teams].filter(([,team])=>team===c.team).map(([id])=>id)),'complete crew includes pilots')
+ assert.ok(!c.snap.people.some(([id])=>pilots.includes(id)),'no orbital ghosts on land')
+ }
  assert.equal(new Set(c.snap.people.map(p=>p[0])).size,c.snap.people.length,'no duplicate near and distant rows')
  }
  }
@@ -878,22 +909,22 @@ function flightPose(index,seconds){
  return {pilot:true,x:(index%24-12)*8+18*s,y:400,z:(Math.floor(index/24)-10)*8+18*c,
  face:Math.PI/2-angle,q:[0,-Math.sin((Math.PI/2-angle)/2),0,Math.cos((Math.PI/2-angle)/2)],velocity:[10.8*c,0,-10.8*s]}
 }
-function report(results,count){
+function report(results,count,orbital=formation){
  const {rate,target}=results[0]
- if(formation)assert.ok(results.every(r=>r.formation&&r.target===60),'all load workers must be in orbit')
+ if(orbital)assert.ok(results.every(r=>r.formation&&r.target===60),'all load workers must be in orbit')
  const sent=Math.min(...results.map(r=>r.commands/r.elapsed))
  const elapsed=Math.max(...results.map(r=>r.elapsed)),slowest=Math.min(...results.map(r=>r.slowest))
  const hz=Math.min(...results.map(r=>r.slowest/r.elapsed))
  const gaps=results.flatMap(r=>r.gaps).sort((a,b)=>a-b)
  const bandwidth=results.reduce((sum,r)=>sum+r.bytes/r.elapsed,0)
- console.log(formation?'Orbital formation':'Island crowd','· client threads',results.length)
+ console.log(orbital?'Orbital formation':'Island crowd','· client threads',results.length)
  console.log('Mean snapshot bytes',Math.round(results.reduce((sum,r)=>sum+r.bytes,0)/results.reduce((sum,r)=>sum+r.frames,0)))
  console.log('Minimum movement commands per client per second',sent.toFixed(1),'requested',rate)
- if(!formation){
+ if(!orbital){
  const intervals=results.flatMap(r=>r.worldGaps).sort((a,b)=>a-b)
  console.log('World sample spacing p95',intervals[Math.floor(intervals.length*.95)].toFixed(1),'ms, p99',intervals[Math.floor(intervals.length*.99)].toFixed(1),'ms')
  }
- if(!formation)console.log('Minimum world seconds received per real second',Math.min(...results.map(r=>r.simulated/r.elapsed)).toFixed(3))
+ if(!orbital)console.log('Minimum world seconds received per real second',Math.min(...results.map(r=>r.simulated/r.elapsed)).toFixed(3))
  if(sent<rate*.8)console.log('Underdriven test, observed minimum updates/s',hz.toFixed(1),'p99 gap',Math.round(gaps[Math.floor(gaps.length*.99)]),'ms')
  assert.ok(sent>=rate*.8,'load driver fell below 80% of requested command rate')
  console.log('PASS',count,'loopback sockets,',elapsed.toFixed(2),'s, minimum snapshots',slowest,'minimum updates/s',hz.toFixed(1),'target',target,'p95 gap',Math.round(gaps[Math.floor(gaps.length*.95)]),'ms, p99',Math.round(gaps[Math.floor(gaps.length*.99)]),'ms, total snapshot KiB/s',Math.round(bandwidth/1024))

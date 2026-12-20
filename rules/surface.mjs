@@ -22,11 +22,17 @@ export function stow(p,source,amount){
  for(let i=0;i<take;i++)p.hold.push(source)
  return take
 }
+// Orders measure arrivals, even when a factory immediately consumes the ore.
+export function deliverOre(crew,kind,amount){
+ crew.stock[kind]+=amount
+ const order=crew.freight
+ if(order?.kind===kind)order.done=Math.min(order.goal,order.done+amount)
+}
 export function settleCargo(p,crew){
  if(crew)p.work+=p.hold?.length||0
  for(const source of p.hold||[]){
  carried.set(source,carried.get(source)-1)
- if(crew)crew.stock[source.kind||4]++
+ if(crew)deliverOre(crew,source.kind||4,1)
  else source.left++
  }
  p.hold=[]

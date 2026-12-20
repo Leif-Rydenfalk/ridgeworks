@@ -133,6 +133,7 @@ function connectedSpace(){
  const routes=y=>JSON.stringify(y?.haulers?.map(([id,node])=>[id,node]))
  if(routes(sharedYard)!==routes(d.yard))refresh=true
  orbitActive=true;spaceOre=d.crystal;sharedYard=d.yard;clockTarget=d.t
+ if(!$('colony').hidden)$('colony').refreshFreight?.(sharedYard?.freight)
 
  oreBodies.forEach((r,i)=>{r.left=d.remaining[i];r.g.visible=r.left>0;r.b.collisionFilterMask=r.g.visible?-1:0})
  let active=new Set()
@@ -210,7 +211,8 @@ function mineSpace(e){
  if(t-lastMsg<1000/30)return
  lastMsg=t
  miningStatus=''
- const {best,d:range}=closestVein(center)
+ const selectedVein=trip?.body.vein
+ const {best,d:range}=selectedVein?{best:selectedVein,d:tv(selectedVein.body.b.position).add(selectedVein.g.position).distanceTo(center)}:closestVein(center)
  if(range<75&&!trip?.body.deposit){
  const guide=$('ore-guide'),point=tv(best.body.b.position).add(best.g.position).addScaledVector(up,3.8).project(cam)
  const name=minerals[best.kind]+' · '+Math.ceil(range)+' m'
@@ -558,6 +560,15 @@ function colonyPanel(){
  el.querySelector('p').textContent='Copy the ship you are piloting. Your crew supplies iron, steel and a CPU. Haulers return ore to the islands. Install drills with U beside a vein. Escorts defend this route.'
  line.id='sharedResources'
  if(!orbitActive){line.textContent='Waiting for the orbital link…';btn('Close · K',()=>el.hidden=true);return}
+ el.refreshFreight=freightBoard(el,spaceID,m=>spaceSend({op:'freight',...m}),kind=>{
+ if(!piloting)return toast('Board your ship with F first')
+ const here=tv(ship.position)
+ const targets=kind===4?oreBodies.filter(r=>r.left).map(crystalTarget):veins.filter(r=>r.kind===kind&&r.left&&r.owner<0).map(r=>({b:r.body.b,r:r.body.r,name:r.body.name+' · '+minerals[kind],vein:r}))
+ const nearest=targets.sort((a,b)=>here.distanceTo(a.b.position)-here.distanceTo(b.b.position))[0]
+ if(!nearest)return toast('No open deposits · check drill routes')
+ el.hidden=true;navigate(nearest,kind===4)
+ })
+ el.refreshFreight(sharedYard?.freight)
  let cells=[...map.values()].filter(p=>piloting&&p.b===ship)
  let cost=document.createElement('p');cost.textContent=cells.length?'Each ship · '+Math.ceil(dryMass/36)+' iron · '+Math.ceil(cells.length/32)+' steel · 1 CPU':'F · Pilot a build first';el.append(cost)
  for(const r of veins)if(r.owner===myCrew){
@@ -952,7 +963,7 @@ const xyz=p=>vec(p.x,p.y+.5,p.z),axis=p=>axes[p.d],neighbor=(p,v)=>map.get([p.x+
  return guidance(r,limit)
  }
  const center=tv(body.b.position),velocity=tv(body.b.velocity)
- const goal=center.clone().addScaledVector(up,body.r+(body.crystal?15:6))
+ const goal=body.vein?center.clone().add(body.vein.g.position).addScaledVector(up,6):center.clone().addScaledVector(up,body.r+(body.crystal?15:6))
  // Travel above the asteroid belt. Match the destination velocity on approach.
  if(stage===0){goal.copy(r);goal.y=680;velocity.set(0,0,0);if(r.y>660)trip.stage++}
  else if(stage===1){goal.y=680;if(r.distanceTo(goal)<16)trip.stage++}

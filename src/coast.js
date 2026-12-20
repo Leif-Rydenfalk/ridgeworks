@@ -1,3 +1,32 @@
+// Keep controls focused while cargo and factory inventories change.
+function freightBoard(parent,id,submit,guide){
+ const board=document.createElement('div'),text=document.createElement('p')
+ board.className='freight';board.style.cssText='border-left:3px solid #55ddbf;padding:0 10px;margin:12px 0'
+ board.append(text);parent.append(board)
+ let kind=4,index=0,last='',goals=[3,6,12,24]
+ function button(label,act){
+ const b=document.createElement('button');b.textContent=label;b.onclick=act;board.append(b);return b
+ }
+ return order=>{
+ board.hidden=!order
+ if(!order)return
+ const {revision,leader,done,goal,flying}=order
+ const active=order.kind&&done<goal
+ const label=order.kind?(active?'Requested':'Delivered')+' · '+done+'/'+goal+' '+minerals[order.kind]+' at Juniper · '+flying+' in transit':leader===id?'Orbital freight · Request a delivery to Juniper':'Orbital freight · No open request'
+ if(text.textContent!==label)text.textContent=label
+ const key=[leader,revision,!!active].join()
+ if(key===last)return
+ last=key;board.replaceChildren(text)
+ if(active&&guide)button(order.kind===4?'Mine & return':'Find '+minerals[order.kind],()=>guide(order.kind))
+ if(leader!==id)return
+ if(!active){
+ const material=button(minerals[kind],()=>{kind=kind%4+1;material.textContent=minerals[kind]})
+ const amount=button(goals[index]+' units',()=>{index=(index+1)%goals.length;amount.textContent=goals[index]+' units'})
+ button('Request ore',()=>submit({revision,kind,goal:goals[index]}))
+ }
+ if(order.kind)button(active?'Cancel request':'Clear receipt',()=>submit({revision,cancel:true}))
+ }
+}
 function beltReport(el,belt){
  if(!el||!belt)return
  const key=JSON.stringify(belt)
@@ -1813,6 +1842,8 @@ const clouds=group(s),heavens=group(s)
  let c=snap.crew,l=c.leader===id
  line(c.name+' · '+snap.members.length+(snap.members.length===1?' member':' members'),'h2')
  btn('Trade by sail',()=>openPanel('trade'))
+ el.refreshFreight=freightBoard(el,id,m=>send('freight',m))
+ el.refreshFreight(c.freight)
  let input=document.createElement('input');input.value=me[1];input.maxLength=18;el.append(input)
  btn('Set name',()=>{send('name',{name:input.value});openPanel('')})
  if(!world.personal)line(world.saved?'Progress saves in this browser for up to 30 days. Use a separate browser profile for each student.':'Guest session · only shared progress will be saved.')
@@ -1917,6 +1948,7 @@ const clouds=group(s),heavens=group(s)
  if(before!==me[7])fleetButton.textContent=me[7]===1?'Raft workshop':'Vehicles'
  if(dialog==='deck'&&![1,2,6].includes(me[7]))openPanel('')
  if(dialog==='rig'&&me[7]!==1)openPanel('')
+ if(dialog==='tribe'&&priorCrew!==snap.crew)$('menu').refreshFreight?.(snap.crew.freight)
  if(dialog==='trade'&&priorCrew!==snap.crew)$('menu').refreshTrade?.()
  if(dialog==='build'&&priorCrew!==snap.crew)$('menu').refreshBuild?.()
  if(dialog==='routes'&&(priorCrew!==snap.crew||priorParked!==snap.parked))$('menu').refreshFerries?.()

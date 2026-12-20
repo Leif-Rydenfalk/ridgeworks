@@ -1,4 +1,5 @@
 // Connected flight. The island host owns inventory, fabrication, cargo, combat and salvage.
+import {deliverOre} from './surface.mjs'
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z)
 const mass=[5,8,6,4,3,20,5,7,2,6,4,3,2,26,3,2,1,1,1,1,1,1,1,1]
 export const freshYard=()=>({next:1,ships:[],delivered:0,lost:0,plans:[],replace:false})
@@ -63,7 +64,7 @@ function haulSurface(s,r,c,y,dt){
  if(!steer(s,target,dt,0))return
  if(leg<2){s.leg=leg+1;return}
  if(s.load){
- c.stock[r.kind]+=s.load;y.delivered+=s.load;r.delivered=(r.delivered||0)+s.load;s.load=0;s.leg=0
+ deliverOre(c,r.kind,s.load);y.delivered+=s.load;r.delivered=(r.delivered||0)+s.load;s.load=0;s.leg=0
  }else if(r.bin&&r.owner===c.id){
  s.load=Math.min(r.bin,s.plan.capacity)
  r.bin-=s.load;s.leg=0
@@ -96,7 +97,7 @@ function haulCrystal(y,s,c,rocks,t,dt){
  if(s.load&&(s.pending!=null||!r.left||s.load>=s.plan.capacity||!s.mining)){
  delete s.mining
  if(steer(s,s.port,dt,0)){
- c.stock[4]+=s.load;y.delivered+=s.load
+ deliverOre(c,4,s.load);y.delivered+=s.load
  y.crystals=(y.crystals||0)+s.load;s.load=0
  }
  return
