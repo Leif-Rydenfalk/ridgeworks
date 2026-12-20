@@ -15,6 +15,20 @@ function beltReport(el,belt){
  el.append(row)
  }
 }
+// Reduce only the 3D drawing buffer. The HUD, pointer coordinates and host
+// physics stay in their own coordinate and time systems.
+function frameBudget(){
+ let slow=0,fast=0,level=0,cooldown=0
+ return (ms,active)=>{
+ if(!active||ms<=0){slow=fast=0;return level}
+ if(cooldown>0){cooldown--;return level}
+ slow=ms>42?slow+1:Math.max(0,slow-2)
+ fast=ms<20?fast+1:0
+ if(level<2&&slow>=6){level++;slow=fast=0;cooldown=5}
+ else if(level>0&&fast>=240){level--;slow=fast=0;cooldown=90}
+ return level
+ }
+}
 function islandRun(){
  const s=new T.Scene(),cam=new T.PerspectiveCamera(68,1,.06,3800),sun=lights(s)
  const v=(...a)=>new V(...a),X=Math.sin,Z=Math.cos,clamp=T.MathUtils.clamp
@@ -1577,7 +1591,18 @@ const clouds=group(s),heavens=group(s)
  $('wake').querySelector('h2').textContent='Playing in another tab'
  $('rise').textContent='Resume here';$('rise').onclick=()=>location.reload();return}$('goal').textContent='Reconnecting…';snap=null;setTimeout(conn,2000)}
  }
- function bounds(){resize();cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()}
+ const qualityStep=frameBudget()
+ let qualityLevel=0,nativeRatio=1,restoreShadows=true
+ function scaleScene(){
+ const ratio=Math.min(nativeRatio,Math.max(.44,nativeRatio*[1,.8,.6][qualityLevel]))
+ if(renderer.getPixelRatio()!==ratio)renderer.setPixelRatio(ratio)
+ if(qualityLevel===2){
+ if(canvas.dataset.detail!=='2')restoreShadows=renderer.shadowMap.enabled
+ renderer.shadowMap.enabled=false
+ }else if(canvas.dataset.detail==='2')renderer.shadowMap.enabled=restoreShadows
+ canvas.dataset.detail=String(qualityLevel)
+ }
+ function bounds(){resize();nativeRatio=renderer.getPixelRatio();scaleScene();cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()}
  onresize=bounds;bounds();focusGame();conn()
  // A timed practice course offshore. These visual markers never block normal shipping.
  const rideButton=document.createElement('button')
@@ -1616,6 +1641,8 @@ const clouds=group(s),heavens=group(s)
  function drawFrame(now){
  requestAnimationFrame(drawFrame)
  if(!snap||!me||document.hidden)return
+ const tier=qualityStep(now-last,last>0&&!dialog)
+ if(tier!==qualityLevel){qualityLevel=tier;scaleScene()}
  let dt=Math.min(.1,(now-last)/1000);last=now
  if(!dialog){
  let dx=+keys.has('arrowright')-keys.has('arrowleft'),dy=+keys.has('arrowdown')-keys.has('arrowup')
@@ -1848,8 +1875,11 @@ if(!mode&&hovered)$('info').textContent=hovered.range>(extra.kit.lens?20:12)?'Ap
  }
 
  const aboard=!!extra.deck&&[1,2,6].includes(mode)
+ if(nav.children[0].dataset.cargo!==String(aboard)){
+ nav.children[0].dataset.cargo=String(aboard)
  nav.children[0].querySelector('span').textContent=aboard?'Cargo':'Gather'
  nav.children[0].querySelector('i').textContent=aboard?'U':'E'
+ }
  for(let [j,btn] of [...nav.children].entries())btn.style.display=[!mode||aboard,true,c.known.some(x=>[1,2,4,5].includes(x)),mode<3,c.food>0,c.tech===5&&(!mode||mode===4)][j]?'flex':'none'
  trialButton.textContent=trial?'Y · End run':'Y · Buoy run'
  if(trial){

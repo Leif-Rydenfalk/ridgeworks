@@ -2,6 +2,15 @@
 import assert from 'node:assert/strict'
 import {T,mergeGeometries,coast,base,section,built} from './engine.mjs'
 if(built.includes('id="game-source"'))assert.ok(built.includes(coast),'stale campaign payload')
+const makeBudget=new Function(section(coast,'function frameBudget','function islandRun')+';return frameBudget')()
+const budget=makeBudget()
+for(let i=0;i<100;i++)assert.equal(budget(1000,false),0)
+for(let i=0;i<60;i++)assert.equal(budget(i%15?17:90,true),0)
+for(let i=0;i<30;i++)budget(85,true)
+assert.equal(budget(90,true),2)
+for(let i=0;i<700;i++)budget(16,true)
+assert.equal(budget(16,true),0)
+console.log('PASS isolated spikes and menus preserve detail, sustained slow frames reduce it, smooth play restores it')
 const setup=[
  section(base,'const cube=','const names='),
  'const copy=(()=>{'+section(base,'const names=','renderer.setSize(168')+';return copy})()',
